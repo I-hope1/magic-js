@@ -1,0 +1,25 @@
+# Gradle
+.gradle/
+build/
+out/
+!gradle/wrapper/gradle-wrapper.jar
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.settings/
+.classpath
+.project
+
+# JVM crash dumps / debug exports
+hs_err_pid*.log
+replay_pid*.log
+*poly_disasm.txt
+magic-js-classes/
+
+# OS
+.DS_Store
+Thumbs.db

@@ -3,12 +3,15 @@ plugins {
 	id 'maven-publish'
 }
 
-dependencies {
-	implementation project(':magic-accessor:annotations')
+group = 'com.github.I-hope1'
+version = '1.0.0'
 
-	compileOnly files("libs/magic.jar")
-//	compileOnly files("$layout.projectDirectory/libs/magic.jar")
-//	println "$layout.projectDirectory/libs/magic.jar"
+// 运行时基座：hope.magic.runtime.* 与 hope.magic.annotation.*（Magic / LinkerHelper /
+// BootStableHolder / Schubfach / AccessMode）。由 mod-tools 仓库经 JitPack 发布。
+def magicAccessorVersion = providers.gradleProperty('magicAccessorVersion').getOrElse('1.7.0')
+
+dependencies {
+	api "com.github.I-hope1.mod-tools:magic-accessor-annotations:${magicAccessorVersion}"
 
 	def asmVersion = '9.11'
 	implementation "org.ow2.asm:asm:$asmVersion"
@@ -20,52 +23,62 @@ dependencies {
 	testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 
+tasks.withType(JavaCompile).configureEach {
+	// 在 JDK 25 上也能产出 21 字节码；CI 在 21 / 25 上分别验证。
+	options.encoding = 'UTF-8'
+	options.compilerArgs += ['-Xlint:none', '-nowarn']
+	// 部分测试直接引用 jdk.internal.misc.Unsafe（与引擎的 Unsafe 快路径对齐）。
+	options.compilerArgs.addAll([
+		'--add-exports', 'java.base/jdk.internal.misc=ALL-UNNAMED',
+		'--add-exports', 'java.base/jdk.internal.reflect=ALL-UNNAMED',
+		'--add-exports', 'java.base/jdk.internal.module=ALL-UNNAMED',
+	])
+}
+
 test {
 	useJUnitPlatform()
-	if (new File("F:/files/java/jdks/openjdk-21.0.12.1/bin/java.exe").exists()) {
-		executable = "F:/files/java/jdks/openjdk-21.0.12.1/bin/java.exe"
-	}
-	/*jvmArgs(
-			'-XX:+UnlockDiagnosticVMOptions',
-			'-XX:+PrintInlining',
-	)*/
-}
-
-tasks.register('soakTest', Test) {
-	testClassesDirs = sourceSets.test.output.classesDirs
-	classpath = sourceSets.test.runtimeClasspath
-	useJUnitPlatform()
-	include '**/PolyMorphicSoakTest.*'
-	if (new File("F:/files/java/jdks/openjdk-21.0.2/bin/java.exe").exists()) {
-		executable = "F:/files/java/jdks/openjdk-21.0.2/bin/java.exe"
-	}
-	jvmArgs = [
-			'--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED',
-			'--add-exports=java.base/jdk.internal.reflect=ALL-UNNAMED',
-			'-Xcheck:jni',
-			'-XX:+UnlockDiagnosticVMOptions',
-			'-XX:+VerifyBeforeGC',
-			'-XX:+VerifyAfterGC'
+	jvmArgs += [
+		'--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED',
+		'--add-exports=java.base/jdk.internal.reflect=ALL-UNNAMED',
 	]
-	testLogging {
-		events "passed", "skipped", "failed", "standardOut", "standardError"
-	}
 }
 
-tasks.withType(JavaCompile).configureEach {
-	options.compilerArgs += ['-Xlint:none', '-nowarn']
+tasks.withType(JavaExec).configureEach {
+	jvmArgs += [
+		'-Dfile.encoding=UTF-8',
+		'-Dsun.stdout.encoding=UTF-8',
+		'-Dsun.stderr.encoding=UTF-8'
+	]
 }
 
+java {
+	sourceCompatibility = JavaVersion.VERSION_21
+	targetCompatibility = JavaVersion.VERSION_21
+	withSourcesJar()
+}
+
+// 普通库 jar：只含 magic-js 自身字节码，依赖由 pom 传递（供 Java 项目引入）。
 jar {
-	dependsOn project(':magic-accessor:annotations').getTasksByName('jar', false)
+	archiveBaseName = 'magic-js'
+}
+
+// 独立 CLI fat jar：ASM + annotations 全部打平，java -jar magic-js-<ver>-all.jar
+// 即可作为 REPL / 脚本执行器使用。
+tasks.register('cliJar', Jar) {
+	archiveBaseName = 'magic-js'
+	archiveClassifier = 'all'
 	duplicatesStrategy = DuplicatesStrategy.EXCLUDE
 	manifest {
 		attributes 'Main-Class': 'hope.magic.js.cli.Main'
 	}
+	from sourceSets.main.output
 	from {
-		configurations.runtimeClasspath.collect { zipTree(it) }
+		configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) }
 	}
+	exclude 'META-INF/*.SF', 'META-INF/*.DSA', 'META-INF/*.RSA', 'META-INF/INDEX.LIST'
 }
+
+assemble.dependsOn cliJar
 
 tasks.register('magicjs', JavaExec) {
 	classpath = sourceSets.main.runtimeClasspath
@@ -83,11 +96,28 @@ tasks.register('test262', JavaExec) {
 	}
 }
 
+// 长跑压测：仅在需要时手动执行（./gradlew soakTest）。
+tasks.register('soakTest', Test) {
+	testClassesDirs = sourceSets.test.output.classesDirs
+	classpath = sourceSets.test.runtimeClasspath
+	useJUnitPlatform()
+	include '**/PolyMorphicSoakTest.*'
+	jvmArgs = [
+		'-Xcheck:jni',
+		'-XX:+UnlockDiagnosticVMOptions',
+		'-XX:+VerifyBeforeGC',
+		'-XX:+VerifyAfterGC'
+	]
+	testLogging {
+		events 'passed', 'skipped', 'failed', 'standardOut', 'standardError'
+	}
+}
+
 publishing {
 	publications {
 		maven(MavenPublication) {
 			from components.java
-			artifactId = 'magic-accessor-js'
+			artifactId = 'magic-js'
 		}
 	}
 }

@@ -83,3 +83,60 @@
 * [ ] **Phase 3（超长定点截断极致优化）**
   * 若后续性能剖析显示超长精度（例如 `toFixed(50~100)`）成为关键瓶颈，参考 **Ryū Printf** 算法将 C 版本的定点大表抽取机制移植为 Java 版本，替代 `FixedDtoa` 超出位数时向 `BignumDtoa` 的回退。
 
+
+---
+
+## 构建、测试与运行
+
+要求 JDK 21+（CI 覆盖 21 / 25），使用仓库自带的 Gradle Wrapper（9.7.1）。
+
+```bash
+./gradlew test                              # 单元测试（352 个）
+./gradlew cliJar                            # 生成 CLI fat jar
+java -jar build/libs/magic-js-1.0.0-all.jar -e "console.log(1 + 2)"
+./gradlew magicjs -Pargs='["-e", "console.log(1+2)"]'   # 等价的 Gradle 入口
+```
+
+- 普通库 jar：`build/libs/magic-js-1.0.0.jar`，只含引擎自身字节码，ASM 与
+  `magic-accessor-annotations` 通过 POM 传递，供 Java 项目直接依赖。
+- CLI fat jar：`build/libs/magic-js-1.0.0-all.jar`，已打平全部运行时依赖，
+  可直接 `java -jar` 作为 REPL / 脚本执行器。
+- 基准模块：`./gradlew :benchmarks:compileJava`。该模块包含 JMH 与
+  V8 (Javet) / GraalJS / Rhino / Nashorn / Aviator 对比基准，其中 Javet 的
+  V8 原生库仅提供 Windows 版本，因此不进入默认 CI。
+
+## 依赖与版本
+
+```groovy
+dependencies {
+    // 仓库发布到 JitPack 后可用
+    implementation 'com.github.I-hope1:magic-js:1.0.0'
+}
+```
+
+底层运行时基座固定依赖 `com.github.I-hope1.mod-tools:magic-accessor-annotations`，
+当前为 `1.7.0`，可用 Gradle 属性覆盖：
+
+```bash
+./gradlew test -PmagicAccessorVersion=1.7.0
+```
+
+## 目录结构
+
+```
+src/main/java/hope/magic/js/
+  ast/        AST 节点与词法记号
+  parser/     词法 / 语法分析
+  compiler/   字节码编译器（函数 / 脚本 / 内联缓存 / 常量折叠）
+  runtime/    运行时：JSObject、Shape、JSLinker、MagicJIT、dtoa 等
+  module/     ES Module / CommonJS 模块系统
+  cli/        命令行入口
+src/test/java/  352 个单元测试 + test262 迷你夹具
+benchmarks/     JMH 与多引擎对比基准
+```
+
+## 许可证
+
+主仓库沿用 AGPL-3.0（见 [`LICENSE`](LICENSE)）。
+`src/main/java/hope/magic/js/runtime/doubleconv/` 下的 10 个文件源自 OpenJDK
+Nashorn，沿用其文件头声明的 **GPLv2 + Classpath Exception**。

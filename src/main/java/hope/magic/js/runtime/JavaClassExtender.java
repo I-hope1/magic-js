@@ -629,9 +629,9 @@ public final class JavaClassExtender {
 		byte[] bytes = cw.toByteArray();
 
 		if (DEBUG) {
-			File file = new File("F:/classes/" + pkg);
-			file.mkdirs();
-			try (var stream = new FileOutputStream("F:/classes/" + subInternal + ".class")) {
+			File dumpDir = new File(System.getProperty("java.io.tmpdir"), "magic-js-classes/" + pkg);
+			dumpDir.mkdirs();
+			try (var stream = new FileOutputStream(new File(dumpDir, subInternal + ".class"))) {
 				stream.write(bytes);
 			} catch (IOException e) {
 				throw new RuntimeException(e);
