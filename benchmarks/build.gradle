@@ -33,6 +33,12 @@ java {
 	targetCompatibility = JavaVersion.VERSION_21
 }
 
+// DoubleToStringJMHBenchmark 对照的是 JDK 25 的 jdk.internal.math.DoubleToDecimal.LATIN1，
+// 低版本 JDK 上直接不参与编译。
+if (!JavaVersion.current().isCompatibleWith(JavaVersion.VERSION_25)) {
+	sourceSets.main.java.exclude 'hope/magic/example/DoubleToStringJMHBenchmark.java'
+}
+
 tasks.withType(JavaCompile).configureEach {
 	options.encoding = 'UTF-8'
 	// JDK 23+ 默认不再隐式运行注解处理器，显式开启。
