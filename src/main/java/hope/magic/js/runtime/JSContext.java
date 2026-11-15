@@ -15,6 +15,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.stream.BaseStream;
 
@@ -2795,12 +2796,38 @@ public class JSContext {
 	private final   Object       microtaskLock  = new Object();
 	private volatile boolean     hasMicrotasks  = false;
 	private boolean              isDraining     = false;
+	private int                  microtaskWaiters = 0;
 
 	public void queueMicrotask(Runnable task) {
 		if (task == null) return;
 		synchronized (microtaskLock) {
 			microtaskQueue.add(task);
 			hasMicrotasks = true;
+			if (microtaskWaiters > 0) {
+				microtaskLock.notifyAll();
+			}
+		}
+	}
+
+	public void waitForMicrotasksOrDone(BooleanSupplier isDone) throws InterruptedException {
+		synchronized (microtaskLock) {
+			if (hasMicrotasks || isDone.getAsBoolean()) return;
+			microtaskWaiters++;
+			try {
+				while (!hasMicrotasks && !isDone.getAsBoolean()) {
+					microtaskLock.wait();
+				}
+			} finally {
+				microtaskWaiters--;
+			}
+		}
+	}
+
+	public void notifyMicrotaskWaiters() {
+		synchronized (microtaskLock) {
+			if (microtaskWaiters > 0) {
+				microtaskLock.notifyAll();
+			}
 		}
 	}
 

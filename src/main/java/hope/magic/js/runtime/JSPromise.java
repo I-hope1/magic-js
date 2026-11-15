@@ -23,7 +23,7 @@ public class JSPromise extends JSObject {
 	private final List<Consumer<Object>> rejectReactions  = new ArrayList<>();
 	private final Object lock = new Object();
 
-	public final CompletableFuture<Object> future = new CompletableFuture<>();
+	private volatile CompletableFuture<Object> future;
 	public final JSContext cx;
 
 	public JSPromise() {
@@ -59,8 +59,27 @@ public class JSPromise extends JSObject {
 		return state;
 	}
 
+	public CompletableFuture<Object> getFuture() {
+		CompletableFuture<Object> f = this.future;
+		if (f != null) return f;
+		synchronized (lock) {
+			if (this.future == null) {
+				CompletableFuture<Object> created = new CompletableFuture<>();
+				if (state == FULFILLED) {
+					created.complete(result);
+				} else if (state == REJECTED) {
+					Throwable err = result instanceof Throwable t ? t : new JSOps.JSException(result);
+					created.completeExceptionally(err);
+				}
+				this.future = created;
+			}
+			return this.future;
+		}
+	}
+
 	public void fulfill(Object val) {
 		List<Consumer<Object>> reactionsToRun;
+		CompletableFuture<Object> f;
 		synchronized (lock) {
 			if (state != PENDING) return;
 			state = FULFILLED;
@@ -68,8 +87,11 @@ public class JSPromise extends JSObject {
 			reactionsToRun = new ArrayList<>(fulfillReactions);
 			fulfillReactions.clear();
 			rejectReactions.clear();
+			f = this.future;
 		}
-		future.complete(val);
+		if (f != null) {
+			f.complete(val);
+		}
 		for (Consumer<Object> reaction : reactionsToRun) {
 			enqueueMicrotask(() -> reaction.accept(val));
 		}
@@ -77,6 +99,7 @@ public class JSPromise extends JSObject {
 
 	public void reject(Object reason) {
 		List<Consumer<Object>> reactionsToRun;
+		CompletableFuture<Object> f;
 		synchronized (lock) {
 			if (state != PENDING) return;
 			state = REJECTED;
@@ -84,9 +107,12 @@ public class JSPromise extends JSObject {
 			reactionsToRun = new ArrayList<>(rejectReactions);
 			fulfillReactions.clear();
 			rejectReactions.clear();
+			f = this.future;
 		}
-		Throwable err = reason instanceof Throwable t ? t : new JSOps.JSException(reason);
-		future.completeExceptionally(err);
+		if (f != null) {
+			Throwable err = reason instanceof Throwable t ? t : new JSOps.JSException(reason);
+			f.completeExceptionally(err);
+		}
 		for (Consumer<Object> reaction : reactionsToRun) {
 			enqueueMicrotask(() -> reaction.accept(reason));
 		}
@@ -94,7 +120,7 @@ public class JSPromise extends JSObject {
 
 	public void resolve(Object val) {
 		if (val == this) {
-			reject(cx != null ? JSContext.makeTypeError("Chaining cycle detected for promise") : new RuntimeException("Chaining cycle detected for promise"));
+			reject(cx != null ? JSContext.makeTypeError("Chaining cycle detected for promise").value : new RuntimeException("Chaining cycle detected for promise"));
 			return;
 		}
 		if (val instanceof JSPromise other) {
@@ -112,7 +138,7 @@ public class JSPromise extends JSObject {
 			try {
 				thenVal = obj.get("then");
 			} catch (Throwable t) {
-				reject(t instanceof JSOps.JSException je ? je.value : t);
+				reject(unwrapError(t));
 				return;
 			}
 			if (thenVal instanceof JSFunction thenFn) {
@@ -129,13 +155,16 @@ public class JSPromise extends JSObject {
 					}
 					return JSUndefined.INSTANCE;
 				};
-				try {
-					thenFn.call(cx, obj, new Object[]{ resolveFn, rejectFn });
-				} catch (Throwable t) {
-					if (called.compareAndSet(false, true)) {
-						reject(t instanceof JSOps.JSException je ? je.value : t);
+				enqueueMicrotask(() -> {
+					JSContext callCx = this.cx != null ? this.cx : JSContext.current();
+					try {
+						thenFn.call(callCx, obj, new Object[]{ resolveFn, rejectFn });
+					} catch (Throwable t) {
+						if (called.compareAndSet(false, true)) {
+							reject(unwrapError(t));
+						}
 					}
-				}
+				});
 				return;
 			}
 		}
@@ -237,7 +266,7 @@ public class JSPromise extends JSObject {
 		Consumer<Object> wrapped = ignored -> action.run();
 		synchronized (lock) {
 			if (state != PENDING) {
-				enqueueMicrotask(action);
+				enqueueMicrotask(cx != null ? cx : this.cx, action);
 			} else {
 				fulfillReactions.add(wrapped);
 				rejectReactions.add(wrapped);
@@ -278,9 +307,8 @@ public class JSPromise extends JSObject {
 	public static JSPromise all(JSContext cx, Object iterable) {
 		JSContext currentCx = cx != null ? cx : JSContext.current();
 		JSPromise outPromise = new JSPromise(currentCx);
-		List<Object> items = toList(iterable);
+		List<Object> items = tryToList(currentCx, iterable, outPromise);
 		if (items == null) {
-			outPromise.reject(currentCx != null ? JSContext.makeTypeError("Promise.all requires an iterable") : new IllegalArgumentException("Not iterable"));
 			return outPromise;
 		}
 		int count = items.size();
@@ -323,9 +351,8 @@ public class JSPromise extends JSObject {
 	public static JSPromise allSettled(JSContext cx, Object iterable) {
 		JSContext currentCx = cx != null ? cx : JSContext.current();
 		JSPromise outPromise = new JSPromise(currentCx);
-		List<Object> items = toList(iterable);
+		List<Object> items = tryToList(currentCx, iterable, outPromise);
 		if (items == null) {
-			outPromise.reject(currentCx != null ? JSContext.makeTypeError("Promise.allSettled requires an iterable") : new IllegalArgumentException("Not iterable"));
 			return outPromise;
 		}
 		int count = items.size();
@@ -344,8 +371,8 @@ public class JSPromise extends JSObject {
 		for (int i = 0; i < count; i++) {
 			final int index = i;
 			Object item = items.get(i);
-			resolve(currentCx, item).whenSettled(currentCx, () -> {
-				JSPromise settled = resolve(currentCx, item);
+			JSPromise settled = resolve(currentCx, item);
+			settled.whenSettled(currentCx, () -> {
 				JSObject statusObj = new JSObject();
 				if (settled.state == FULFILLED) {
 					statusObj.put("status", "fulfilled");
@@ -367,9 +394,8 @@ public class JSPromise extends JSObject {
 	public static JSPromise race(JSContext cx, Object iterable) {
 		JSContext currentCx = cx != null ? cx : JSContext.current();
 		JSPromise outPromise = new JSPromise(currentCx);
-		List<Object> items = toList(iterable);
+		List<Object> items = tryToList(currentCx, iterable, outPromise);
 		if (items == null) {
-			outPromise.reject(currentCx != null ? JSContext.makeTypeError("Promise.race requires an iterable") : new IllegalArgumentException("Not iterable"));
 			return outPromise;
 		}
 
@@ -397,9 +423,8 @@ public class JSPromise extends JSObject {
 	public static JSPromise any(JSContext cx, Object iterable) {
 		JSContext currentCx = cx != null ? cx : JSContext.current();
 		JSPromise outPromise = new JSPromise(currentCx);
-		List<Object> items = toList(iterable);
+		List<Object> items = tryToList(currentCx, iterable, outPromise);
 		if (items == null) {
-			outPromise.reject(currentCx != null ? JSContext.makeTypeError("Promise.any requires an iterable") : new IllegalArgumentException("Not iterable"));
 			return outPromise;
 		}
 		int count = items.size();
@@ -445,10 +470,25 @@ public class JSPromise extends JSObject {
 		return outPromise;
 	}
 
-	private static List<Object> toList(Object iterable) {
-		if (iterable instanceof JSArray arr) {
-			List<Object> list = new ArrayList<>();
-			long len = arr.length();
+	private static Object unwrapError(Throwable t) {
+		if (t instanceof JSOps.JSException je) return je.value;
+		if (t != null && t.getCause() instanceof JSOps.JSException je) return je.value;
+		return t;
+	}
+
+	private static List<Object> tryToList(JSContext cx, Object iterable, JSPromise outPromise) {
+		try {
+			return toList(cx, iterable);
+		} catch (Throwable t) {
+			outPromise.reject(unwrapError(t));
+			return null;
+		}
+	}
+
+	private static List<Object> toList(JSContext cx, Object iterable) {
+		if (iterable instanceof JSArray arr && !arr.hasOwnProperty(JSSymbol.ITERATOR) && BuiltinProtector.isIteratorValid()) {
+			int len = (int) arr.length();
+			List<Object> list = new ArrayList<>(len);
 			for (int i = 0; i < len; i++) {
 				list.add(arr.getElement(i));
 			}
@@ -460,7 +500,12 @@ public class JSPromise extends JSObject {
 		if (iterable instanceof Object[] arr) {
 			return Arrays.asList(arr);
 		}
-		return null;
+		Iterator<?> it = JSOps.toIterator(cx, iterable);
+		List<Object> list = new ArrayList<>();
+		while (it.hasNext()) {
+			list.add(it.next());
+		}
+		return list;
 	}
 
 	/**
@@ -488,19 +533,20 @@ public class JSPromise extends JSObject {
 
 		promise.whenSettled(currentCx, onComplete);
 
-		while (!resumeFuture.isDone()) {
-			if (state == null && currentCx != null) {
+		if (state == null && currentCx != null) {
+			boolean registeredWakeup = false;
+			while (!resumeFuture.isDone()) {
 				currentCx.drainMicrotasks();
-			}
-			if (resumeFuture.isDone()) break;
-			try {
-				return resumeFuture.get(1, TimeUnit.MILLISECONDS);
-			} catch (TimeoutException ignored) {
-			} catch (ExecutionException ee) {
-				Throwable cause = ee.getCause();
-				throw cause != null ? cause : ee;
+				if (resumeFuture.isDone()) break;
+				if (!registeredWakeup) {
+					registeredWakeup = true;
+					resumeFuture.whenComplete((r, e) -> currentCx.notifyMicrotaskWaiters());
+					if (resumeFuture.isDone()) break;
+				}
+				currentCx.waitForMicrotasksOrDone(resumeFuture::isDone);
 			}
 		}
+
 		try {
 			return resumeFuture.get();
 		} catch (ExecutionException ee) {
