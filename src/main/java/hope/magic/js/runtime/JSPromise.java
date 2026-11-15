@@ -514,14 +514,12 @@ public class JSPromise extends JSObject {
 	public static Object await(JSContext cx, Object val) throws Throwable {
 		JSContext currentCx = cx != null ? cx : JSContext.current();
 		AsyncExecutionState state = AsyncExecutionState.CURRENT.get();
-		if (state != null) {
-			state.onFirstAwait();
-		}
 
 		JSPromise promise = resolve(currentCx, val);
 		CompletableFuture<Object> resumeFuture = new CompletableFuture<>();
 
 		Runnable onComplete = () -> {
+			CompletableFuture<Void> nextTurn = state != null ? state.prepareNextTurn() : null;
 			if (promise.state == FULFILLED) {
 				resumeFuture.complete(promise.result);
 			} else {
@@ -529,9 +527,15 @@ public class JSPromise extends JSObject {
 				Throwable t = reason instanceof Throwable th ? th : new JSOps.JSException(reason);
 				resumeFuture.completeExceptionally(t);
 			}
+			if (nextTurn != null) {
+				nextTurn.join();
+			}
 		};
 
 		promise.whenSettled(currentCx, onComplete);
+		if (state != null) {
+			state.handoffTurn();
+		}
 
 		if (state == null && currentCx != null) {
 			boolean registeredWakeup = false;

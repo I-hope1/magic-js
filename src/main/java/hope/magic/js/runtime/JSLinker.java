@@ -2499,9 +2499,9 @@ public class JSLinker {
 	}
 
 	public static JSPromise startAsync(JSContext cx, AsyncAction action) throws Throwable {
-		JSPromise               returnPromise      = new JSPromise(cx);
-		CompletableFuture<Void> firstSuspendOrDone = new CompletableFuture<>();
-		AsyncExecutionState     state              = new AsyncExecutionState(cx, returnPromise, firstSuspendOrDone);
+		JSPromise               returnPromise = new JSPromise(cx);
+		CompletableFuture<Void> initialTurn   = new CompletableFuture<>();
+		AsyncExecutionState     state         = new AsyncExecutionState(cx, returnPromise, initialTurn);
 
 		Thread.ofVirtual().name("MagicJS-Async").start(() -> {
 			JSContext.CURRENT.set(cx);
@@ -2515,38 +2515,17 @@ public class JSLinker {
 			} finally {
 				JSContext.CURRENT.remove();
 				AsyncExecutionState.CURRENT.remove();
-				state.onDone();
+				state.handoffTurn();
 			}
 		});
 
-		firstSuspendOrDone.join();
+		initialTurn.join();
 		return returnPromise;
 	}
 
 	public static JSPromise runAsync(AsyncJSFunction target, JSContext cx, Object thisObj, Object[] args)
 	 throws Throwable {
-		JSPromise               returnPromise      = new JSPromise(cx);
-		CompletableFuture<Void> firstSuspendOrDone = new CompletableFuture<>();
-		AsyncExecutionState     state              = new AsyncExecutionState(cx, returnPromise, firstSuspendOrDone);
-
-		Thread.ofVirtual().name("MagicJS-Async").start(() -> {
-			JSContext.CURRENT.set(cx);
-			AsyncExecutionState.CURRENT.set(state);
-			try {
-				Object res = target.callAsync(cx, thisObj, args);
-				returnPromise.resolve(res);
-			} catch (Throwable t) {
-				Object reason = t instanceof JSOps.JSException je ? je.value : t;
-				returnPromise.reject(reason);
-			} finally {
-				JSContext.CURRENT.remove();
-				AsyncExecutionState.CURRENT.remove();
-				state.onDone();
-			}
-		});
-
-		firstSuspendOrDone.join();
-		return returnPromise;
+		return startAsync(cx, () -> target.callAsync(cx, thisObj, args));
 	}
 
 	public static void transitionSetDouble(JSShape newShape, int slot, Object target, double val) {

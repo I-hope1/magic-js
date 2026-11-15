@@ -496,4 +496,81 @@ public class AsyncAwaitTest {
 		var fRej = alreadyRejected.getFuture();
 		Assertions.assertTrue(fRej.isCompletedExceptionally());
 	}
+
+	@Test
+	public void testBatonPassingWithoutExplicitTopLevelAwait() {
+		JSContext cx = new JSContext();
+		Object res = cx.eval(
+			"""
+			let trace = [];
+			async function fn() {
+			    trace.push(1);
+			    await Promise.resolve();
+			    trace.push(2);
+			    await Promise.resolve();
+			    trace.push(3);
+			}
+			fn();
+			trace.push("after-call");
+			trace;
+			"""
+		);
+
+		Assertions.assertInstanceOf(JSArray.class, res);
+		JSArray arr = (JSArray) res;
+		Assertions.assertEquals(4, arr.length());
+		Assertions.assertEquals(1.0, arr.getElement(0));
+		Assertions.assertEquals("after-call", arr.getElement(1));
+		Assertions.assertEquals(2.0, arr.getElement(2));
+		Assertions.assertEquals(3.0, arr.getElement(3));
+	}
+
+	@Test
+	public void testDeterministicInterleavingAndNestedAsyncBatonPassing() {
+		JSContext cx = new JSContext();
+		Object res = cx.eval(
+			"""
+			let order = [];
+			async function inner() {
+			    order.push("inner-start");
+			    await Promise.resolve();
+			    order.push("inner-end");
+			    return "ok";
+			}
+			async function a() {
+			    order.push("a1");
+			    await Promise.resolve();
+			    order.push("a2");
+			    let r = await inner();
+			    order.push("a3:" + r);
+			}
+			async function b() {
+			    order.push("b1");
+			    await Promise.resolve();
+			    order.push("b2");
+			    await Promise.resolve();
+			    order.push("b3");
+			}
+			await Promise.all([a(), b()]);
+			order;
+			"""
+		);
+
+		Assertions.assertInstanceOf(JSArray.class, res);
+		JSArray arr = (JSArray) res;
+		// Strict ECMAScript microtask turn ordering:
+		// Sync prologues: a1, b1
+		// Turn 1 microtasks: a2 -> inner-start, b2
+		// Turn 2 microtasks: inner-end, b3
+		// Turn 3 microtasks: a3:ok
+		Assertions.assertEquals(8, arr.length());
+		Assertions.assertEquals("a1", arr.getElement(0));
+		Assertions.assertEquals("b1", arr.getElement(1));
+		Assertions.assertEquals("a2", arr.getElement(2));
+		Assertions.assertEquals("inner-start", arr.getElement(3));
+		Assertions.assertEquals("b2", arr.getElement(4));
+		Assertions.assertEquals("inner-end", arr.getElement(5));
+		Assertions.assertEquals("b3", arr.getElement(6));
+		Assertions.assertEquals("a3:ok", arr.getElement(7));
+	}
 }
