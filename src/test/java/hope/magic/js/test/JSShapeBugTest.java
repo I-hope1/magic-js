@@ -458,4 +458,70 @@ public class JSShapeBugTest {
 		assertEquals(JSShape.TYPE_DOUBLE, mono.shape.getBaseType(0), "setPropInt must not narrow TYPE_DOUBLE back to TYPE_INT");
 		assertEquals(4.0, mono.getDoubleSlot(0));
 	}
+
+	@Test
+	public void testV8FieldGeneralizationAndDeprecatedOldInstanceAccess() {
+		JSContext cx = new JSContext();
+		// V8-style field generalization: once a constructor's TYPE_INT field widens to TYPE_DOUBLE,
+		// subsequent instances should be born directly in TYPE_DOUBLE without transitional shape bloat,
+		// AND pre-existing old instances holding deprecated TYPE_INT shapes must remain valid and migrate cleanly.
+		cx.eval("""
+			function Counter(v, tag) {
+				this.n = v;
+				this.tag = tag;
+			}
+			Counter.prototype.readN = function() { return this.n | 0; };
+			Counter.prototype.readRaw = function() { return this.n; };
+
+			var old1 = new Counter(10, 1);
+			var old2 = new Counter(20, 2);
+			function readInt(o) { return o.n | 0; }
+			function readDbl(o) { return o.n + 0.25; }
+			function writeInt(o, v) { o.n = v | 0; }
+			function writeDyn(o, v) { o.n = v; }
+			function writeDbl(o, v) { o.n = v - 0; }
+
+			// Warm ICs on initial (TYPE_INT, TYPE_INT) shape
+			var warmSum = 0;
+			for (var i = 0; i < 10; i++) {
+				writeInt(old1, 10 + i);
+				warmSum += readInt(old1) + old1.readN();
+			}
+
+			// Widen old2.n to TYPE_DOUBLE -> deprecates the constructor's (TYPE_INT, TYPE_INT) shape chain
+			old2.n = 1.5;
+			var fresh = new Counter(5, 3);
+
+			// Access stale deprecated old1 AFTER generalization across getPropInt / getPropDouble / proto call / setPropInt
+			var oldReadIntAfter = readInt(old1);
+			var oldReadDblAfter = readDbl(old1);
+			var oldProtoAfter = old1.readN();
+			writeInt(old1, 77);
+			var oldReadIntAfterSetInt = readInt(old1);
+
+			// Interleaved access across stale old1 + generalized fresh + old2
+			var polyCheck = (fresh.readRaw() + old1.readRaw() + old2.readRaw());
+
+			// Migrate old1 to TYPE_DOUBLE via warmed writeDbl & writeDyn(-0)
+			writeDbl(old1, 3.25);
+			var oldAfterWidenDbl = readDbl(old1);
+			writeDyn(old1, -0);
+			var oldIsNegZero = Object.is(old1.n, -0);
+		""");
+
+		JSObject old1 = (JSObject) cx.get("old1");
+		JSObject old2 = (JSObject) cx.get("old2");
+		JSObject fresh = (JSObject) cx.get("fresh");
+		assertEquals(JSShape.TYPE_DOUBLE, fresh.shape.getBaseType(0), "Fresh instance after generalization must start with TYPE_DOUBLE");
+		assertSame(old2.shape, fresh.shape, "Subsequent instance must be born directly in generalized TYPE_DOUBLE shape");
+		assertSame(old2.shape, old1.shape, "Old deprecated instance after double write must converge to generalized shape");
+
+		assertEquals(19.0, ((Number) cx.get("oldReadIntAfter")).doubleValue());
+		assertEquals(19.25, ((Number) cx.get("oldReadDblAfter")).doubleValue());
+		assertEquals(19.0, ((Number) cx.get("oldProtoAfter")).doubleValue());
+		assertEquals(77.0, ((Number) cx.get("oldReadIntAfterSetInt")).doubleValue());
+		assertEquals(5.0 + 77.0 + 1.5, ((Number) cx.get("polyCheck")).doubleValue());
+		assertEquals(3.5, ((Number) cx.get("oldAfterWidenDbl")).doubleValue());
+		assertEquals(Boolean.TRUE, cx.get("oldIsNegZero"));
+	}
 }
