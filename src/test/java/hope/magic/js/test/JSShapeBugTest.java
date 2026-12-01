@@ -204,17 +204,20 @@ public class JSShapeBugTest {
 			var tcb = new Tcb(null, 1, 1000, null, null, 2);
 			function readBits(o) { return (o.state & 4) | (o.state & 3); }
 			function writeState(o, v) { o.state = v; }
-			function writeStateDouble(o, v) { o.state = v + 0; }
+			function writeStateInt(o, v) { o.state = v | 0; }
+			function writeStateDouble(o, v) { o.state = v - 0; }
 			var r1 = 0;
 			for (var i = 0; i < 20; i++) {
-				writeStateDouble(tcb, i);
+				writeStateInt(tcb, i);
 				r1 = readBits(tcb);
 			}
 		""");
 		JSObject tcb = (JSObject) cx.get("tcb");
 		assertEquals(5, tcb.shape.getOffset("state"));
-		assertEquals(JSShape.TYPE_INT, tcb.shape.getBaseType(5), "tcb.state should stay TYPE_INT for int32 writes");
+		assertEquals(JSShape.TYPE_INT, tcb.shape.getBaseType(5), "tcb.state should stay TYPE_INT for setPropInt writes");
 		assertEquals(3.0, ((Number) cx.get("r1")).doubleValue());
+		cx.eval("writeStateDouble(tcb, 5);");
+		assertEquals(JSShape.TYPE_DOUBLE, tcb.shape.getBaseType(5), "setPropDouble must widen TYPE_INT -> TYPE_DOUBLE without runtime int32 guard");
 
 		// 1. Widening via setPropDouble & setProp: -0, 2^31, 0xFFFFFFFF (ToInt32 == -1), 1.5, NaN, Infinity
 		assertEquals(1.0, ((Number) cx.eval("""
@@ -353,5 +356,106 @@ public class JSShapeBugTest {
 			}
 			testPolyAndMega();
 		""")).doubleValue());
+	}
+
+	@Test
+	public void testSetPropIntPathsAndMonotonicSemantics() {
+		JSContext cx = new JSContext();
+		cx.eval("""
+			function runSetPropIntSuite() {
+				var o = {};
+				o.s = 1;
+				// Bitwise direct & compound assignments + needResult
+				var r1 = (o.s = o.s | 4);
+				if (r1 !== 5 || typeof r1 !== "number") return -1;
+				o.s &= 3;
+				if (o.s !== 1) return -2;
+				var r2 = (o.s |= 6);
+				if (r2 !== 7 || o.s !== 7) return -3;
+				o.s ^= 2;
+				if (o.s !== 5) return -4;
+				o.s <<= 2;
+				if (o.s !== 20) return -5;
+				o.s >>= 1;
+				if (o.s !== 10) return -6;
+				o.s = ~o.s;
+				if (o.s !== -11) return -7;
+				// >>>= must NOT go through signed setPropInt (produces 4294967295)
+				o.u = -1;
+				o.u >>>= 0;
+				if (o.u !== 4294967295) return -8;
+
+				// Accessor & non-writable via setPropInt
+				var accLog = [];
+				var accObj = {};
+				Object.defineProperty(accObj, "p", {
+					set: function(v) { accLog.push(typeof v + ":" + v); },
+					configurable: true
+				});
+				for (var i = 0; i < 4; i++) accObj.p = i | 0;
+				if (accLog.join(",") !== "number:0,number:1,number:2,number:3") return -9;
+
+				var roObj = {};
+				Object.defineProperty(roObj, "c", { value: 9, writable: false });
+				for (var j = 0; j < 4; j++) roObj.c = j | 0;
+				if (roObj.c !== 9) return -10;
+
+				// Heterogenous & megamorphic setPropInt + overflow slot (>= 8)
+				var objs = [];
+				for (var m = 0; m < 10; m++) {
+					var obj = {};
+					for (var k = 0; k < m; k++) obj["q_" + m + "_" + k] = k;
+					obj.v = 0;
+					objs.push(obj);
+				}
+				function writeInt(t, x) { t.v = x | 0; }
+				for (var round = 0; round < 3; round++) {
+					for (var m = 0; m < objs.length; m++) {
+						writeInt(objs[m], m * 7 + round);
+						if ((objs[m].v | 0) !== m * 7 + round) return -11;
+					}
+				}
+
+				// Boundary 1: -0 literal must NOT use setPropInt or classify slot as TYPE_INT
+				var nz = { x: 1 };
+				function setNegZeroLiteral(t) { t.x = -0; }
+				for (var z = 0; z < 5; z++) setNegZeroLiteral(nz);
+				if (!Object.is(nz.x, -0)) return -12;
+
+				// Boundary 2: 2^31 literal must NOT use setPropInt (must preserve 2147483648, ToInt32 == -2147483648)
+				var b31 = { x: 1 };
+				function setPow2_31(t) { t.x = 2147483648; }
+				for (var b = 0; b < 5; b++) setPow2_31(b31);
+				if (b31.x !== 2147483648 || (b31.x | 0) !== -2147483648) return -13;
+
+				// Boundary 3: += overflow across int32 max followed by setProp
+				var ov = { n: 2147483647 };
+				function setGenericProp(t, val) { t.n = val; }
+				function readGenericInt(t) { return t.n | 0; }
+				for (var w = 0; w < 5; w++) {
+					setGenericProp(ov, 2147483647);
+					if (readGenericInt(ov) !== 2147483647) return -14;
+				}
+				ov.n += 1;
+				if (ov.n !== 2147483648 || readGenericInt(ov) !== -2147483648) return -15;
+				setGenericProp(ov, 42);
+				if (ov.n !== 42 || readGenericInt(ov) !== 42) return -16;
+				setGenericProp(ov, 2147483649);
+				if (ov.n !== 2147483649 || readGenericInt(ov) !== -2147483647) return -17;
+				return 1;
+			}
+			var suiteRes = runSetPropIntSuite();
+
+			// Monotonicity: TYPE_DOUBLE slot written via setPropInt must remain TYPE_DOUBLE
+			var mono = {};
+			mono.d = 1.5;
+			function setBit(x, v) { x.d = v | 0; }
+			for (var i = 0; i < 5; i++) setBit(mono, i);
+		""");
+
+		assertEquals(1.0, ((Number) cx.get("suiteRes")).doubleValue());
+		JSObject mono = (JSObject) cx.get("mono");
+		assertEquals(JSShape.TYPE_DOUBLE, mono.shape.getBaseType(0), "setPropInt must not narrow TYPE_DOUBLE back to TYPE_INT");
+		assertEquals(4.0, mono.getDoubleSlot(0));
 	}
 }

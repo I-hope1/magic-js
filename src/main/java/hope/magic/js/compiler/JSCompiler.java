@@ -48,6 +48,7 @@ public class JSCompiler {
 	// --
 	BSM_SET_PROP         = createBSM("bootstrapSetProp"),
 	 BSM_SET_PROP_DOUBLE = createBSM("bootstrapSetPropDouble"),
+	 BSM_SET_PROP_INT    = createBSM("bootstrapSetPropInt"),
 	 BSM_INVOKE          = createBSM("bootstrapInvoke"),
 	 BSM_INVOKE_DOUBLE   = createBSM("bootstrapInvokeDouble"),
 	 BSM_NEW             = createBSM("bootstrapNew", BSM_TYPE_BASE),
@@ -844,6 +845,43 @@ public class JSCompiler {
 		}
 		if (node instanceof Node.UnaryExpr un) {
 			return isNumericUnaryOp(un.op);
+		}
+		return false;
+	}
+
+	/**
+	 * 严格判断表达式求值结果在 ECMAScript 语义下必定为精确的 32 位有符号整数（排除 -0.0 与未初始化变量）。
+	 * 满足此条件时可直接通过 {@link #BSM_SET_PROP_INT} 写入，彻底跳过写端 {@code isExactInt32(double)} 守卫。
+	 */
+	private static boolean isGuaranteedInt32Expr(Node node, CompileContext ctx) {
+		if (node == null) return false;
+		if (node instanceof Node.LiteralExpr lit) {
+			Object val = lit.value;
+			if (val instanceof Integer || val instanceof Short || val instanceof Byte) return true;
+			if (val instanceof Long lVal) return lVal >= Integer.MIN_VALUE && lVal <= Integer.MAX_VALUE;
+			if (val instanceof Number num) {
+				double d = num.doubleValue();
+				return JSShape.isExactInt32(d);
+			}
+			return false;
+		}
+		if (node instanceof Node.IdentifierExpr ident) {
+			if (ctx != null) {
+				LocalVar var = ctx.getLocal(ident.name);
+				return var != null && var.type == VarType.INT;
+			}
+			return false;
+		}
+		if (node instanceof Node.BinaryExpr bin) {
+			TokenType op = bin.op;
+			return op == TokenType.BIT_OR || op == TokenType.BIT_AND || op == TokenType.BIT_XOR
+			       || op == TokenType.SHL || op == TokenType.SHR;
+		}
+		if (node instanceof Node.UnaryExpr un) {
+			return un.op == TokenType.BIT_NOT;
+		}
+		if (node instanceof Node.TernaryExpr ternary) {
+			return isGuaranteedInt32Expr(ternary.thenExpr, ctx) && isGuaranteedInt32Expr(ternary.elseExpr, ctx);
 		}
 		return false;
 	}
@@ -3535,9 +3573,22 @@ public class JSCompiler {
 	}
 
 	private static void compileSetProp(Node target, String prop, Node value, CompileContext ctx, boolean needResult) {
-		MethodVisitor mv      = ctx.mv;
-		VarType       valType = inferVarType(value, ctx);
-		boolean       isNum   = isNumeric(valType) || isNumericExpr(value);
+		MethodVisitor mv = ctx.mv;
+		if (isGuaranteedInt32Expr(value, ctx)) {
+			compileNode(target, ctx, true);
+			compileNodeAsInt(value, ctx);
+			if (needResult) {
+				mv.visitInsn(Opcodes.DUP_X1);
+				mv.visitInvokeDynamicInsn("setPropInt", "(Ljava/lang/Object;I)V", BSM_SET_PROP_INT, prop);
+				mv.visitInsn(Opcodes.I2D);
+				boxDouble(mv);
+			} else {
+				mv.visitInvokeDynamicInsn("setPropInt", "(Ljava/lang/Object;I)V", BSM_SET_PROP_INT, prop);
+			}
+			return;
+		}
+		VarType valType = inferVarType(value, ctx);
+		boolean isNum   = isNumeric(valType) || isNumericExpr(value);
 		if (isNum) {
 			compileNode(target, ctx, true);
 			compileNodeAsDouble(value, ctx);
@@ -3728,7 +3779,19 @@ public class JSCompiler {
 							mv.visitInsn(Opcodes.LAND);
 							mv.visitInsn(Opcodes.L2D);
 						} else {
-							mv.visitInsn(Opcodes.I2D);
+							int writeIntSlot = ctx.allocTempSlot();
+							if (needResult) {
+								mv.visitInsn(Opcodes.DUP);
+							}
+							mv.visitVarInsn(Opcodes.ISTORE, writeIntSlot);
+							mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
+							mv.visitVarInsn(Opcodes.ILOAD, writeIntSlot);
+							mv.visitInvokeDynamicInsn("setPropInt", "(Ljava/lang/Object;I)V", BSM_SET_PROP_INT, propName);
+							if (needResult) {
+								mv.visitInsn(Opcodes.I2D);
+								boxDouble(mv);
+							}
+							return;
 						}
 					}
 

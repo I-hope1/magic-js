@@ -594,6 +594,56 @@ public final class JSPolyGuards {
 		return buildFlatPolySwitchSetterDoubleLinear(shapes, offsets, types, n, fallback);
 	}
 
+	/** 构建异槽多态扁平 Switch 守卫（int setter 版）。签名 {@code (Object, int) -> void}。 */
+	public static MethodHandle buildFlatPolySwitchSetterInt(PolySnapshot snap, MethodHandle fallback) {
+		JSShape[] shapes  = snap.shapes();
+		int[]     offsets = snap.offsets();
+		byte[]    types   = snap.types();
+		int       n       = shapes.length;
+
+		if (!SUPPORTS_TABLE_SWITCH || n == 0) {
+			return buildFlatPolySwitchSetterIntLinear(shapes, offsets, types, n, fallback);
+		}
+
+		try {
+			int minId = Integer.MAX_VALUE, maxId = Integer.MIN_VALUE;
+			for (JSShape s : shapes) {
+				minId = Math.min(minId, s.id);
+				maxId = Math.max(maxId, s.id);
+			}
+			int span = maxId - minId + 1;
+
+			if (span <= n * 4 && span <= 64) {
+				MethodHandle fallbackWithSel = MethodHandles.dropArguments(fallback, 0, int.class);
+
+				MethodHandle[] targets = new MethodHandle[span];
+				Arrays.fill(targets, fallbackWithSel);
+
+				for (int i = 0; i < n; i++) {
+					int idx = shapes[i].id - minId;
+					int off = offsets[i];
+					MethodHandle fastSetter;
+					if (JSShape.isNumericType(types[i])) {
+						fastSetter = off < 8
+						 ? MH_SET_SLOT_INT[off]
+						 : MethodHandles.insertArguments(MH_SET_JS_OBJ_SLOT_INT, 0, off);
+					} else {
+						fastSetter = fallback;
+					}
+
+					targets[idx] = MethodHandles.dropArguments(fastSetter.asType(fallback.type()), 0, int.class);
+				}
+
+				MethodHandle ts       = invokeTableSwitch(fallbackWithSel, targets);
+				MethodHandle selector = buildShapeIdSelector(minId, span);
+
+				return MethodHandles.foldArguments(ts, selector);
+			}
+		} catch (Throwable ignored) { }
+
+		return buildFlatPolySwitchSetterIntLinear(shapes, offsets, types, n, fallback);
+	}
+
 	public static MethodHandle buildShapeIdSelector(int minId, int span) {
 		return MethodHandles.insertArguments(
 		 JSLinker.findStaticMH(JSPolyGuards.class, "shapeIdSelector", MethodType.methodType(int.class, int.class, int.class, Object.class)),
@@ -822,6 +872,32 @@ public final class JSPolyGuards {
 		} catch (Throwable t) { throw new RuntimeException(t); }
 	}
 
+	public static void polySetInt(JSShape[] shapes, int[] offsets, byte[] types, MethodHandle fallback, Object target,
+	                              int value) throws Throwable {
+		if (target instanceof JSObject jsObj) {
+			JSShape s = jsObj.shape;
+			for (int i = 0, n = shapes.length; i < n; i++) {
+				if (s == shapes[i]) {
+					if (JSShape.isNumericType(types[i])) {
+						jsObj.setDoubleSlot(offsets[i], (double) value);
+						return;
+					}
+					break;
+				}
+			}
+		}
+		fallback.invoke(target, value);
+	}
+
+	public static MethodHandle buildFlatPolySwitchSetterIntLinear(JSShape[] shapes, int[] offsets, byte[] types, int n,
+	                                                              MethodHandle fallback) {
+		try {
+			MethodHandle base = LOOKUP.findStatic(JSPolyGuards.class, "polySetInt",
+			 MethodType.methodType(void.class, JSShape[].class, int[].class, byte[].class, MethodHandle.class, Object.class, int.class));
+			return MethodHandles.insertArguments(base, 0, shapes, offsets, types, fallback);
+		} catch (Throwable t) { throw new RuntimeException(t); }
+	}
+
 	public static boolean isMatchPropAt(int propId, int offset, Object target) {
 		return target instanceof JSObject jsObj && jsObj.shape.hasPropertyAt(propId, offset);
 	}
@@ -974,6 +1050,22 @@ public final class JSPolyGuards {
 		int n = shapes.length;
 		if (n == 1) return MH_IS_EXACT_SHAPE_AND_INT32_DOUBLE.bindTo(shapes[0]);
 		return JSLinker.findStaticMH(JSPolyGuards.class, "isShapeNSetterIntDouble", MethodType.methodType(boolean.class, JSShape[].class, Object.class, double.class)).bindTo(shapes);
+	}
+
+	public static boolean isShapeNSetterInt(JSShape[] shapes, Object target, int val) {
+		if (target instanceof JSObject jsObj) {
+			JSShape s = jsObj.shape;
+			for (JSShape shape : shapes) {
+				if (s == shape) return true;
+			}
+		}
+		return false;
+	}
+
+	public static MethodHandle buildMultiShapeGuardSetterInt(JSShape[] shapes) {
+		int n = shapes.length;
+		if (n == 1) return MH_IS_EXACT_SHAPE_SETTER_INT.bindTo(shapes[0]);
+		return JSLinker.findStaticMH(JSPolyGuards.class, "isShapeNSetterInt", MethodType.methodType(boolean.class, JSShape[].class, Object.class, int.class)).bindTo(shapes);
 	}
 
 	public static boolean isShapeNSetterObject(JSShape[] shapes, Object target, Object val) {

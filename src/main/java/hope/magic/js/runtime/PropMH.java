@@ -21,5 +21,7 @@ public final class PropMH {
 	 SET_MEGAMORPHIC        = JSLinker.findStaticMH(JSLinker.class, "setPropMegamorphic", MethodType.methodType(void.class, ChainedCallSite.class, Object.class, Object.class, String.class)),
 	 SET_DOUBLE_GENERIC     = JSLinker.findStaticMH(JSLinker.class, "setPropDoubleGeneric", MethodType.methodType(void.class, Object.class, double.class, String.class)),
 	 SET_DOUBLE_FALLBACK    = JSLinker.findStaticMH(JSLinker.class, "setPropDoubleFallback", MethodType.methodType(void.class, ChainedCallSite.class, Object.class, double.class, String.class)),
-	 SET_DOUBLE_MEGAMORPHIC = JSLinker.findStaticMH(JSLinker.class, "setPropDoubleMegamorphic", MethodType.methodType(void.class, ChainedCallSite.class, Object.class, double.class, String.class));
+	 SET_DOUBLE_MEGAMORPHIC = JSLinker.findStaticMH(JSLinker.class, "setPropDoubleMegamorphic", MethodType.methodType(void.class, ChainedCallSite.class, Object.class, double.class, String.class)),
+	 SET_INT_FALLBACK       = JSLinker.findStaticMH(JSLinker.class, "setPropIntFallback", MethodType.methodType(void.class, ChainedCallSite.class, Object.class, int.class, String.class)),
+	 SET_INT_MEGAMORPHIC    = JSLinker.findStaticMH(JSLinker.class, "setPropIntMegamorphic", MethodType.methodType(void.class, ChainedCallSite.class, Object.class, int.class, String.class));
 }

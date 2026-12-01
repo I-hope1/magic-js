@@ -44,12 +44,15 @@ public class JSLinker {
 	public static final MethodHandle MH_IS_SAME_OBJECT_AND_ARGS;
 	public static final MethodHandle MH_INVOKE_INTERFACE_1        = JSJavaInterop.MH_INVOKE_INTERFACE_1;
 	public static final MethodHandle MH_TRANSITION_SET_DOUBLE;
+	public static final MethodHandle MH_TRANSITION_SET_INT;
 	public static final MethodHandle MH_TRANSITION_SET_OBJECT;
 	public static final MethodHandle MH_TRANSITION_SET_OBJECT_DOUBLE;
 	public static final MethodHandle MH_GET_ACCESSOR_PROP;
 	public static final MethodHandle MH_GET_PROTO_ACCESSOR_PROP;
 	public static final MethodHandle MH_SET_ACCESSOR_PROP;
+	public static final MethodHandle MH_SET_ACCESSOR_PROP_INT;
 	public static final MethodHandle MH_SET_NOOP_PROP;
+	public static final MethodHandle MH_SET_NOOP_PROP_INT;
 	public static final MethodHandle MH_ARRAY_LENGTH_INT;
 	public static final MethodHandle MH_ARRAY_LENGTH_DOUBLE;
 	public static final MethodHandle MH_GET_INDEX_JS_ARRAY        = JSIndexOps.MH_GET_INDEX_JS_ARRAY;
@@ -111,12 +114,15 @@ public class JSLinker {
 			MH_IS_SAME_OBJECT = LOOKUP.findStatic(JSLinker.class, "isSameObject", MethodType.methodType(boolean.class, Object.class, Object.class));
 			MH_IS_SAME_OBJECT_AND_ARGS = LOOKUP.findStatic(JSLinker.class, "isSameObjectAndArgs", MethodType.methodType(boolean.class, Object.class, Class[].class, Object.class, Object[].class));
 			MH_TRANSITION_SET_DOUBLE = LOOKUP.findStatic(JSLinker.class, "transitionSetDouble", MethodType.methodType(void.class, JSShape.class, int.class, Object.class, double.class));
+			MH_TRANSITION_SET_INT = LOOKUP.findStatic(JSLinker.class, "transitionSetInt", MethodType.methodType(void.class, JSShape.class, int.class, Object.class, int.class));
 			MH_TRANSITION_SET_OBJECT = LOOKUP.findStatic(JSLinker.class, "transitionSetObject", MethodType.methodType(void.class, JSShape.class, int.class, Object.class, Object.class));
 			MH_TRANSITION_SET_OBJECT_DOUBLE = LOOKUP.findStatic(JSLinker.class, "transitionSetObjectDouble", MethodType.methodType(void.class, JSShape.class, int.class, Object.class, Object.class));
 			MH_GET_ACCESSOR_PROP = LOOKUP.findStatic(JSLinker.class, "getAccessorProp", MethodType.methodType(Object.class, int.class, Object.class));
 			MH_GET_PROTO_ACCESSOR_PROP = LOOKUP.findStatic(JSLinker.class, "getPrototypeAccessorProp", MethodType.methodType(Object.class, PropertyAccessor.class, Object.class));
 			MH_SET_ACCESSOR_PROP = LOOKUP.findStatic(JSLinker.class, "setAccessorProp", MethodType.methodType(void.class, int.class, Object.class, Object.class));
+			MH_SET_ACCESSOR_PROP_INT = LOOKUP.findStatic(JSLinker.class, "setAccessorPropInt", MethodType.methodType(void.class, int.class, Object.class, int.class));
 			MH_SET_NOOP_PROP = LOOKUP.findStatic(JSLinker.class, "setNoopProp", MethodType.methodType(void.class, Object.class, Object.class));
+			MH_SET_NOOP_PROP_INT = LOOKUP.findStatic(JSLinker.class, "setNoopPropInt", MethodType.methodType(void.class, Object.class, int.class));
 			MH_ARRAY_LENGTH_INT = LOOKUP.findStatic(JSLinker.class, "getArrayLengthInt", MethodType.methodType(int.class, Object.class));
 			MH_ARRAY_LENGTH_DOUBLE = LOOKUP.findStatic(JSLinker.class, "getArrayLengthDouble", MethodType.methodType(double.class, Object.class));
 			MH_CREATE_BOUND_INSTANCE_METHOD = LOOKUP.findStatic(JSLinker.class, "createBoundInstanceMethod", MethodType.methodType(Object.class, Object.class, Class.class, String.class, int.class));
@@ -380,6 +386,24 @@ public class JSLinker {
 		MethodHandle megamorphic = MethodHandles.insertArguments(PropMH.SET_DOUBLE_MEGAMORPHIC, 3, sym).bindTo(site);
 		site.setMegamorphicTarget(megamorphic);
 		MethodHandle fallback = MethodHandles.insertArguments(PropMH.SET_DOUBLE_FALLBACK, 3, sym).bindTo(site);
+		MethodHandle fbTyped  = fallback.asType(type);
+		site.setInitialFallback(fbTyped);
+		site.setTarget(fbTyped);
+		return site;
+	}
+
+	public static CallSite bootstrapSetPropInt(
+	 MethodHandles.Lookup caller,
+	 String name,
+	 MethodType type,
+	 String propName
+	) {
+		String          sym  = SymbolTable.symbol(propName);
+		ChainedCallSite site = new ChainedCallSite(type, null);
+		site.setPropId(SymbolTable.id(sym));
+		MethodHandle megamorphic = MethodHandles.insertArguments(PropMH.SET_INT_MEGAMORPHIC, 3, sym).bindTo(site);
+		site.setMegamorphicTarget(megamorphic);
+		MethodHandle fallback = MethodHandles.insertArguments(PropMH.SET_INT_FALLBACK, 3, sym).bindTo(site);
 		MethodHandle fbTyped  = fallback.asType(type);
 		site.setInitialFallback(fbTyped);
 		site.setTarget(fbTyped);
@@ -823,9 +847,15 @@ public class JSLinker {
 			if (entry != 0L && (int) (entry >>> 32) == s.id) {
 				int  offset = (int) entry;
 				byte base   = s.getBaseType(offset);
-				if (s.isAccessor(offset) || !s.isWritable(offset)
-				    || !(base == JSShape.TYPE_DOUBLE || (base == JSShape.TYPE_INT && JSShape.isExactInt32(value)))) {
+				if (s.isAccessor(offset) || !s.isWritable(offset)) {
 					jsObj.putDouble(propName, value);
+					return;
+				}
+				if (base != JSShape.TYPE_DOUBLE) {
+					byte slotType = s.getSlotType(offset);
+					jsObj.shape = s.updatePropertyType(offset, (byte) ((slotType & ~JSShape.TYPE_MASK) | JSShape.TYPE_DOUBLE));
+					jsObj.setDoubleSlot(offset, value);
+					jsObj.onStructuralOrPropertyChange();
 					return;
 				}
 				jsObj.setDoubleSlot(offset, value);
@@ -837,18 +867,63 @@ public class JSLinker {
 			if (offset >= 0) {
 				ChainedCallSite.CACHE_VH.setOpaque(cache, idx, ((long) s.id << 32) | (offset & 0xFFFFFFFFL));
 				byte base = s.getBaseType(offset);
-				if (s.isAccessor(offset) || !s.isWritable(offset)
-				    || !(base == JSShape.TYPE_DOUBLE || (base == JSShape.TYPE_INT && JSShape.isExactInt32(value)))) {
+				if (s.isAccessor(offset) || !s.isWritable(offset)) {
 					jsObj.putDouble(propName, value);
+					return;
+				}
+				if (base != JSShape.TYPE_DOUBLE) {
+					byte slotType = s.getSlotType(offset);
+					jsObj.shape = s.updatePropertyType(offset, (byte) ((slotType & ~JSShape.TYPE_MASK) | JSShape.TYPE_DOUBLE));
+					jsObj.setDoubleSlot(offset, value);
+					jsObj.onStructuralOrPropertyChange();
 					return;
 				}
 				jsObj.setDoubleSlot(offset, value);
 				return;
 			}
-			jsObj.putDouble(propName, value);
+			jsObj.shape = s.addProperty(propId >= 0 ? propId : SymbolTable.id(propName), JSShape.TYPE_DOUBLE);
+			jsObj.setDoubleSlot(jsObj.shape.propertyCount - 1, value);
+			jsObj.onStructuralOrPropertyChange();
 			return;
 		}
 		setPropDoubleGeneric(target, value, propName);
+	}
+
+	public static void setPropIntMegamorphic(ChainedCallSite site, Object target, int value, String propName) {
+		if (target instanceof JSObject jsObj) {
+			JSShape s     = jsObj.shape;
+			long[]  cache = site.directCache;
+			if (cache == null) cache = site.getOrCreateDirectCache();
+			int idx = ChainedCallSite.cacheIndex(s.id);
+
+			long entry = (long) ChainedCallSite.CACHE_VH.getOpaque(cache, idx);
+			if (entry != 0L && (int) (entry >>> 32) == s.id) {
+				int  offset = (int) entry;
+				byte base   = s.getBaseType(offset);
+				if (s.isAccessor(offset) || !s.isWritable(offset) || !JSShape.isNumericType(base)) {
+					jsObj.putDouble(propName, (double) value);
+					return;
+				}
+				jsObj.setDoubleSlot(offset, (double) value);
+				return;
+			}
+
+			int propId = site.getPropId();
+			int offset = (propId >= 0) ? s.getOffset(propId) : s.getOffset(propName);
+			if (offset >= 0) {
+				ChainedCallSite.CACHE_VH.setOpaque(cache, idx, ((long) s.id << 32) | (offset & 0xFFFFFFFFL));
+				byte base = s.getBaseType(offset);
+				if (s.isAccessor(offset) || !s.isWritable(offset) || !JSShape.isNumericType(base)) {
+					jsObj.putDouble(propName, (double) value);
+					return;
+				}
+				jsObj.setDoubleSlot(offset, (double) value);
+				return;
+			}
+			jsObj.putDouble(propName, (double) value);
+			return;
+		}
+		setPropDoubleGeneric(target, (double) value, propName);
 	}
 
 	public static Object getPropGeneric(Object target, String propName) {
@@ -1129,7 +1204,15 @@ public class JSLinker {
 		}
 	}
 
+	public static void setAccessorPropInt(int offset, Object target, int value) {
+		setAccessorProp(offset, target, (double) value);
+	}
+
 	public static void setNoopProp(Object target, Object value) {
+		// 只读属性静默忽略
+	}
+
+	public static void setNoopPropInt(Object target, int value) {
 		// 只读属性静默忽略
 	}
 
@@ -1707,6 +1790,107 @@ public class JSLinker {
 		}
 	}
 
+	public static void setPropIntFallback(ChainedCallSite site, Object target, int value, String propName) {
+		if (site.getPropId() < 0) site.setPropId(SymbolTable.id(propName));
+		if (target == null || target == JSUndefined.INSTANCE) return;
+
+		if (target instanceof JSObject jsObj) {
+			boolean isPrototype = jsObj.getProtoSwitchPoint() != null || jsObj.isArrayPrototype();
+			if (isPrototype) {
+				jsObj.putDouble(propName, (double) value);
+				return;
+			}
+			if (target instanceof JSArray jsArr) {
+				jsArr.put(propName, (double) value);
+				return;
+			}
+			if (target instanceof JSContext.JSGlobalThis globalThis) {
+				globalThis.put(propName, (double) value);
+				return;
+			}
+			JSShape shape  = jsObj.shape;
+			int     propId = site.getPropId();
+			int     offset = (propId >= 0) ? shape.getOffset(propId) : shape.getOffset(propName);
+			if (offset >= 0) {
+				byte type = shape.getSlotType(offset);
+				if ((type & JSShape.FLAG_ACCESSOR) != 0) {
+					MethodHandle test         = MH_IS_EXACT_SHAPE_SETTER_INT.bindTo(shape);
+					MethodHandle setterTarget = MethodHandles.insertArguments(MH_SET_ACCESSOR_PROP_INT, 0, offset);
+					site.installGuardOrSwitchMegamorphic(test, setterTarget.asType(site.type()));
+					setAccessorPropInt(offset, target, value);
+					return;
+				}
+				if ((type & JSShape.FLAG_NOT_WRITABLE) != 0) {
+					MethodHandle test = MH_IS_EXACT_SHAPE_SETTER_INT.bindTo(shape);
+					site.installGuardOrSwitchMegamorphic(test, MH_SET_NOOP_PROP_INT.asType(site.type()));
+					return;
+				}
+
+				byte currentBaseType = (byte) (type & JSShape.TYPE_MASK);
+				if (!JSShape.isNumericType(currentBaseType)) {
+					// TYPE_UNKNOWN / TYPE_OBJECT -> TYPE_INT；已为 TYPE_INT / TYPE_DOUBLE 均无需变更 Shape
+					byte newSlotType = (byte) ((type & ~JSShape.TYPE_MASK) | JSShape.TYPE_INT);
+					jsObj.shape = shape.updatePropertyType(offset, newSlotType);
+					jsObj.setDoubleSlot(offset, (double) value);
+					jsObj.onStructuralOrPropertyChange();
+					return;
+				}
+
+				site.recordShape(shape, offset, currentBaseType);
+				if (site.isMegamorphic()) {
+					jsObj.setDoubleSlot(offset, (double) value);
+					return;
+				}
+
+				if (site.isOffsetEquivalent()) {
+					int          commonOff = site.getCommonOffset();
+					MethodHandle test      = JSPolyGuards.buildMultiShapeGuardSetterInt(site.getRecordedShapesArray());
+					MethodHandle directSlotSetter = (commonOff >= 0 && commonOff < 8)
+					 ? MH_SET_SLOT_INT[commonOff]
+					 : MethodHandles.insertArguments(MH_SET_JS_OBJ_SLOT_INT, 0, commonOff);
+					MethodHandle fallbackTarget = site.getMegamorphicTarget() != null ? site.getMegamorphicTarget() : (site.getInitialFallback() != null ? site.getInitialFallback() : site.getTarget());
+					site.setTarget(MethodHandles.guardWithTest(test, directSlotSetter.asType(site.type()), fallbackTarget.asType(site.type())));
+					jsObj.setDoubleSlot(commonOff, (double) value);
+					return;
+				}
+
+				if (site.getPolyCount() >= 2) {
+					MethodHandle fb = getAdaptiveFallback(site);
+					site.installFlatPolyGuard(JSPolyGuards.buildFlatPolySwitchSetterInt(site.snapshotPoly(), fb));
+				} else {
+					// Java int 天然满足 TYPE_INT 与 TYPE_DOUBLE 不变量，零值守卫，仅校验 Shape 指针
+					MethodHandle test = MH_IS_EXACT_SHAPE_SETTER_INT.bindTo(shape);
+					MethodHandle directSlotSetter = (offset < 8)
+					 ? MH_SET_SLOT_INT[offset]
+					 : MethodHandles.insertArguments(MH_SET_JS_OBJ_SLOT_INT, 0, offset);
+					site.installGuardOrSwitchMegamorphic(test, directSlotSetter);
+				}
+				jsObj.setDoubleSlot(offset, (double) value);
+				return;
+			}
+			if (propId < 0) {
+				propId = SymbolTable.id(propName);
+				site.setPropId(propId);
+			}
+			if (jsObj.getPrototype() != null && jsObj.getPrototype().handlePrototypePut(propId, target, (double) value)) {
+				return;
+			}
+			JSShape oldShape  = jsObj.shape;
+			JSShape newShape  = oldShape.addProperty(propId, JSShape.TYPE_INT);
+			int     newOffset = newShape.propertyCount - 1;
+
+			MethodHandle test         = MH_IS_EXACT_SHAPE_SETTER_INT.bindTo(oldShape);
+			MethodHandle directSetter = MethodHandles.insertArguments(MH_TRANSITION_SET_INT, 0, newShape, newOffset);
+			site.installGuardOrSwitchMegamorphic(test, directSetter);
+
+			jsObj.shape = newShape;
+			jsObj.setDoubleSlot(newOffset, (double) value);
+			return;
+		}
+
+		setPropDoubleGeneric(target, (double) value, propName);
+	}
+
 	public static void setPropDoubleFallback(ChainedCallSite site, Object target, double value, String propName) {
 		if (site.getPropId() < 0) site.setPropId(SymbolTable.id(propName));
 		if (target == null || target == JSUndefined.INSTANCE) return;
@@ -1743,28 +1927,25 @@ public class JSLinker {
 					return;
 				}
 
+				// setPropDouble 统一写入 TYPE_DOUBLE（若槽位原为 TYPE_INT 则单向拓宽为 TYPE_DOUBLE，消除热写路径 isExactInt32 守卫）
 				byte currentBaseType = (byte) (type & JSShape.TYPE_MASK);
-				byte targetBaseType  = JSShape.widenNumericType(currentBaseType, value);
-				if (currentBaseType != targetBaseType) {
-					byte newSlotType = (byte) ((type & ~JSShape.TYPE_MASK) | targetBaseType);
+				if (currentBaseType != JSShape.TYPE_DOUBLE) {
+					byte newSlotType = (byte) ((type & ~JSShape.TYPE_MASK) | JSShape.TYPE_DOUBLE);
 					jsObj.shape = shape.updatePropertyType(offset, newSlotType);
 					jsObj.setDoubleSlot(offset, value);
 					jsObj.onStructuralOrPropertyChange();
 					return;
 				}
 
-				site.recordShape(shape, offset, currentBaseType);
+				site.recordShape(shape, offset, JSShape.TYPE_DOUBLE);
 				if (site.isMegamorphic()) {
 					jsObj.setDoubleSlot(offset, value);
 					return;
 				}
 
 				if (site.isOffsetEquivalent()) {
-					int  commonOff  = site.getCommonOffset();
-					byte commonBase = (byte) (site.getCommonType() & JSShape.TYPE_MASK);
-					MethodHandle test = (commonBase == JSShape.TYPE_INT)
-					 ? buildMultiShapeGuardSetterIntDouble(site.getRecordedShapesArray())
-					 : buildMultiShapeGuardSetterDouble(site.getRecordedShapesArray());
+					int          commonOff = site.getCommonOffset();
+					MethodHandle test      = buildMultiShapeGuardSetterDouble(site.getRecordedShapesArray());
 					MethodHandle directSlotSetter = (commonOff >= 0 && commonOff < 8)
 					 ? MH_SET_SLOT_DOUBLE[commonOff]
 					 : MethodHandles.insertArguments(MH_SET_JS_OBJ_SLOT_DOUBLE, 0, commonOff);
@@ -1779,9 +1960,7 @@ public class JSLinker {
 					MethodHandle fb = getAdaptiveFallback(site);
 					site.installFlatPolyGuard(buildFlatPolySwitchSetterDouble(site.snapshotPoly(), fb));
 				} else {
-					MethodHandle test = (currentBaseType == JSShape.TYPE_INT)
-					 ? MH_IS_EXACT_SHAPE_AND_INT32_DOUBLE.bindTo(shape)
-					 : MH_IS_EXACT_SHAPE_SETTER_DOUBLE.bindTo(shape);
+					MethodHandle test = MH_IS_EXACT_SHAPE_SETTER_DOUBLE.bindTo(shape);
 					MethodHandle directSlotSetter;
 					if (offset < 8) {
 						// 0~7 In-Object：纯静态特化方法，内联深度 = 1
@@ -1803,13 +1982,10 @@ public class JSLinker {
 				return;
 			}
 			JSShape oldShape  = jsObj.shape;
-			byte    valType   = JSShape.numericBaseType(value);
-			JSShape newShape  = oldShape.addProperty(propId, valType);
+			JSShape newShape  = oldShape.addProperty(propId, JSShape.TYPE_DOUBLE);
 			int     newOffset = newShape.propertyCount - 1;
 
-			MethodHandle test = (valType == JSShape.TYPE_INT)
-			 ? MH_IS_EXACT_SHAPE_AND_INT32_DOUBLE.bindTo(oldShape)
-			 : MH_IS_EXACT_SHAPE_SETTER_DOUBLE.bindTo(oldShape);
+			MethodHandle test         = MH_IS_EXACT_SHAPE_SETTER_DOUBLE.bindTo(oldShape);
 			MethodHandle directSetter = MethodHandles.insertArguments(MH_TRANSITION_SET_DOUBLE, 0, newShape, newOffset);
 			site.installGuardOrSwitchMegamorphic(test, directSetter);
 
@@ -2788,6 +2964,12 @@ public class JSLinker {
 		obj.setDoubleSlot(slot, val);
 	}
 
+	public static void transitionSetInt(JSShape newShape, int slot, Object target, int val) {
+		JSObject obj = (JSObject) target;
+		obj.shape = newShape;
+		obj.setDoubleSlot(slot, (double) val);
+	}
+
 	public static void transitionSetObject(JSShape newShape, int slot, Object target, Object val) {
 		JSObject obj = (JSObject) target;
 		obj.shape = newShape;
@@ -3210,6 +3392,9 @@ public class JSLinker {
 		return target instanceof JSObject jsObj && jsObj.shape == expectedShape && jsObj.getPrototype() == expectedProto;
 	}
 	public static boolean isExactShapeSetterDouble(JSShape expected, Object target, double val) {
+		return target instanceof JSObject && ((JSObject) target).shape == expected;
+	}
+	public static boolean isExactShapeSetterInt(JSShape expected, Object target, int val) {
 		return target instanceof JSObject && ((JSObject) target).shape == expected;
 	}
 	public static boolean isExactShapeSetterObject(JSShape expected, Object target, Object val) {
