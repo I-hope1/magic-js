@@ -4012,10 +4012,15 @@ public class JSLinker {
 				if ((type & JSShape.FLAG_ACCESSOR) == 0) {
 					boolean      isDouble = (type & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
 					MethodHandle test     = MH_IS_EXACT_SHAPE_SETTER_OBJECT.bindTo(shape);
-					MethodHandle fastMH   = MethodHandles.insertArguments(
-					 isDouble ? UnboxedICMH.EQ_PROP_DOUBLE_FAST : UnboxedICMH.EQ_PROP_OBJECT_FAST,
-					 0, offset, strict
-					).asType(site.type());
+					MethodHandle fastMH;
+					if (isDouble && offset < 8) {
+						fastMH = (strict ? MH_EQ_SLOT_DOUBLE_STRICT[offset] : MH_EQ_SLOT_DOUBLE_LOOSE[offset]).asType(site.type());
+					} else {
+						fastMH = MethodHandles.insertArguments(
+						 isDouble ? UnboxedICMH.EQ_PROP_DOUBLE_FAST : UnboxedICMH.EQ_PROP_OBJECT_FAST,
+						 0, offset, strict
+						).asType(site.type());
+					}
 					site.installGuardOrSwitchMegamorphic(test, fastMH);
 					return isDouble
 					 ? eqPropDoubleFast(offset, strict, target, rhs)
@@ -4052,9 +4057,14 @@ public class JSLinker {
 				if ((type & JSShape.FLAG_ACCESSOR) == 0) {
 					boolean      isDouble = (type & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
 					MethodHandle test     = MH_IS_EXACT_SHAPE_SETTER_DOUBLE.bindTo(shape);
-					MethodHandle fastMH   = isDouble
-					 ? MethodHandles.insertArguments(UnboxedICMH.EQ_PROP_DOUBLE_WITH_DOUBLE_FAST, 0, offset).asType(site.type())
-					 : MethodHandles.insertArguments(UnboxedICMH.EQ_PROP_OBJECT_WITH_DOUBLE_FAST, 0, offset, strict).asType(site.type());
+					MethodHandle fastMH;
+					if (isDouble && offset < 8) {
+						fastMH = MH_EQ_SLOT_DOUBLE[offset].asType(site.type());
+					} else if (isDouble) {
+						fastMH = MethodHandles.insertArguments(UnboxedICMH.EQ_PROP_DOUBLE_WITH_DOUBLE_FAST, 0, offset).asType(site.type());
+					} else {
+						fastMH = MethodHandles.insertArguments(UnboxedICMH.EQ_PROP_OBJECT_WITH_DOUBLE_FAST, 0, offset, strict).asType(site.type());
+					}
 					site.installGuardOrSwitchMegamorphic(test, fastMH);
 					return isDouble
 					 ? eqPropDoubleWithDoubleFast(offset, target, rhs)

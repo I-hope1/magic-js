@@ -343,6 +343,33 @@ public class FastAccessor {
 		o.doubleFieldMask &= ~128L;
 		o.obj7 = val;
 	}
+
+	public static boolean eqSlot0Double(Object target, double rhs) { return Double.longBitsToDouble(((JSObject) target).prim0) == rhs; }
+	public static boolean eqSlot1Double(Object target, double rhs) { return Double.longBitsToDouble(((JSObject) target).prim1) == rhs; }
+	public static boolean eqSlot2Double(Object target, double rhs) { return Double.longBitsToDouble(((JSObject) target).prim2) == rhs; }
+	public static boolean eqSlot3Double(Object target, double rhs) { return Double.longBitsToDouble(((JSObject) target).prim3) == rhs; }
+	public static boolean eqSlot4Double(Object target, double rhs) { return Double.longBitsToDouble(((JSObject) target).prim4) == rhs; }
+	public static boolean eqSlot5Double(Object target, double rhs) { return Double.longBitsToDouble(((JSObject) target).prim5) == rhs; }
+	public static boolean eqSlot6Double(Object target, double rhs) { return Double.longBitsToDouble(((JSObject) target).prim6) == rhs; }
+	public static boolean eqSlot7Double(Object target, double rhs) { return Double.longBitsToDouble(((JSObject) target).prim7) == rhs; }
+
+	public static boolean eqSlot0DoubleLoose(Object target, Object rhs) { return JSOps.isEqDouble(rhs, Double.longBitsToDouble(((JSObject) target).prim0)); }
+	public static boolean eqSlot1DoubleLoose(Object target, Object rhs) { return JSOps.isEqDouble(rhs, Double.longBitsToDouble(((JSObject) target).prim1)); }
+	public static boolean eqSlot2DoubleLoose(Object target, Object rhs) { return JSOps.isEqDouble(rhs, Double.longBitsToDouble(((JSObject) target).prim2)); }
+	public static boolean eqSlot3DoubleLoose(Object target, Object rhs) { return JSOps.isEqDouble(rhs, Double.longBitsToDouble(((JSObject) target).prim3)); }
+	public static boolean eqSlot4DoubleLoose(Object target, Object rhs) { return JSOps.isEqDouble(rhs, Double.longBitsToDouble(((JSObject) target).prim4)); }
+	public static boolean eqSlot5DoubleLoose(Object target, Object rhs) { return JSOps.isEqDouble(rhs, Double.longBitsToDouble(((JSObject) target).prim5)); }
+	public static boolean eqSlot6DoubleLoose(Object target, Object rhs) { return JSOps.isEqDouble(rhs, Double.longBitsToDouble(((JSObject) target).prim6)); }
+	public static boolean eqSlot7DoubleLoose(Object target, Object rhs) { return JSOps.isEqDouble(rhs, Double.longBitsToDouble(((JSObject) target).prim7)); }
+
+	public static boolean eqSlot0DoubleStrict(Object target, Object rhs) { return JSOps.isStrictEqDouble(rhs, Double.longBitsToDouble(((JSObject) target).prim0)); }
+	public static boolean eqSlot1DoubleStrict(Object target, Object rhs) { return JSOps.isStrictEqDouble(rhs, Double.longBitsToDouble(((JSObject) target).prim1)); }
+	public static boolean eqSlot2DoubleStrict(Object target, Object rhs) { return JSOps.isStrictEqDouble(rhs, Double.longBitsToDouble(((JSObject) target).prim2)); }
+	public static boolean eqSlot3DoubleStrict(Object target, Object rhs) { return JSOps.isStrictEqDouble(rhs, Double.longBitsToDouble(((JSObject) target).prim3)); }
+	public static boolean eqSlot4DoubleStrict(Object target, Object rhs) { return JSOps.isStrictEqDouble(rhs, Double.longBitsToDouble(((JSObject) target).prim4)); }
+	public static boolean eqSlot5DoubleStrict(Object target, Object rhs) { return JSOps.isStrictEqDouble(rhs, Double.longBitsToDouble(((JSObject) target).prim5)); }
+	public static boolean eqSlot6DoubleStrict(Object target, Object rhs) { return JSOps.isStrictEqDouble(rhs, Double.longBitsToDouble(((JSObject) target).prim6)); }
+	public static boolean eqSlot7DoubleStrict(Object target, Object rhs) { return JSOps.isStrictEqDouble(rhs, Double.longBitsToDouble(((JSObject) target).prim7)); }
 	public static int getJSObjSlotAsInt(int slot, Object target) {
 		JSObject obj = (JSObject) target;
 		if (obj.isDoubleSlot(slot)) {

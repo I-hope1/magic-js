@@ -401,7 +401,8 @@ public class JSOps {
 	}
 
 	public static boolean isStrictEqDouble(Object a, double b) {
-		return a instanceof Number && ((Number) a).doubleValue() == b;
+		if (a instanceof Double d) return d.doubleValue() == b;
+		return a instanceof Number n && n.doubleValue() == b;
 	}
 
 	public static boolean isStrictEqString(Object a, String b) {
@@ -416,9 +417,14 @@ public class JSOps {
 	}
 
 	public static boolean isEqDouble(Object a, double b) {
-		if (a instanceof Number) return ((Number) a).doubleValue() == b;
-		if (a instanceof Boolean) return (((Boolean) a) ? 1.0 : 0.0) == b;
-		if (a instanceof String) return stringToDouble((String) a) == b;
+		if (a instanceof Double d) return d.doubleValue() == b;
+		return isEqDoubleSlow(a, b);
+	}
+
+	private static boolean isEqDoubleSlow(Object a, double b) {
+		if (a instanceof Number n) return n.doubleValue() == b;
+		if (a instanceof Boolean bool) return (bool ? 1.0 : 0.0) == b;
+		if (a instanceof String s) return stringToDouble(s) == b;
 		if (a instanceof JSObject) return isEqDouble(toPrimitive(a, false), b);
 		return false;
 	}

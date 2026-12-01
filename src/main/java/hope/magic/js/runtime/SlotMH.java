@@ -14,6 +14,9 @@ public final class SlotMH {
 	public static final MethodHandle[] MH_SET_SLOT_PURE_OBJECT   = new MethodHandle[8];
 	public static final MethodHandle[] MH_GET_SLOT_DOUBLE_AS_OBJ = new MethodHandle[8];
 	public static final MethodHandle[] MH_SET_SLOT_DOUBLE_AS_OBJ = new MethodHandle[8];
+	public static final MethodHandle[] MH_EQ_SLOT_DOUBLE         = new MethodHandle[8];
+	public static final MethodHandle[] MH_EQ_SLOT_DOUBLE_LOOSE   = new MethodHandle[8];
+	public static final MethodHandle[] MH_EQ_SLOT_DOUBLE_STRICT  = new MethodHandle[8];
 	public static final MethodHandle   MH_GET_JS_OBJ_SLOT;
 	public static final MethodHandle   MH_SET_JS_OBJ_SLOT;
 	public static final MethodHandle   MH_GET_JS_OBJ_SLOT_INT;
@@ -48,6 +51,9 @@ public final class SlotMH {
 				MH_SET_SLOT_PURE_OBJECT[i] = LOOKUP.findStatic(FastAccessor.class, "setSlot" + i + "PureObject", MethodType.methodType(void.class, Object.class, Object.class));
 				MH_GET_SLOT_DOUBLE_AS_OBJ[i] = LOOKUP.findStatic(FastAccessor.class, "getSlot" + i + "DoubleAsObject", MethodType.methodType(Object.class, Object.class));
 				MH_SET_SLOT_DOUBLE_AS_OBJ[i] = LOOKUP.findStatic(FastAccessor.class, "setSlot" + i + "DoubleAsObject", MethodType.methodType(void.class, Object.class, Object.class));
+				MH_EQ_SLOT_DOUBLE[i] = LOOKUP.findStatic(FastAccessor.class, "eqSlot" + i + "Double", MethodType.methodType(boolean.class, Object.class, double.class));
+				MH_EQ_SLOT_DOUBLE_LOOSE[i] = LOOKUP.findStatic(FastAccessor.class, "eqSlot" + i + "DoubleLoose", MethodType.methodType(boolean.class, Object.class, Object.class));
+				MH_EQ_SLOT_DOUBLE_STRICT[i] = LOOKUP.findStatic(FastAccessor.class, "eqSlot" + i + "DoubleStrict", MethodType.methodType(boolean.class, Object.class, Object.class));
 			}
 
 			MH_IS_EXACT_SHAPE_SETTER_DOUBLE = LOOKUP.findStatic(JSLinker.class, "isExactShapeSetterDouble", MethodType.methodType(boolean.class, JSShape.class, Object.class, double.class));
