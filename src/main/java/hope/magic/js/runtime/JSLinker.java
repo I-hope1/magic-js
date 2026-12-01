@@ -216,14 +216,14 @@ public class JSLinker {
 		return JSPolyGuards.polyGetLong(shapes, offsets, fallback, target);
 	}
 
-	public static void polySetObject(JSShape[] shapes, int[] offsets, MethodHandle fallback, Object target, Object value)
-	 throws Throwable {
-		JSPolyGuards.polySetObject(shapes, offsets, fallback, target, value);
+	public static void polySetObject(JSShape[] shapes, int[] offsets, byte[] types, MethodHandle fallback, Object target,
+	                                 Object value) throws Throwable {
+		JSPolyGuards.polySetObject(shapes, offsets, types, fallback, target, value);
 	}
 
-	public static void polySetDouble(JSShape[] shapes, int[] offsets, MethodHandle fallback, Object target, double value)
-	 throws Throwable {
-		JSPolyGuards.polySetDouble(shapes, offsets, fallback, target, value);
+	public static void polySetDouble(JSShape[] shapes, int[] offsets, byte[] types, MethodHandle fallback, Object target,
+	                                 double value) throws Throwable {
+		JSPolyGuards.polySetDouble(shapes, offsets, types, fallback, target, value);
 	}
 
 	public static boolean isMatchPropAt(int propId, int offset, Object target) {
@@ -238,6 +238,14 @@ public class JSLinker {
 		return JSPolyGuards.buildMultiShapeGuard(shapes, propId, commonOff);
 	}
 
+	static MethodHandle buildMultiShapeGuardBaseType(JSShape[] shapes, int propId, int commonOff, byte expectedBaseType) {
+		return JSPolyGuards.buildMultiShapeGuardBaseType(shapes, propId, commonOff, expectedBaseType);
+	}
+
+	static MethodHandle buildMultiShapeGuardNumeric(JSShape[] shapes, int propId, int commonOff) {
+		return JSPolyGuards.buildMultiShapeGuardNumeric(shapes, propId, commonOff);
+	}
+
 	public static boolean isShapeNSetterDouble(JSShape[] shapes, Object target, double val) {
 		return JSPolyGuards.isShapeNSetterDouble(shapes, target, val);
 	}
@@ -246,12 +254,20 @@ public class JSLinker {
 		return JSPolyGuards.buildMultiShapeGuardSetterDouble(shapes);
 	}
 
+	static MethodHandle buildMultiShapeGuardSetterIntDouble(JSShape[] shapes) {
+		return JSPolyGuards.buildMultiShapeGuardSetterIntDouble(shapes);
+	}
+
 	public static boolean isShapeNSetterObject(JSShape[] shapes, Object target, Object val) {
 		return JSPolyGuards.isShapeNSetterObject(shapes, target, val);
 	}
 
 	static MethodHandle buildMultiShapeGuardSetterObject(JSShape[] shapes) {
 		return JSPolyGuards.buildMultiShapeGuardSetterObject(shapes);
+	}
+
+	static MethodHandle buildMultiShapeGuardSetterTypedObject(JSShape[] shapes, byte expectedBaseType) {
+		return JSPolyGuards.buildMultiShapeGuardSetterTypedObject(shapes, expectedBaseType);
 	}
 
 	static MethodHandle getAdaptiveFallback(ChainedCallSite site) {
@@ -656,7 +672,7 @@ public class JSLinker {
 			int propId = site.getPropId();
 			int offset = (propId >= 0) ? s.getOffset(propId) : s.getOffset(propName);
 			if (offset >= 0) {
-				if (s.getBaseType(offset) == JSShape.TYPE_DOUBLE || jsObj.isDoubleSlot(offset)) {
+				if (JSShape.isNumericType(s.getBaseType(offset)) || jsObj.isDoubleSlot(offset)) {
 					ChainedCallSite.CACHE_VH.setOpaque(cache, idx, ((long) s.id << 32) | (offset & 0xFFFFFFFFL));
 					return jsObj.getDoubleSlot(offset);
 				}
@@ -678,16 +694,24 @@ public class JSLinker {
 			long entry = (long) ChainedCallSite.CACHE_VH.getOpaque(cache, idx);
 			if (entry != 0L && (int) (entry >>> 32) == s.id) {
 				if (ChainedCallSite.ENABLE_STATS) ChainedCallSite.STATS_HITS.increment();
-				return (int) jsObj.getDoubleSlot((int) entry);
+				int off = (int) (entry & 0x7FFFFFFFL);
+				return (entry & 0x80000000L) != 0L
+				 ? (int) jsObj.getDoubleSlot(off)
+				 : JSOps.toInt(jsObj.getDoubleSlot(off));
 			}
 
 			if (ChainedCallSite.ENABLE_STATS) ChainedCallSite.STATS_MISSES.increment();
 			int propId = site.getPropId();
 			int offset = (propId >= 0) ? s.getOffset(propId) : s.getOffset(propName);
 			if (offset >= 0) {
-				if (s.getBaseType(offset) == JSShape.TYPE_DOUBLE || jsObj.isDoubleSlot(offset)) {
-					ChainedCallSite.CACHE_VH.setOpaque(cache, idx, ((long) s.id << 32) | (offset & 0xFFFFFFFFL));
+				byte base = s.getBaseType(offset);
+				if (base == JSShape.TYPE_INT) {
+					ChainedCallSite.CACHE_VH.setOpaque(cache, idx, ((long) s.id << 32) | 0x80000000L | (offset & 0x7FFFFFFFL));
 					return (int) jsObj.getDoubleSlot(offset);
+				}
+				if (base == JSShape.TYPE_DOUBLE || jsObj.isDoubleSlot(offset)) {
+					ChainedCallSite.CACHE_VH.setOpaque(cache, idx, ((long) s.id << 32) | (offset & 0x7FFFFFFFL));
+					return JSOps.toInt(jsObj.getDoubleSlot(offset));
 				}
 			}
 			return JSOps.toInt(jsObj.get(propName));
@@ -714,7 +738,7 @@ public class JSLinker {
 			int propId = site.getPropId();
 			int offset = (propId >= 0) ? s.getOffset(propId) : s.getOffset(propName);
 			if (offset >= 0) {
-				if (s.getBaseType(offset) == JSShape.TYPE_DOUBLE || jsObj.isDoubleSlot(offset)) {
+				if (JSShape.isNumericType(s.getBaseType(offset)) || jsObj.isDoubleSlot(offset)) {
 					ChainedCallSite.CACHE_VH.setOpaque(cache, idx, ((long) s.id << 32) | (offset & 0xFFFFFFFFL));
 					return (long) jsObj.getDoubleSlot(offset);
 				}
@@ -740,18 +764,20 @@ public class JSLinker {
 					jsObj.put(propName, value);
 					return;
 				}
+				byte base = s.getBaseType(offset);
 				if (value instanceof Number num) {
-					if (s.getBaseType(offset) == JSShape.TYPE_DOUBLE) {
-						jsObj.setDoubleSlot(offset, num.doubleValue());
+					double dVal = num.doubleValue();
+					if (base == JSShape.TYPE_DOUBLE || (base == JSShape.TYPE_INT && JSShape.isExactInt32(dVal))) {
+						jsObj.setDoubleSlot(offset, dVal);
 						return;
 					}
 				} else {
-					if (s.getBaseType(offset) == JSShape.TYPE_OBJECT) {
+					if (base == JSShape.TYPE_OBJECT) {
 						jsObj.setSlot(offset, value);
 						return;
 					}
 				}
-				// 发生跨类型写入 (Double <-> Object)，必须走 put 执行状态机形状迁移
+				// 发生跨类型写入 (Int -> Double 或 Numeric <-> Object)，必须走 put 执行状态机形状迁移
 				jsObj.put(propName, value);
 				return;
 			}
@@ -764,13 +790,15 @@ public class JSLinker {
 					jsObj.put(propName, value);
 					return;
 				}
+				byte base = s.getBaseType(offset);
 				if (value instanceof Number num) {
-					if (s.getBaseType(offset) == JSShape.TYPE_DOUBLE) {
-						jsObj.setDoubleSlot(offset, num.doubleValue());
+					double dVal = num.doubleValue();
+					if (base == JSShape.TYPE_DOUBLE || (base == JSShape.TYPE_INT && JSShape.isExactInt32(dVal))) {
+						jsObj.setDoubleSlot(offset, dVal);
 						return;
 					}
 				} else {
-					if (s.getBaseType(offset) == JSShape.TYPE_OBJECT) {
+					if (base == JSShape.TYPE_OBJECT) {
 						jsObj.setSlot(offset, value);
 						return;
 					}
@@ -793,8 +821,10 @@ public class JSLinker {
 
 			long entry = (long) ChainedCallSite.CACHE_VH.getOpaque(cache, idx);
 			if (entry != 0L && (int) (entry >>> 32) == s.id) {
-				int offset = (int) entry;
-				if (s.isAccessor(offset) || !s.isWritable(offset) || s.getBaseType(offset) != JSShape.TYPE_DOUBLE) {
+				int  offset = (int) entry;
+				byte base   = s.getBaseType(offset);
+				if (s.isAccessor(offset) || !s.isWritable(offset)
+				    || !(base == JSShape.TYPE_DOUBLE || (base == JSShape.TYPE_INT && JSShape.isExactInt32(value)))) {
 					jsObj.putDouble(propName, value);
 					return;
 				}
@@ -806,7 +836,9 @@ public class JSLinker {
 			int offset = (propId >= 0) ? s.getOffset(propId) : s.getOffset(propName);
 			if (offset >= 0) {
 				ChainedCallSite.CACHE_VH.setOpaque(cache, idx, ((long) s.id << 32) | (offset & 0xFFFFFFFFL));
-				if (s.isAccessor(offset) || !s.isWritable(offset) || s.getBaseType(offset) != JSShape.TYPE_DOUBLE) {
+				byte base = s.getBaseType(offset);
+				if (s.isAccessor(offset) || !s.isWritable(offset)
+				    || !(base == JSShape.TYPE_DOUBLE || (base == JSShape.TYPE_INT && JSShape.isExactInt32(value)))) {
 					jsObj.putDouble(propName, value);
 					return;
 				}
@@ -1135,21 +1167,23 @@ public class JSLinker {
 				if (site.isOffsetEquivalent()) {
 					int          commonOff  = site.getCommonOffset();
 					byte         commonType = site.getCommonType();
-					MethodHandle test       = buildMultiShapeGuard(site.getRecordedShapesArray(), site.getPropId(), commonOff);
-
+					MethodHandle test;
 					MethodHandle directSlotGetter;
-					if ((commonType & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE) {
-						// 全为 Double 槽位：直接读 double 并装箱
+					if (JSShape.isNumericType(commonType)) {
+						// 全为数值槽位 (TYPE_DOUBLE / TYPE_INT)：直接读 double 并装箱
+						test = buildMultiShapeGuardNumeric(site.getRecordedShapesArray(), site.getPropId(), commonOff);
 						directSlotGetter = (commonOff < 8)
 						 ? MH_GET_SLOT_DOUBLE_AS_OBJ[commonOff]
 						 : MethodHandles.insertArguments(MH_GET_JS_OBJ_SLOT_DOUBLE_AS_OBJ, 0, commonOff);
 					} else if ((commonType & JSShape.TYPE_MASK) == JSShape.TYPE_OBJECT) {
 						// 全为 Object 槽位：零掩码检查直接读引用
+						test = buildMultiShapeGuardBaseType(site.getRecordedShapesArray(), site.getPropId(), commonOff, JSShape.TYPE_OBJECT);
 						directSlotGetter = (commonOff < 8)
 						 ? MH_GET_SLOT_PURE_OBJECT[commonOff]
 						 : MethodHandles.insertArguments(MH_GET_JS_OBJ_SLOT, 0, commonOff);
 					} else {
-						// 槽位类型存在混合 (既有 double 也有 object)：回退使用带 doubleFieldMask 动态判断的安全读
+						// 槽位类型存在混合：回退使用带 doubleFieldMask 动态判断的安全读
+						test = buildMultiShapeGuard(site.getRecordedShapesArray(), site.getPropId(), commonOff);
 						directSlotGetter = (commonOff < 8)
 						 ? MH_GET_SLOT_OBJECT[commonOff]
 						 : MethodHandles.insertArguments(MH_GET_JS_OBJ_SLOT, 0, commonOff);
@@ -1166,13 +1200,13 @@ public class JSLinker {
 					PolySnapshot snap = site.snapshotPoly();
 					site.installFlatPolyGuard(buildFlatPolySwitchObject(snap, fb));
 				} else {
-					MethodHandle test         = MH_IS_EXACT_SHAPE.bindTo(shape);
-					boolean      isDoubleSlot = (type & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
+					MethodHandle test          = MH_IS_EXACT_SHAPE.bindTo(shape);
+					boolean      isNumericSlot = JSShape.isNumericType(type);
 					MethodHandle directSlotGetter;
 					if (offset < 8) {
-						directSlotGetter = isDoubleSlot ? MH_GET_SLOT_DOUBLE_AS_OBJ[offset] : MH_GET_SLOT_PURE_OBJECT[offset];
+						directSlotGetter = isNumericSlot ? MH_GET_SLOT_DOUBLE_AS_OBJ[offset] : MH_GET_SLOT_PURE_OBJECT[offset];
 					} else {
-						directSlotGetter = isDoubleSlot
+						directSlotGetter = isNumericSlot
 						 ? MethodHandles.insertArguments(MH_GET_JS_OBJ_SLOT_DOUBLE_AS_OBJ, 0, offset)
 						 : MethodHandles.insertArguments(MH_GET_JS_OBJ_SLOT, 0, offset);
 					}
@@ -1443,11 +1477,11 @@ public class JSLinker {
 				}
 
 				byte currentBaseType = (byte) (type & JSShape.TYPE_MASK);
-				byte newBaseType     = (value instanceof Number) ? JSShape.TYPE_DOUBLE : JSShape.TYPE_OBJECT;
+				byte newBaseType     = JSShape.widenValueBaseType(currentBaseType, value);
 				if (currentBaseType != newBaseType) {
 					byte newSlotType = (byte) ((type & ~JSShape.TYPE_MASK) | newBaseType);
 					jsObj.shape = shape.updatePropertyType(offset, newSlotType);
-					if (newBaseType == JSShape.TYPE_DOUBLE) {
+					if (JSShape.isNumericType(newBaseType)) {
 						jsObj.setDoubleSlot(offset, JSOps.toDouble(value));
 					} else {
 						jsObj.setSlot(offset, value);
@@ -1456,10 +1490,10 @@ public class JSLinker {
 					return;
 				}
 
-				boolean isDouble = (type & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE && (value instanceof Number);
+				boolean isNumeric = JSShape.isNumericType(currentBaseType);
 				site.recordShape(shape, offset, type);
 				if (site.isMegamorphic()) {
-					if (isDouble) {
+					if (isNumeric) {
 						jsObj.setDoubleSlot(offset, JSOps.toDouble(value));
 					} else {
 						jsObj.setSlot(offset, value);
@@ -1467,26 +1501,21 @@ public class JSLinker {
 					return;
 				}
 				if (site.isOffsetEquivalent()) {
-					int          commonOff      = site.getCommonOffset();
-					byte         commonType     = site.getCommonType();
-					boolean      isCommonDouble = (commonType & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE && (value instanceof Number);
-					MethodHandle test           = buildMultiShapeGuardSetterObject(site.getRecordedShapesArray());
-					MethodHandle baseSetter = (commonOff >= 0 && commonOff < 8)
-					 ? (isCommonDouble ? MH_SET_SLOT_DOUBLE[commonOff] : MH_SET_SLOT_OBJECT[commonOff])
-					 : (isCommonDouble ? MethodHandles.insertArguments(MH_SET_JS_OBJ_SLOT_DOUBLE, 0, commonOff) : MethodHandles.insertArguments(MH_SET_JS_OBJ_SLOT, 0, commonOff));
+					int          commonOff       = site.getCommonOffset();
+					byte         commonBase      = (byte) (site.getCommonType() & JSShape.TYPE_MASK);
+					boolean      isCommonNumeric = JSShape.isNumericType(commonBase);
+					MethodHandle test            = buildMultiShapeGuardSetterTypedObject(site.getRecordedShapesArray(), commonBase);
 					MethodHandle directSlotSetter;
-					if (offset < 8) {
-						// 0~7 In-Object：纯静态特化方法，内联深度 = 1
-						directSlotSetter = isDouble ? MH_SET_SLOT_DOUBLE_AS_OBJ[offset] : MH_SET_SLOT_OBJECT[offset];
+					if (commonOff < 8) {
+						directSlotSetter = isCommonNumeric ? MH_SET_SLOT_DOUBLE_AS_OBJ[commonOff] : MH_SET_SLOT_OBJECT[commonOff];
 					} else {
-						// >=8 溢出槽：直接绑定 offset，内联深度 = 1
-						directSlotSetter = isDouble
-						 ? MethodHandles.insertArguments(MH_SET_JS_OBJ_SLOT_DOUBLE_AS_OBJ, 0, offset)
-						 : MethodHandles.insertArguments(MH_SET_JS_OBJ_SLOT, 0, offset);
+						directSlotSetter = isCommonNumeric
+						 ? MethodHandles.insertArguments(MH_SET_JS_OBJ_SLOT_DOUBLE_AS_OBJ, 0, commonOff)
+						 : MethodHandles.insertArguments(MH_SET_JS_OBJ_SLOT, 0, commonOff);
 					}
 					MethodHandle fallbackTarget = site.getMegamorphicTarget() != null ? site.getMegamorphicTarget() : (site.getInitialFallback() != null ? site.getInitialFallback() : site.getTarget());
 					site.setTarget(MethodHandles.guardWithTest(test, directSlotSetter.asType(site.type()), fallbackTarget.asType(site.type())));
-					if (isCommonDouble) {
+					if (isCommonNumeric) {
 						jsObj.setDoubleSlot(commonOff, JSOps.toDouble(value));
 					} else {
 						jsObj.setSlot(commonOff, value);
@@ -1499,23 +1528,24 @@ public class JSLinker {
 					MethodHandle fb = getAdaptiveFallback(site);
 					site.installFlatPolyGuard(buildFlatPolySwitchSetterObject(site.snapshotPoly(), fb));
 				} else {
-					MethodHandle test = MH_IS_EXACT_SHAPE_SETTER_OBJECT.bindTo(shape);
-					MethodHandle baseSetter = offset < 8
-					 ? (isDouble ? MH_SET_SLOT_DOUBLE[offset] : MH_SET_SLOT_OBJECT[offset])
-					 : (isDouble ? MethodHandles.insertArguments(MH_SET_JS_OBJ_SLOT_DOUBLE, 0, offset) : MethodHandles.insertArguments(MH_SET_JS_OBJ_SLOT, 0, offset));
+					MethodHandle test = (currentBaseType == JSShape.TYPE_INT)
+					 ? MH_IS_EXACT_SHAPE_AND_INT32_OBJECT.bindTo(shape)
+					 : (currentBaseType == JSShape.TYPE_DOUBLE
+					  ? MH_IS_EXACT_SHAPE_AND_NUMBER_OBJECT.bindTo(shape)
+					  : MH_IS_EXACT_SHAPE_AND_NON_NUMBER_OBJECT.bindTo(shape));
 					MethodHandle directSlotSetter;
 					if (offset < 8) {
 						// 0~7 In-Object：纯静态特化方法，内联深度 = 1
-						directSlotSetter = isDouble ? MH_SET_SLOT_DOUBLE_AS_OBJ[offset] : MH_SET_SLOT_OBJECT[offset];
+						directSlotSetter = isNumeric ? MH_SET_SLOT_DOUBLE_AS_OBJ[offset] : MH_SET_SLOT_OBJECT[offset];
 					} else {
 						// >=8 溢出槽：直接绑定 offset，内联深度 = 1
-						directSlotSetter = isDouble
+						directSlotSetter = isNumeric
 						 ? MethodHandles.insertArguments(MH_SET_JS_OBJ_SLOT_DOUBLE_AS_OBJ, 0, offset)
 						 : MethodHandles.insertArguments(MH_SET_JS_OBJ_SLOT, 0, offset);
 					}
 					site.installGuardOrSwitchMegamorphic(test, directSlotSetter.asType(site.type()));
 				}
-				if (isDouble) {
+				if (isNumeric) {
 					jsObj.setDoubleSlot(offset, JSOps.toDouble(value));
 				} else {
 					jsObj.setSlot(offset, value);
@@ -1530,18 +1560,22 @@ public class JSLinker {
 				return;
 			}
 			JSShape oldShape  = jsObj.shape;
-			byte    valType   = (value instanceof Number) ? JSShape.TYPE_DOUBLE : JSShape.TYPE_OBJECT;
+			byte    valType   = JSShape.valueBaseType(value);
 			JSShape newShape  = oldShape.addProperty(propId, valType);
 			int     newOffset = newShape.propertyCount - 1;
 
-			MethodHandle test = MH_IS_EXACT_SHAPE_SETTER_OBJECT.bindTo(oldShape);
-			MethodHandle directSetter = (valType == JSShape.TYPE_DOUBLE)
+			MethodHandle test = (valType == JSShape.TYPE_INT)
+			 ? MH_IS_EXACT_SHAPE_AND_INT32_OBJECT.bindTo(oldShape)
+			 : (valType == JSShape.TYPE_DOUBLE
+			  ? MH_IS_EXACT_SHAPE_AND_NUMBER_OBJECT.bindTo(oldShape)
+			  : MH_IS_EXACT_SHAPE_AND_NON_NUMBER_OBJECT.bindTo(oldShape));
+			MethodHandle directSetter = JSShape.isNumericType(valType)
 			 ? MethodHandles.insertArguments(MH_TRANSITION_SET_OBJECT_DOUBLE, 0, newShape, newOffset)
 			 : MethodHandles.insertArguments(MH_TRANSITION_SET_OBJECT, 0, newShape, newOffset);
 			site.installGuardOrSwitchMegamorphic(test, directSetter);
 
 			jsObj.shape = newShape;
-			if (valType == JSShape.TYPE_DOUBLE) {
+			if (JSShape.isNumericType(valType)) {
 				jsObj.setDoubleSlot(newOffset, JSOps.toDouble(value));
 			} else {
 				jsObj.setSlot(newOffset, value);
@@ -1710,23 +1744,27 @@ public class JSLinker {
 				}
 
 				byte currentBaseType = (byte) (type & JSShape.TYPE_MASK);
-				if (currentBaseType != JSShape.TYPE_DOUBLE) {
-					byte newSlotType = (byte) ((type & ~JSShape.TYPE_MASK) | JSShape.TYPE_DOUBLE);
+				byte targetBaseType  = JSShape.widenNumericType(currentBaseType, value);
+				if (currentBaseType != targetBaseType) {
+					byte newSlotType = (byte) ((type & ~JSShape.TYPE_MASK) | targetBaseType);
 					jsObj.shape = shape.updatePropertyType(offset, newSlotType);
 					jsObj.setDoubleSlot(offset, value);
 					jsObj.onStructuralOrPropertyChange();
 					return;
 				}
 
-				site.recordShape(shape, offset, JSShape.TYPE_DOUBLE);
+				site.recordShape(shape, offset, currentBaseType);
 				if (site.isMegamorphic()) {
 					jsObj.setDoubleSlot(offset, value);
 					return;
 				}
 
 				if (site.isOffsetEquivalent()) {
-					int          commonOff = site.getCommonOffset();
-					MethodHandle test      = buildMultiShapeGuardSetterDouble(site.getRecordedShapesArray());
+					int  commonOff  = site.getCommonOffset();
+					byte commonBase = (byte) (site.getCommonType() & JSShape.TYPE_MASK);
+					MethodHandle test = (commonBase == JSShape.TYPE_INT)
+					 ? buildMultiShapeGuardSetterIntDouble(site.getRecordedShapesArray())
+					 : buildMultiShapeGuardSetterDouble(site.getRecordedShapesArray());
 					MethodHandle directSlotSetter = (commonOff >= 0 && commonOff < 8)
 					 ? MH_SET_SLOT_DOUBLE[commonOff]
 					 : MethodHandles.insertArguments(MH_SET_JS_OBJ_SLOT_DOUBLE, 0, commonOff);
@@ -1741,7 +1779,9 @@ public class JSLinker {
 					MethodHandle fb = getAdaptiveFallback(site);
 					site.installFlatPolyGuard(buildFlatPolySwitchSetterDouble(site.snapshotPoly(), fb));
 				} else {
-					MethodHandle test = MH_IS_EXACT_SHAPE_SETTER_DOUBLE.bindTo(shape);
+					MethodHandle test = (currentBaseType == JSShape.TYPE_INT)
+					 ? MH_IS_EXACT_SHAPE_AND_INT32_DOUBLE.bindTo(shape)
+					 : MH_IS_EXACT_SHAPE_SETTER_DOUBLE.bindTo(shape);
 					MethodHandle directSlotSetter;
 					if (offset < 8) {
 						// 0~7 In-Object：纯静态特化方法，内联深度 = 1
@@ -1763,10 +1803,13 @@ public class JSLinker {
 				return;
 			}
 			JSShape oldShape  = jsObj.shape;
-			JSShape newShape  = oldShape.addProperty(propId, JSShape.TYPE_DOUBLE);
+			byte    valType   = JSShape.numericBaseType(value);
+			JSShape newShape  = oldShape.addProperty(propId, valType);
 			int     newOffset = newShape.propertyCount - 1;
 
-			MethodHandle test         = MH_IS_EXACT_SHAPE_SETTER_DOUBLE.bindTo(oldShape);
+			MethodHandle test = (valType == JSShape.TYPE_INT)
+			 ? MH_IS_EXACT_SHAPE_AND_INT32_DOUBLE.bindTo(oldShape)
+			 : MH_IS_EXACT_SHAPE_SETTER_DOUBLE.bindTo(oldShape);
 			MethodHandle directSetter = MethodHandles.insertArguments(MH_TRANSITION_SET_DOUBLE, 0, newShape, newOffset);
 			site.installGuardOrSwitchMegamorphic(test, directSetter);
 
@@ -3172,6 +3215,31 @@ public class JSLinker {
 	public static boolean isExactShapeSetterObject(JSShape expected, Object target, Object val) {
 		return target instanceof JSObject && ((JSObject) target).shape == expected;
 	}
+	public static boolean isExactShapeAndInt32Double(JSShape expected, Object target, double val) {
+		return target instanceof JSObject && ((JSObject) target).shape == expected && JSShape.isExactInt32(val);
+	}
+	public static boolean isExactShapeAndInt32Object(JSShape expected, Object target, Object val) {
+		return target instanceof JSObject && ((JSObject) target).shape == expected
+		       && val instanceof Number num && JSShape.isExactInt32(num.doubleValue());
+	}
+	public static boolean isExactShapeAndNumberObject(JSShape expected, Object target, Object val) {
+		return target instanceof JSObject && ((JSObject) target).shape == expected && val instanceof Number;
+	}
+	public static boolean isExactShapeAndNonNumberObject(JSShape expected, Object target, Object val) {
+		return target instanceof JSObject && ((JSObject) target).shape == expected && !(val instanceof Number);
+	}
+	public static boolean isInt32SetterDouble(Object target, double val) {
+		return JSShape.isExactInt32(val);
+	}
+	public static boolean isInt32SetterObject(Object target, Object val) {
+		return val instanceof Number num && JSShape.isExactInt32(num.doubleValue());
+	}
+	public static boolean isNumberSetterObject(Object target, Object val) {
+		return val instanceof Number;
+	}
+	public static boolean isNonNumberSetterObject(Object target, Object val) {
+		return !(val instanceof Number);
+	}
 
 
 	private static MethodHandle buildPrimFieldGetter(Class<?> targetClass, Field field, long offset,
@@ -3262,22 +3330,37 @@ public class JSLinker {
 					return JSOps.toInt(getAccessorProp(offset, target));
 				}
 				site.recordShape(shape, offset, type);
-				boolean isDoubleSlot = (type & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
+				byte    baseType      = (byte) (type & JSShape.TYPE_MASK);
+				boolean isIntSlot     = baseType == JSShape.TYPE_INT;
+				boolean isNumericSlot = JSShape.isNumericType(baseType);
 				if (site.isMegamorphic()) {
-					return isDoubleSlot ? JSOps.toInt(jsObj.getDoubleSlot(offset)) : JSOps.toInt(jsObj.getSlot(offset));
+					return isIntSlot
+					 ? (int) jsObj.getDoubleSlot(offset)
+					 : (isNumericSlot ? JSOps.toInt(jsObj.getDoubleSlot(offset)) : JSOps.toInt(jsObj.getSlot(offset)));
 				}
 
 				if (site.isOffsetEquivalent()) {
-					int          commonOff      = site.getCommonOffset();
-					byte         commonType     = site.getCommonType();
-					boolean      isCommonDouble = (commonType & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
-					MethodHandle test           = buildMultiShapeGuard(site.getRecordedShapesArray(), site.getPropId(), commonOff);
-					MethodHandle directSlotGetter = (commonOff < 8 && isCommonDouble)
-					 ? MH_GET_SLOT_DOUBLE_AS_INT[commonOff]
-					 : MethodHandles.insertArguments(MH_GET_JS_OBJ_SLOT_INT, 0, commonOff);
+					int          commonOff  = site.getCommonOffset();
+					byte         commonBase = (byte) (site.getCommonType() & JSShape.TYPE_MASK);
+					MethodHandle test;
+					MethodHandle directSlotGetter;
+					if (commonBase == JSShape.TYPE_INT) {
+						test = buildMultiShapeGuardBaseType(site.getRecordedShapesArray(), site.getPropId(), commonOff, JSShape.TYPE_INT);
+						directSlotGetter = (commonOff < 8)
+						 ? MH_GET_SLOT_INT[commonOff]
+						 : MethodHandles.insertArguments(MH_GET_JS_OBJ_SLOT_EXACT_INT, 0, commonOff);
+					} else if (commonBase == JSShape.TYPE_DOUBLE && commonOff < 8) {
+						test = buildMultiShapeGuardNumeric(site.getRecordedShapesArray(), site.getPropId(), commonOff);
+						directSlotGetter = MH_GET_SLOT_DOUBLE_AS_INT[commonOff];
+					} else {
+						test = buildMultiShapeGuard(site.getRecordedShapesArray(), site.getPropId(), commonOff);
+						directSlotGetter = MethodHandles.insertArguments(MH_GET_JS_OBJ_SLOT_INT, 0, commonOff);
+					}
 					MethodHandle fallbackTarget = getAdaptiveFallback(site);
 					site.setTarget(MethodHandles.guardWithTest(test, directSlotGetter.asType(site.type()), fallbackTarget.asType(site.type())));
-					return isCommonDouble ? JSOps.toInt(jsObj.getDoubleSlot(commonOff)) : JSOps.toInt(jsObj.getSlot(commonOff));
+					return (commonBase == JSShape.TYPE_INT)
+					 ? (int) jsObj.getDoubleSlot(commonOff)
+					 : (JSShape.isNumericType(commonBase) ? JSOps.toInt(jsObj.getDoubleSlot(commonOff)) : JSOps.toInt(jsObj.getSlot(commonOff)));
 				}
 
 				// 异槽多态：一旦观测到 >= 2 个异槽 Shape，挂载扁平 switch，消除 LambdaForm 嵌套深度
@@ -3286,12 +3369,21 @@ public class JSLinker {
 					site.installFlatPolyGuard(buildFlatPolySwitchInt(site.snapshotPoly(), fb));
 				} else {
 					MethodHandle test = MH_IS_EXACT_SHAPE.bindTo(shape);
-					MethodHandle directSlotGetter = (offset < 8 && isDoubleSlot)
-					 ? MH_GET_SLOT_DOUBLE_AS_INT[offset]
-					 : MethodHandles.insertArguments(MH_GET_JS_OBJ_SLOT_INT, 0, offset);
+					MethodHandle directSlotGetter;
+					if (isIntSlot) {
+						directSlotGetter = (offset < 8)
+						 ? MH_GET_SLOT_INT[offset]
+						 : MethodHandles.insertArguments(MH_GET_JS_OBJ_SLOT_EXACT_INT, 0, offset);
+					} else if (baseType == JSShape.TYPE_DOUBLE && offset < 8) {
+						directSlotGetter = MH_GET_SLOT_DOUBLE_AS_INT[offset];
+					} else {
+						directSlotGetter = MethodHandles.insertArguments(MH_GET_JS_OBJ_SLOT_INT, 0, offset);
+					}
 					site.installGuardOrSwitchMegamorphic(test, directSlotGetter);
 				}
-				return isDoubleSlot ? JSOps.toInt(jsObj.getDoubleSlot(offset)) : JSOps.toInt(jsObj.getSlot(offset));
+				return isIntSlot
+				 ? (int) jsObj.getDoubleSlot(offset)
+				 : (isNumericSlot ? JSOps.toInt(jsObj.getDoubleSlot(offset)) : JSOps.toInt(jsObj.getSlot(offset)));
 			} else {
 				// 原型链属性快速查找与 SwitchPoint 守卫挂载 (Int 专用快速路径)
 				JSObject proto = jsObj.getPrototype();
@@ -3335,8 +3427,8 @@ public class JSLinker {
 								return JSOps.toInt(acc.callGetter(null, target));
 							}
 						} else {
-							int iVal = (slotType == JSShape.TYPE_DOUBLE || holder.isDoubleSlot(holderOffset))
-							 ? (int) holder.getDoubleSlot(holderOffset)
+							int iVal = (JSShape.isNumericType(slotType) || holder.isDoubleSlot(holderOffset))
+							 ? JSOps.toInt(holder.getDoubleSlot(holderOffset))
 							 : JSOps.toInt(holder.getSlot(holderOffset));
 
 							MethodHandle constTarget = MethodHandles.dropArguments(
@@ -3461,13 +3553,14 @@ public class JSLinker {
 					return JSOps.toDouble(getAccessorProp(offset, target));
 				}
 				site.recordShape(shape, offset, type);
+				boolean isNumericSlot = JSShape.isNumericType(type);
 				if (site.isMegamorphic()) {
-					return (type == JSShape.TYPE_DOUBLE) ? jsObj.getDoubleSlot(offset) : JSOps.toDouble(jsObj.getSlot(offset));
+					return isNumericSlot ? jsObj.getDoubleSlot(offset) : JSOps.toDouble(jsObj.getSlot(offset));
 				}
 
-				// 根据槽位实际类型选择 Getter (纯 double 走 Unsafe 汇编直读，Object 槽走安全解包)
+				// 根据槽位实际类型选择 Getter (纯数值槽走单指令直读，Object 槽走安全解包)
 				MethodHandle directSlotGetter;
-				if (type == JSShape.TYPE_DOUBLE && offset < 8) {
+				if (isNumericSlot && offset < 8) {
 					directSlotGetter = MH_GET_SLOT_DOUBLE[offset];
 				} else {
 					directSlotGetter = MethodHandles.insertArguments(MH_GET_JS_DOUBLE_SLOT_DOUBLE, 0, offset);
@@ -3475,16 +3568,19 @@ public class JSLinker {
 
 				// A. 同偏移多态坍缩 (Offset-Equivalent Polymorphism)
 				if (site.isOffsetEquivalent()) {
-					int          commonOff  = site.getCommonOffset();
-					byte         commonType = site.getCommonType();
-					MethodHandle test       = buildMultiShapeGuard(site.getRecordedShapesArray(), site.getPropId(), commonOff);
-					MethodHandle fastGetter = (commonType == JSShape.TYPE_DOUBLE && commonOff < 8)
+					int          commonOff       = site.getCommonOffset();
+					byte         commonType      = site.getCommonType();
+					boolean      isCommonNumeric = JSShape.isNumericType(commonType);
+					MethodHandle test = isCommonNumeric
+					 ? buildMultiShapeGuardNumeric(site.getRecordedShapesArray(), site.getPropId(), commonOff)
+					 : buildMultiShapeGuard(site.getRecordedShapesArray(), site.getPropId(), commonOff);
+					MethodHandle fastGetter = (isCommonNumeric && commonOff < 8)
 					 ? MH_GET_SLOT_DOUBLE[commonOff]
 					 : MethodHandles.insertArguments(MH_GET_JS_DOUBLE_SLOT_DOUBLE, 0, commonOff);
 
 					MethodHandle fallbackTarget = getAdaptiveFallback(site);
 					site.setTarget(MethodHandles.guardWithTest(test, fastGetter.asType(site.type()), fallbackTarget.asType(site.type())));
-					return (commonType == JSShape.TYPE_DOUBLE) ? jsObj.getDoubleSlot(commonOff) : JSOps.toDouble(jsObj.getSlot(commonOff));
+					return isCommonNumeric ? jsObj.getDoubleSlot(commonOff) : JSOps.toDouble(jsObj.getSlot(commonOff));
 				}
 
 				// B. 异槽多态：一旦观测到 >= 2 个异槽 Shape，挂载扁平 Jump-Table / 掩码分发
@@ -3497,7 +3593,7 @@ public class JSLinker {
 					site.installGuardOrSwitchMegamorphic(test, directSlotGetter);
 				}
 
-				return (type == JSShape.TYPE_DOUBLE) ? jsObj.getDoubleSlot(offset) : JSOps.toDouble(jsObj.getSlot(offset));
+				return isNumericSlot ? jsObj.getDoubleSlot(offset) : JSOps.toDouble(jsObj.getSlot(offset));
 			} else {
 				// 原型链属性快速查找与 SwitchPoint 守卫挂载 (Double 专用零装箱快速路径)
 				JSObject proto = jsObj.getPrototype();
@@ -3541,7 +3637,7 @@ public class JSLinker {
 								return JSOps.toDouble(acc.callGetter(null, target));
 							}
 						} else {
-							double dVal = (slotType == JSShape.TYPE_DOUBLE || holder.isDoubleSlot(holderOffset))
+							double dVal = (JSShape.isNumericType(slotType) || holder.isDoubleSlot(holderOffset))
 							 ? holder.getDoubleSlot(holderOffset)
 							 : JSOps.toDouble(holder.getSlot(holderOffset));
 
@@ -3670,7 +3766,7 @@ public class JSLinker {
 				}
 				site.recordShape(shape, offset, type);
 				if (site.isMegamorphic()) {
-					return (type == JSShape.TYPE_DOUBLE) ? (long) jsObj.getDoubleSlot(offset) : JSOps.toLong(jsObj.getSlot(offset));
+					return JSShape.isNumericType(type) ? (long) jsObj.getDoubleSlot(offset) : JSOps.toLong(jsObj.getSlot(offset));
 				}
 
 				if (site.isOffsetEquivalent()) {
@@ -3735,7 +3831,7 @@ public class JSLinker {
 								return JSOps.toLong(acc.callGetter(null, target));
 							}
 						} else {
-							long lVal = (slotType == JSShape.TYPE_DOUBLE || holder.isDoubleSlot(holderOffset))
+							long lVal = (JSShape.isNumericType(slotType) || holder.isDoubleSlot(holderOffset))
 							 ? (long) holder.getDoubleSlot(holderOffset)
 							 : JSOps.toLong(holder.getSlot(holderOffset));
 
@@ -4010,19 +4106,19 @@ public class JSLinker {
 			if (offset >= 0) {
 				byte type = shape.getSlotType(offset);
 				if ((type & JSShape.FLAG_ACCESSOR) == 0) {
-					boolean      isDouble = (type & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
-					MethodHandle test     = MH_IS_EXACT_SHAPE_SETTER_OBJECT.bindTo(shape);
+					boolean      isNumeric = JSShape.isNumericType(type);
+					MethodHandle test      = MH_IS_EXACT_SHAPE_SETTER_OBJECT.bindTo(shape);
 					MethodHandle fastMH;
-					if (isDouble && offset < 8) {
+					if (isNumeric && offset < 8) {
 						fastMH = (strict ? MH_EQ_SLOT_DOUBLE_STRICT[offset] : MH_EQ_SLOT_DOUBLE_LOOSE[offset]).asType(site.type());
 					} else {
 						fastMH = MethodHandles.insertArguments(
-						 isDouble ? UnboxedICMH.EQ_PROP_DOUBLE_FAST : UnboxedICMH.EQ_PROP_OBJECT_FAST,
+						 isNumeric ? UnboxedICMH.EQ_PROP_DOUBLE_FAST : UnboxedICMH.EQ_PROP_OBJECT_FAST,
 						 0, offset, strict
 						).asType(site.type());
 					}
 					site.installGuardOrSwitchMegamorphic(test, fastMH);
-					return isDouble
+					return isNumeric
 					 ? eqPropDoubleFast(offset, strict, target, rhs)
 					 : eqPropObjectFast(offset, strict, target, rhs);
 				}
@@ -4055,18 +4151,18 @@ public class JSLinker {
 			if (offset >= 0) {
 				byte type = shape.getSlotType(offset);
 				if ((type & JSShape.FLAG_ACCESSOR) == 0) {
-					boolean      isDouble = (type & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
-					MethodHandle test     = MH_IS_EXACT_SHAPE_SETTER_DOUBLE.bindTo(shape);
+					boolean      isNumeric = JSShape.isNumericType(type);
+					MethodHandle test      = MH_IS_EXACT_SHAPE_SETTER_DOUBLE.bindTo(shape);
 					MethodHandle fastMH;
-					if (isDouble && offset < 8) {
+					if (isNumeric && offset < 8) {
 						fastMH = MH_EQ_SLOT_DOUBLE[offset].asType(site.type());
-					} else if (isDouble) {
+					} else if (isNumeric) {
 						fastMH = MethodHandles.insertArguments(UnboxedICMH.EQ_PROP_DOUBLE_WITH_DOUBLE_FAST, 0, offset).asType(site.type());
 					} else {
 						fastMH = MethodHandles.insertArguments(UnboxedICMH.EQ_PROP_OBJECT_WITH_DOUBLE_FAST, 0, offset, strict).asType(site.type());
 					}
 					site.installGuardOrSwitchMegamorphic(test, fastMH);
-					return isDouble
+					return isNumeric
 					 ? eqPropDoubleWithDoubleFast(offset, target, rhs)
 					 : eqPropObjectWithDoubleFast(offset, strict, target, rhs);
 				}
@@ -4102,19 +4198,25 @@ public class JSLinker {
 			int      dstOff   = dstShape.getOffset(dstId);
 			int      srcOff   = srcShape.getOffset(srcId);
 			if (srcOff >= 0 && (srcShape.getSlotType(srcOff) & JSShape.FLAG_ACCESSOR) == 0) {
-				boolean srcIsDouble = (srcShape.getSlotType(srcOff) & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
+				byte    srcBase  = (byte) (srcShape.getSlotType(srcOff) & JSShape.TYPE_MASK);
+				boolean srcIsNum = JSShape.isNumericType(srcBase);
 				if (dstOff >= 0) {
 					byte dstType = dstShape.getSlotType(dstOff);
 					if ((dstType & (JSShape.FLAG_ACCESSOR | JSShape.FLAG_NOT_WRITABLE)) == 0) {
-						boolean dstIsDouble = (dstType & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
-						if (srcIsDouble == dstIsDouble) {
+						byte    dstBase  = (byte) (dstType & JSShape.TYPE_MASK);
+						boolean dstIsNum = JSShape.isNumericType(dstBase);
+						// 无守卫直拷合法条件：同为 Object，或同为数值且不违反 dst=TYPE_INT <- src=TYPE_DOUBLE 不变量
+						boolean canDirectCopy = (!srcIsNum && !dstIsNum)
+						                        || (srcIsNum && dstBase == JSShape.TYPE_DOUBLE)
+						                        || (srcBase == JSShape.TYPE_INT && dstBase == JSShape.TYPE_INT);
+						if (canDirectCopy) {
 							MethodHandle test = UnboxedICMH.IS_EXACT_SHAPE_PAIR.bindTo(dstShape).bindTo(srcShape);
-							MethodHandle fastBase = !srcIsDouble
+							MethodHandle fastBase = !srcIsNum
 							 ? UnboxedICMH.COPY_PROP_OBJECT_FAST
 							 : ((dstOff < 8 && srcOff < 8) ? UnboxedICMH.COPY_PROP_DOUBLE_IN_OBJ_FAST : UnboxedICMH.COPY_PROP_DOUBLE_FAST);
 							MethodHandle fastMH = MethodHandles.insertArguments(fastBase, 0, dstOff, srcOff).asType(site.type());
 							site.installGuardOrSwitchMegamorphic(test, fastMH);
-							if (srcIsDouble) {
+							if (srcIsNum) {
 								if (dstOff < 8 && srcOff < 8) {
 									copyPropDoubleInObjectFast(dstOff, srcOff, dst, src);
 								} else {
@@ -4125,11 +4227,11 @@ public class JSLinker {
 							}
 							return;
 						}
-						// 槽位基础类型正在过渡（如 null -> double），直接无装箱更新 Shape 并写入，不在过渡态挂 Guard
-						byte newBase     = srcIsDouble ? JSShape.TYPE_DOUBLE : JSShape.TYPE_OBJECT;
+						// 槽位基础类型正在过渡（如 null -> int/double 或 int <- double 拓宽），直接更新 Shape 并写入，不在过渡态挂 Guard
+						byte newBase     = srcIsNum ? srcBase : JSShape.TYPE_OBJECT;
 						byte newSlotType = (byte) ((dstType & ~JSShape.TYPE_MASK) | newBase);
 						dstObj.shape = dstShape.updatePropertyType(dstOff, newSlotType);
-						if (srcIsDouble) {
+						if (srcIsNum) {
 							dstObj.setDoubleSlot(dstOff, srcObj.getDoubleSlot(srcOff));
 						} else {
 							Object val = srcObj.getRawObjectSlot(srcOff);
@@ -4164,14 +4266,14 @@ public class JSLinker {
 			JSShape  shape  = jsObj.shape;
 			int      offset = shape.getOffset(propId);
 			if (offset >= 0 && (shape.getSlotType(offset) & JSShape.FLAG_ACCESSOR) == 0) {
-				boolean      isDouble = (shape.getSlotType(offset) & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
-				MethodHandle test     = UnboxedICMH.IS_EXACT_SHAPE_ARG1.bindTo(shape);
+				boolean      isNumeric = JSShape.isNumericType(shape.getSlotType(offset));
+				MethodHandle test      = UnboxedICMH.IS_EXACT_SHAPE_ARG1.bindTo(shape);
 				MethodHandle fastMH = MethodHandles.insertArguments(
-				 isDouble ? UnboxedICMH.GET_INDEX_PROP_DOUBLE_FAST : UnboxedICMH.GET_INDEX_PROP_OBJECT_FAST,
+				 isNumeric ? UnboxedICMH.GET_INDEX_PROP_DOUBLE_FAST : UnboxedICMH.GET_INDEX_PROP_OBJECT_FAST,
 				 0, offset
 				).asType(site.type());
 				site.installGuardOrSwitchMegamorphic(test, fastMH);
-				return isDouble ? getIndexPropDoubleFast(offset, arr, srcObj) : getIndexPropObjectFast(offset, arr, srcObj);
+				return isNumeric ? getIndexPropDoubleFast(offset, arr, srcObj) : getIndexPropObjectFast(offset, arr, srcObj);
 			}
 		}
 		return getIndexPropGeneric(propName, arr, srcObj);
@@ -4210,14 +4312,14 @@ public class JSLinker {
 			JSShape  shape  = jsObj.shape;
 			int      offset = shape.getOffset(propId);
 			if (offset >= 0 && (shape.getSlotType(offset) & JSShape.FLAG_ACCESSOR) == 0) {
-				boolean      isDouble = (shape.getSlotType(offset) & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
-				MethodHandle test     = UnboxedICMH.IS_EXACT_SHAPE_ARG2.bindTo(shape);
+				boolean      isNumeric = JSShape.isNumericType(shape.getSlotType(offset));
+				MethodHandle test      = UnboxedICMH.IS_EXACT_SHAPE_ARG2.bindTo(shape);
 				MethodHandle fastMH = MethodHandles.insertArguments(
-				 isDouble ? UnboxedICMH.SET_INDEX_FROM_PROP_DOUBLE_FAST : UnboxedICMH.SET_INDEX_FROM_PROP_OBJECT_FAST,
+				 isNumeric ? UnboxedICMH.SET_INDEX_FROM_PROP_DOUBLE_FAST : UnboxedICMH.SET_INDEX_FROM_PROP_OBJECT_FAST,
 				 0, offset
 				).asType(site.type());
 				site.installGuardOrSwitchMegamorphic(test, fastMH);
-				if (isDouble) {
+				if (isNumeric) {
 					setIndexFromPropDoubleFast(offset, arr, index, srcObj);
 				} else {
 					setIndexFromPropObjectFast(offset, arr, index, srcObj);
@@ -4235,14 +4337,14 @@ public class JSLinker {
 			JSShape  shape  = jsObj.shape;
 			int      offset = shape.getOffset(propId);
 			if (offset >= 0 && (shape.getSlotType(offset) & JSShape.FLAG_ACCESSOR) == 0) {
-				boolean      isDouble = (shape.getSlotType(offset) & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
-				MethodHandle test     = UnboxedICMH.IS_EXACT_SHAPE_INT_ARG2.bindTo(shape);
+				boolean      isNumeric = JSShape.isNumericType(shape.getSlotType(offset));
+				MethodHandle test      = UnboxedICMH.IS_EXACT_SHAPE_INT_ARG2.bindTo(shape);
 				MethodHandle fastMH = MethodHandles.insertArguments(
-				 isDouble ? UnboxedICMH.SET_INDEX_INT_FROM_PROP_DOUBLE_FAST : UnboxedICMH.SET_INDEX_INT_FROM_PROP_OBJECT_FAST,
+				 isNumeric ? UnboxedICMH.SET_INDEX_INT_FROM_PROP_DOUBLE_FAST : UnboxedICMH.SET_INDEX_INT_FROM_PROP_OBJECT_FAST,
 				 0, offset
 				).asType(site.type());
 				site.installGuardOrSwitchMegamorphic(test, fastMH);
-				if (isDouble) {
+				if (isNumeric) {
 					setIndexIntFromPropDoubleFast(offset, arr, index, srcObj);
 				} else {
 					setIndexIntFromPropObjectFast(offset, arr, index, srcObj);
@@ -4332,8 +4434,8 @@ public class JSLinker {
 			if (leftOff >= 0 && rightOff >= 0
 			    && (leftShape.getSlotType(leftOff) & JSShape.FLAG_ACCESSOR) == 0
 			    && (rightShape.getSlotType(rightOff) & JSShape.FLAG_ACCESSOR) == 0) {
-				boolean      leftIsDouble  = (leftShape.getSlotType(leftOff) & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
-				boolean      rightIsDouble = (rightShape.getSlotType(rightOff) & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
+				boolean      leftIsDouble  = JSShape.isNumericType(leftShape.getSlotType(leftOff));
+				boolean      rightIsDouble = JSShape.isNumericType(rightShape.getSlotType(rightOff));
 				MethodHandle test          = UnboxedICMH.IS_EXACT_SHAPE_PAIR.bindTo(leftShape).bindTo(rightShape);
 				if (leftIsDouble && rightIsDouble) {
 					MethodHandle targetBase = switch (opCode) {

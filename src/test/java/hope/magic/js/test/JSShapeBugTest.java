@@ -144,4 +144,214 @@ public class JSShapeBugTest {
 		assertEquals(4, updatedOverflow.getOffset("k4"));
 		assertEquals(JSShape.TYPE_OBJECT, updatedOverflow.getSlotType(4));
 	}
+
+	@Test
+	public void testTypeIntClassificationAndMonotonicWidening() {
+		assertTrue(JSShape.isExactInt32(0.0));
+		assertFalse(JSShape.isExactInt32(-0.0), "-0.0 must not be classified as TYPE_INT");
+		assertTrue(JSShape.isExactInt32(1.0));
+		assertTrue(JSShape.isExactInt32(-1.0));
+		assertTrue(JSShape.isExactInt32(Integer.MAX_VALUE));
+		assertTrue(JSShape.isExactInt32(Integer.MIN_VALUE));
+		assertFalse(JSShape.isExactInt32((double) Integer.MAX_VALUE + 1.0));
+		assertFalse(JSShape.isExactInt32((double) Integer.MIN_VALUE - 1.0));
+		assertFalse(JSShape.isExactInt32(4294967295.0));
+		assertFalse(JSShape.isExactInt32(1.5));
+		assertFalse(JSShape.isExactInt32(Double.NaN));
+		assertFalse(JSShape.isExactInt32(Double.POSITIVE_INFINITY));
+		assertFalse(JSShape.isExactInt32(Double.NEGATIVE_INFINITY));
+
+		JSObject o = new JSObject();
+		o.put("x", 42);
+		assertEquals(JSShape.TYPE_INT, o.shape.getBaseType(0));
+		JSShape intShape = o.shape;
+
+		o.putDouble("x", Integer.MIN_VALUE);
+		assertSame(intShape, o.shape, "Writing another int32 must keep TYPE_INT shape");
+		assertEquals(Integer.MIN_VALUE, FastAccessor.getSlot0Int(o));
+
+		o.putDouble("x", -0.0);
+		assertEquals(JSShape.TYPE_DOUBLE, o.shape.getBaseType(0), "Writing -0.0 must widen TYPE_INT -> TYPE_DOUBLE");
+		assertEquals(Double.doubleToRawLongBits(-0.0), Double.doubleToRawLongBits(o.getDoubleSlot(0)));
+		JSShape widenedShape = o.shape;
+
+		o.putDouble("x", 7.0);
+		assertSame(widenedShape, o.shape, "TYPE_DOUBLE must never narrow back to TYPE_INT");
+		assertEquals(JSShape.TYPE_DOUBLE, o.shape.getBaseType(0));
+
+		// Overflow slot (>= 8)
+		for (int i = 1; i <= 9; i++) {
+			o.putDouble("p" + i, i);
+		}
+		int off9 = o.shape.getOffset("p9");
+		assertEquals(9, off9);
+		assertEquals(JSShape.TYPE_INT, o.shape.getBaseType(off9));
+		assertEquals(9, FastAccessor.getJSObjSlotExactInt(off9, o));
+		o.putDouble("p9", 9.25);
+		assertEquals(JSShape.TYPE_DOUBLE, o.shape.getBaseType(off9));
+		o.putDouble("p9", 10.0);
+		assertEquals(JSShape.TYPE_DOUBLE, o.shape.getBaseType(off9), "Overflow TYPE_DOUBLE must stay TYPE_DOUBLE");
+	}
+
+	@Test
+	public void testTypeIntEndToEndICAndBitwiseSemantics() {
+		JSContext cx = new JSContext();
+		cx.eval("""
+			function Tcb(a, b, c, d, e, state) {
+				this.a = a; this.b = b; this.c = c; this.d = d; this.e = e;
+				this.state = state;
+			}
+			var tcb = new Tcb(null, 1, 1000, null, null, 2);
+			function readBits(o) { return (o.state & 4) | (o.state & 3); }
+			function writeState(o, v) { o.state = v; }
+			function writeStateDouble(o, v) { o.state = v + 0; }
+			var r1 = 0;
+			for (var i = 0; i < 20; i++) {
+				writeStateDouble(tcb, i);
+				r1 = readBits(tcb);
+			}
+		""");
+		JSObject tcb = (JSObject) cx.get("tcb");
+		assertEquals(5, tcb.shape.getOffset("state"));
+		assertEquals(JSShape.TYPE_INT, tcb.shape.getBaseType(5), "tcb.state should stay TYPE_INT for int32 writes");
+		assertEquals(3.0, ((Number) cx.get("r1")).doubleValue());
+
+		// 1. Widening via setPropDouble & setProp: -0, 2^31, 0xFFFFFFFF (ToInt32 == -1), 1.5, NaN, Infinity
+		assertEquals(1.0, ((Number) cx.eval("""
+			function testWidening() {
+				var o = {};
+				o.x = 1;
+				function setD(obj, v) { obj.x = v - 0; }
+				function setO(obj, v) { obj.x = v; }
+				function getI(obj) { return obj.x | 0; }
+				for (var i = 0; i < 10; i++) {
+					setD(o, i);
+					if (getI(o) !== i) return -1;
+				}
+				// -0 must widen and preserve Object.is(-0)
+				setD(o, -0);
+				if (!Object.is(o.x, -0)) return -2;
+				if (getI(o) !== 0) return -3;
+
+				// 0xFFFFFFFF (4294967295): ToInt32 MUST be -1, not 2147483647
+				var o2 = {};
+				o2.x = 5;
+				for (var j = 0; j < 10; j++) {
+					setD(o2, j);
+					if (getI(o2) !== j) return -4;
+				}
+				setD(o2, 4294967295);
+				if (o2.x !== 4294967295) return -5;
+				if (getI(o2) !== -1) return -6;
+
+				// 2^31 (2147483648): ToInt32 MUST be -2147483648
+				var o3 = {};
+				o3.x = 5;
+				setO(o3, 2147483648);
+				if (getI(o3) !== -2147483648) return -7;
+
+				// Fractional, NaN, Infinity via setO on warmed TYPE_INT site
+				var o4 = {};
+				o4.x = 10;
+				for (var k = 0; k < 5; k++) setO(o4, k);
+				setO(o4, 1.5);
+				if (o4.x !== 1.5 || getI(o4) !== 1) return -8;
+				setO(o4, NaN);
+				if (!Number.isNaN(o4.x) || getI(o4) !== 0) return -9;
+				setO(o4, Infinity);
+				if (o4.x !== Infinity || getI(o4) !== 0) return -10;
+				setO(o4, "42");
+				if (o4.x !== "42" || getI(o4) !== 42) return -11;
+				return 1;
+			}
+			testWidening();
+		""")).doubleValue());
+
+		// 2. copyProp: TYPE_DOUBLE (4294967295 / -0) -> TYPE_INT must widen dst
+		assertEquals(1.0, ((Number) cx.eval("""
+			function testCopyPropWidening() {
+				function copy(dst, src) { dst.v = src.v; }
+				function bits(o) { return o.v | 0; }
+				var a = {}; a.v = 1;
+				var b = {}; b.v = 2;
+				for (var i = 0; i < 10; i++) {
+					copy(a, b);
+					if (bits(a) !== 2) return -1;
+				}
+				var dbl = {}; dbl.v = 4294967295;
+				copy(a, dbl);
+				if (a.v !== 4294967295) return -2;
+				if (bits(a) !== -1) return -3;
+
+				var negZero = {}; negZero.v = -0;
+				var c = {}; c.v = 7;
+				copy(c, negZero);
+				if (!Object.is(c.v, -0)) return -4;
+				return 1;
+			}
+			testCopyPropWidening();
+		""")).doubleValue());
+
+		// 3. Offset-equivalent & heterogenous polymorphic & megamorphic getPropInt / setPropDouble / setProp
+		assertEquals(1.0, ((Number) cx.eval("""
+			function testPolyAndMega() {
+				function readInt(o) { return o.k | 0; }
+				function readDbl(o) { return o.k + 0.5; }
+				function writeDbl(o, v) { o.k = v + 0; }
+				function writeObj(o, v) { o.k = v; }
+
+				// Offset-equivalent: k at offset 0 with TYPE_INT, then TYPE_DOUBLE, then TYPE_OBJECT
+				var s1 = {}; s1.k = 10; s1.a = 1;
+				var s2 = {}; s2.k = 20; s2.b = 2;
+				var s3 = {}; s3.k = 4294967295; s3.c = 3;
+				var s4 = {}; s4.k = "77"; s4.d = 4;
+				for (var i = 0; i < 5; i++) {
+					if (readInt(s1) !== 10) return -1;
+					if (readInt(s2) !== 20) return -2;
+				}
+				if (readInt(s3) !== -1) return -3;
+				if (readInt(s4) !== 77) return -4;
+				if (readDbl(s1) !== 10.5 || readDbl(s3) !== 4294967295.5) return -5;
+
+				// Heterogenous offsets + megamorphic (> 6 shapes)
+				var objs = [];
+				for (var m = 0; m < 10; m++) {
+					var obj = {};
+					for (var p = 0; p < m; p++) obj["pad_" + m + "_" + p] = p;
+					obj.k = m + 1;
+					objs.push(obj);
+				}
+				for (var round = 0; round < 3; round++) {
+					for (var m = 0; m < objs.length; m++) {
+						writeDbl(objs[m], m + 100);
+						if (readInt(objs[m]) !== m + 100) return -6;
+					}
+				}
+				// Now widen one megamorphic TYPE_INT slot to TYPE_DOUBLE via writeDbl & another via writeObj
+				writeDbl(objs[5], 4294967295);
+				if (readInt(objs[5]) !== -1) return -7;
+				writeObj(objs[6], 2147483648);
+				if (readInt(objs[6]) !== -2147483648) return -8;
+				writeObj(objs[7], "99");
+				if (readInt(objs[7]) !== 99) return -9;
+
+				// Index setter on TYPE_INT slot must widen properly
+				var idxObj = {}; idxObj.k = 3;
+				function setByKey(o, key, val) { o[key] = val; }
+				for (var t = 0; t < 5; t++) setByKey(idxObj, "k", t);
+				setByKey(idxObj, "k", 4294967295);
+				if ((idxObj.k | 0) !== -1) return -10;
+
+				// Object.defineProperty preserves / widens TYPE_INT cleanly
+				var defObj = {};
+				Object.defineProperty(defObj, "n", { value: 12, writable: true, enumerable: true, configurable: true });
+				Object.defineProperty(defObj, "n", { enumerable: false });
+				if ((defObj.n | 0) !== 12) return -11;
+				Object.defineProperty(defObj, "n", { value: -0 });
+				if (!Object.is(defObj.n, -0)) return -12;
+				return 1;
+			}
+			testPolyAndMega();
+		""")).doubleValue());
+	}
 }
