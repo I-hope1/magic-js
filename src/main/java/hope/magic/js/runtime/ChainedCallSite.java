@@ -213,6 +213,11 @@ public class ChainedCallSite extends MutableCallSite {
 	 */
 	private final List<SwitchPoint> recordedProtoSps = new ArrayList<>(4);
 
+	/** 多态原型方法调用扁平分发表状态（惰性分配，避免普通 CallSite 空占堆内存）。 */
+	private JSShape[]      polyInvokeShapes;
+	private MethodHandle[] polyInvokeTargets;
+	private int            polyInvokeCount = 0;
+
 	/** 已发生的重链次数（不随 reset() 清零，用于限制振荡场景下的无限重链）。 */
 	private int relinkCount = 0;
 
@@ -261,6 +266,83 @@ public class ChainedCallSite extends MutableCallSite {
 
 		// JS 原型方法 IC 不需要 globalSwitchPoint（globalSp 仅供 Java 类重载场景使用）
 		return installGuardWithSwitchPoint(test, holderSp, fastTarget, /*useGlobalSp=*/false);
+	}
+
+	/**
+	 * 扁平多态原型方法调用守卫安装：n == 1 使用单级 guardWithTest；n >= 2 改建 tableSwitch 扁平分发，
+	 * 消除多态方法调用处的递归 GWT 导致的 C2 {@code recursive inlining too deep}。
+	 */
+	public synchronized boolean installPolyProtoInvoke(JSShape shape, SwitchPoint holderSp,
+	                                                   List<SwitchPoint> allSps,
+	                                                   MethodHandle test, MethodHandle exactCall) {
+		if (megamorphic) return false;
+
+		boolean anyInvalidated = false;
+		for (SwitchPoint recordedProtoSp : recordedProtoSps) {
+			if (recordedProtoSp != null && recordedProtoSp.hasBeenInvalidated()) {
+				anyInvalidated = true;
+				break;
+			}
+		}
+		if (anyInvalidated) {
+			if (++relinkCount > MAX_RELINKS) {
+				megamorphic = true;
+				getOrCreateDirectCache();
+				if (megamorphicTarget != null) setTarget(megamorphicTarget.asType(type()));
+				return false;
+			}
+			reset();
+		}
+
+		if (shape == JSShape.ROOT || chainDepth != polyInvokeCount) {
+			return installProtoGuard(holderSp, allSps, test, exactCall);
+		}
+
+		for (int i = 0; i < polyInvokeCount; i++) {
+			if (polyInvokeShapes[i] == shape) {
+				return true;
+			}
+		}
+
+		if (polyInvokeCount >= MAX_CHAIN_DEPTH) {
+			megamorphic = true;
+			getOrCreateDirectCache();
+			if (megamorphicTarget != null) setTarget(megamorphicTarget.asType(type()));
+			return false;
+		}
+
+		if (polyInvokeShapes == null) {
+			polyInvokeShapes = new JSShape[MAX_CHAIN_DEPTH];
+			polyInvokeTargets = new MethodHandle[MAX_CHAIN_DEPTH];
+		}
+
+		MethodType   siteType   = type();
+		MethodHandle fbTyped    = (initialFallback != null) ? initialFallback.asType(siteType) : getTarget();
+		MethodHandle guardedCall = exactCall.asType(siteType);
+		if (allSps != null) {
+			for (SwitchPoint sp : allSps) {
+				if (sp != null) {
+					guardedCall = sp.guardWithTest(guardedCall, fbTyped);
+				}
+			}
+		}
+
+		polyInvokeShapes[polyInvokeCount] = shape;
+		polyInvokeTargets[polyInvokeCount] = guardedCall;
+		polyInvokeCount++;
+		chainDepth = polyInvokeCount;
+		if (allSps != null) {
+			for (SwitchPoint sp : allSps) {
+				if (sp != null) recordedProtoSps.add(sp);
+			}
+		}
+
+		if (polyInvokeCount == 1) {
+			setTarget(MethodHandles.guardWithTest(test, guardedCall, fbTyped));
+		} else {
+			setTarget(JSPolyGuards.buildFlatPolyInvoke(polyInvokeShapes, polyInvokeTargets, polyInvokeCount, fbTyped).asType(siteType));
+		}
+		return true;
 	}
 
 	public synchronized boolean installJavaGuard(Class<?> clazz, MethodHandle test, MethodHandle fastTarget) {
@@ -325,6 +407,9 @@ public class ChainedCallSite extends MutableCallSite {
 		this.offsetEquivalent = true;
 		this.recordedClasses.clear();
 		this.recordedProtoSps.clear();  // 清空 SP 列表，relinkCount 故意保留（跨 reset 限制总重链次数）
+		this.polyInvokeCount = 0;
+		if (this.polyInvokeShapes != null) Arrays.fill(this.polyInvokeShapes, null);
+		if (this.polyInvokeTargets != null) Arrays.fill(this.polyInvokeTargets, null);
 		Arrays.fill(recordedShapes, null);
 		Arrays.fill(recordedEntries, 0L);
 		if (initialFallback != null) {

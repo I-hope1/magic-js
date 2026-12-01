@@ -30,11 +30,15 @@ public class JSCompiler {
 	 IN_JSUndefined = Type.getInternalName(JSUndefined.class),
 	 IN_JSObject    = Type.getInternalName(JSObject.class),
 	 IN_JSArray     = Type.getInternalName(JSArray.class),
+	 IN_JSIndexOps  = Type.getInternalName(JSIndexOps.class),
 	 IN_JSShape     = Type.getInternalName(JSShape.class);
 
 	private static final MethodType
-	 BSM_TYPE_PROP = MethodType.methodType(CallSite.class, MethodHandles.Lookup.class, String.class, MethodType.class, String.class),
-	 BSM_TYPE_BASE = MethodType.methodType(CallSite.class, MethodHandles.Lookup.class, String.class, MethodType.class);
+	 BSM_TYPE_PROP          = MethodType.methodType(CallSite.class, MethodHandles.Lookup.class, String.class, MethodType.class, String.class),
+	 BSM_TYPE_PROP_BOOL     = MethodType.methodType(CallSite.class, MethodHandles.Lookup.class, String.class, MethodType.class, String.class, int.class),
+	 BSM_TYPE_TWO_PROPS     = MethodType.methodType(CallSite.class, MethodHandles.Lookup.class, String.class, MethodType.class, String.class, String.class),
+	 BSM_TYPE_TWO_PROPS_INT = MethodType.methodType(CallSite.class, MethodHandles.Lookup.class, String.class, MethodType.class, String.class, String.class, int.class),
+	 BSM_TYPE_BASE          = MethodType.methodType(CallSite.class, MethodHandles.Lookup.class, String.class, MethodType.class);
 
 	private static final Handle
 	 BSM_GET_PROP        = createBSM("bootstrapGetProp"),
@@ -49,7 +53,14 @@ public class JSCompiler {
 	 BSM_NEW             = createBSM("bootstrapNew", BSM_TYPE_BASE),
 	 BSM_BINARY_OP       = createBSM("bootstrapBinaryOp"),
 	 BSM_GET_INDEX       = createBSM("bootstrapGetIndex", BSM_TYPE_BASE),
-	 BSM_SET_INDEX       = createBSM("bootstrapSetIndex", BSM_TYPE_BASE);
+	 BSM_SET_INDEX       = createBSM("bootstrapSetIndex", BSM_TYPE_BASE),
+	 BSM_PROP_EQ         = createBSM("bootstrapPropEq", BSM_TYPE_PROP_BOOL),
+	 BSM_PROP_EQ_DOUBLE  = createBSM("bootstrapPropEqDouble", BSM_TYPE_PROP_BOOL),
+	 BSM_COPY_PROP       = createBSM("bootstrapCopyProp", BSM_TYPE_TWO_PROPS),
+	 BSM_CMP_PROPS       = createBSM("bootstrapCmpProps", BSM_TYPE_TWO_PROPS_INT),
+	 BSM_GET_INDEX_PROP      = createBSM("bootstrapGetIndexProp"),
+	 BSM_SET_INDEX_FROM_PROP = createBSM("bootstrapSetIndexFromProp"),
+	 BSM_GET_SCOPE_OR_GLOBAL = createBSM("bootstrapGetScopeOrGlobal", BSM_TYPE_PROP_BOOL);
 
 	public static volatile boolean                    ENABLE_LOOP_INVARIANT_HOISTING    = true;
 	public static volatile boolean                    ENABLE_INTEGER_MOD_SPECIALIZATION = false;
@@ -103,6 +114,8 @@ public class JSCompiler {
 	private static final ThreadLocal<ClassLoader>       CURRENT_LOADER          = new ThreadLocal<>();
 	private static final ThreadLocal<Map<Node, String>> CURRENT_FUNC_CACHE      = new ThreadLocal<>();
 	private static final ThreadLocal<Set<String>>       CURRENT_NUMERIC_METHODS = new ThreadLocal<>();
+	private static final ThreadLocal<Set<String>>       CURRENT_OUTER_NAMES     = new ThreadLocal<>();
+	private static final ThreadLocal<Set<String>>       CURRENT_CONST_VARS      = new ThreadLocal<>();
 
 	public static byte[] compileToBytes(String code) {
 		return compileToBytes(code, "eval.js");
@@ -187,7 +200,7 @@ public class JSCompiler {
 			JSParser       parser        = new JSParser(lexer.tokenize());
 			Node.Program   program       = parser.parse();
 			Node.Program   modProg       = ModuleTransformer.transform(program);
-			Node.Program   foldedProgram = ConstantFolder.fold(modProg);
+			Node.Program   foldedProgram = lowerBlockScopes(ConstantFolder.fold(modProg));
 			Node.BlockStmt body          = new Node.BlockStmt(foldedProgram.body, foldedProgram.line, foldedProgram.column);
 			List<String>   params        = List.of("exports", "require", "module", "__filename", "__dirname");
 			String         funcClass     = generateFunctionClass(null, params, body, false);
@@ -221,6 +234,7 @@ public class JSCompiler {
 	}
 
 	private static byte[] generateScriptBytecode(String className, Node.Program program) {
+		program = lowerBlockScopes(program);
 		boolean isCacheOwner = (CURRENT_FUNC_CACHE.get() == null);
 		if (isCacheOwner) {
 			CURRENT_FUNC_CACHE.set(new IdentityHashMap<>());
@@ -229,6 +243,9 @@ public class JSCompiler {
 		if (isNumericOwner) {
 			CURRENT_NUMERIC_METHODS.set(analyzeNumericMethods(program));
 		}
+		Set<String> prevConstVars = CURRENT_CONST_VARS.get();
+		Set<String> scriptConstVars = collectDirectConstVars(program);
+		CURRENT_CONST_VARS.set(scriptConstVars);
 		try {
 			ClassWriter cw = new FastClassWriter(ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS);
 			String sourceFile = CURRENT_SOURCE_FILE.get();
@@ -307,6 +324,11 @@ public class JSCompiler {
 			}
 			if (isNumericOwner) {
 				CURRENT_NUMERIC_METHODS.remove();
+			}
+			if (prevConstVars != null) {
+				CURRENT_CONST_VARS.set(prevConstVars);
+			} else {
+				CURRENT_CONST_VARS.remove();
 			}
 		}
 	}
@@ -472,6 +494,30 @@ public class JSCompiler {
 	private record TryCatchLabels(Label tryStart, Label tryEnd, Label catchHandler, Label catchStart, Label catchEnd,
 	                              Label finallyHandler, Label afterTryCatch) { }
 
+	private record JumpTarget(Label label, int finallyDepth) { }
+
+	private static final class TryFinallyFrame {
+		final Node             finallyBlock;
+		final int              modeSlot;
+		final Label            finallyEntry = new Label();
+		boolean                hasReturn    = false;
+		final List<JumpTarget> jumpTargets  = new ArrayList<>();
+
+		TryFinallyFrame(Node finallyBlock, int modeSlot) {
+			this.finallyBlock = finallyBlock;
+			this.modeSlot = modeSlot;
+		}
+
+		int registerJumpTarget(JumpTarget target) {
+			int idx = jumpTargets.indexOf(target);
+			if (idx < 0) {
+				idx = jumpTargets.size();
+				jumpTargets.add(target);
+			}
+			return 3 + idx;
+		}
+	}
+
 	private static class CompileContext {
 		final MethodVisitor                     mv;
 		final String                            className;
@@ -479,27 +525,43 @@ public class JSCompiler {
 		final Map<String, LocalVar>             locals                 = new LinkedHashMap<>();
 		final Map<String, VarType>              preInferredTypes       = new LinkedHashMap<>();
 		final Map<Node.TryStmt, TryCatchLabels> tryCatchMap            = new IdentityHashMap<>();
-		final Deque<Node>                       activeFinallyBlocks    = new ArrayDeque<>();
+		final Deque<TryFinallyFrame>            activeFinallyBlocks    = new ArrayDeque<>();
 		final Set<String>                       capturedVars           = new HashSet<>();
 		final Set<String>                       uncapturedTopLevelVars = new LinkedHashSet<>();
+		final Set<String>                       hoistedFuncAndClassNames = new HashSet<>();
+		final Set<String>                       topFuncNames           = new HashSet<>();
+		final Set<String>                       paramNames             = new HashSet<>();
+		final Set<String>                       hoistedScopeVars       = new HashSet<>();
+		final Set<String>                       constVars              = new HashSet<>();
 		int     nextLocalSlot       = 2; // Slot 0 is 'this', Slot 1 is 'cx' (JSContext)
 		int     nextSiteId          = 0;
 		int     tempVarCounter            = 0;
 		boolean isFunction                = false;
 		String  functionName              = null;
+		String  selfRefName               = null;
 		/** 当前正在编译的 JVM 方法是否为原生 double 特化方法 (runDouble / callXDouble) */
 		boolean isDoubleSpecializedMethod = false;
 		boolean isAsync                   = false;
+		boolean inLexicalBlock            = false;
 		int     scopeSlot                 = -1;
+		int     returnSlot                = -1;
 		int     lastLineNumber            = -1;
 
-		final Deque<Label> breakTargets    = new ArrayDeque<>();
-		final Deque<Label> continueTargets = new ArrayDeque<>();
+		final Deque<JumpTarget> breakTargets    = new ArrayDeque<>();
+		final Deque<JumpTarget> continueTargets = new ArrayDeque<>();
 
 		CompileContext(MethodVisitor mv, String className, Node rootNode) {
 			this.mv = mv;
 			this.className = className;
 			this.rootNode = rootNode;
+		}
+
+		int ensureReturnSlot(boolean isDouble) {
+			if (returnSlot < 0) {
+				returnSlot = nextLocalSlot;
+				nextLocalSlot += isDouble ? 2 : 1;
+			}
+			return returnSlot;
 		}
 
 		int allocTempSlot() {
@@ -535,6 +597,10 @@ public class JSCompiler {
 	                                                   String functionName, boolean isDoubleSpecializedMethod) {
 		CompileContext ctx = new CompileContext(mv, className, program);
 		ctx.isDoubleSpecializedMethod = isDoubleSpecializedMethod;
+		Set<String> threadConstVars = CURRENT_CONST_VARS.get();
+		if (threadConstVars != null) {
+			ctx.constVars.addAll(threadConstVars);
+		}
 		if (functionName != null) {
 			ctx.isFunction = true;
 			ctx.functionName = functionName;
@@ -546,15 +612,32 @@ public class JSCompiler {
 		return ctx;
 	}
 
+	private static boolean isMathShadowed(CompileContext ctx) {
+		Set<String> outerNames = CURRENT_OUTER_NAMES.get();
+		if (outerNames != null && outerNames.contains("Math")) {
+			return true;
+		}
+		if (ctx != null) {
+			return ctx.getLocal("Math") != null
+			       || ctx.capturedVars.contains("Math")
+			       || ctx.preInferredTypes.containsKey("Math")
+			       || ctx.paramNames.contains("Math")
+			       || ctx.hoistedFuncAndClassNames.contains("Math");
+		}
+		return false;
+	}
+
 	private static boolean isMathCall(Node node, CompileContext ctx) {
 		if (!BuiltinProtector.isGlobalSlotValid(JSContext.SLOT_MATH)) {
+			return false;
+		}
+		if (isMathShadowed(ctx)) {
 			return false;
 		}
 		if (node instanceof Node.CallExpr call) {
 			if (call.callee instanceof Node.MemberAccessExpr member
 			    && member.target instanceof Node.IdentifierExpr targetIdent
-			    && targetIdent.name.equals("Math")
-			    && (ctx == null || ctx.getLocal("Math") == null)) {
+			    && targetIdent.name.equals("Math")) {
 				int    argc = call.arguments.size();
 				String prop = member.property;
 				if (argc == 0 && "random".equals(prop)) return true;
@@ -591,14 +674,18 @@ public class JSCompiler {
 				if (lVal >= Integer.MIN_VALUE && lVal <= Integer.MAX_VALUE) {
 					return VarType.INT;
 				}
-				return VarType.LONG;
+				if (Math.abs(lVal) <= 9007199254740992L) {
+					return VarType.LONG;
+				}
+				return VarType.DOUBLE;
 			}
 			if (val instanceof Number num) {
 				double d = num.doubleValue();
-				if (d >= Integer.MIN_VALUE && d <= Integer.MAX_VALUE && d == Math.floor(d) && !Double.isInfinite(d)) {
+				boolean isNegZero = (d == 0.0 && Double.doubleToRawLongBits(d) == Double.doubleToRawLongBits(-0.0));
+				if (!isNegZero && d >= Integer.MIN_VALUE && d <= Integer.MAX_VALUE && d == Math.floor(d) && !Double.isInfinite(d)) {
 					return VarType.INT;
 				}
-				if (d == Math.floor(d) && !Double.isInfinite(d)) {
+				if (!isNegZero && Math.abs(d) <= 9007199254740992.0 && d == Math.floor(d) && !Double.isInfinite(d)) {
 					return VarType.LONG;
 				}
 				return VarType.DOUBLE;
@@ -619,14 +706,11 @@ public class JSCompiler {
 			TokenType op    = bin.op;
 			VarType   left  = inferVarType(bin.left, ctx);
 			VarType   right = inferVarType(bin.right, ctx);
-			if (left == VarType.INT && right == VarType.INT) {
-				if (op == TokenType.SLASH || op == TokenType.PLUS || op == TokenType.MINUS || op == TokenType.STAR) {
-					return VarType.DOUBLE;
-				}
-				return VarType.INT;
-			}
-			if (left == VarType.LONG && right == VarType.LONG && op != TokenType.SLASH) {
-				return VarType.LONG;
+			if (op == TokenType.LT || op == TokenType.LTE || op == TokenType.GT || op == TokenType.GTE
+			    || op == TokenType.EQ || op == TokenType.EQ_EQ || op == TokenType.NOT_EQ || op == TokenType.NOT_EQ_EQ
+			    || op == TokenType.INSTANCEOF || op == TokenType.IN
+			    || op == TokenType.AND || op == TokenType.OR) {
+				return VarType.OBJECT;
 			}
 			// JS 规范：位运算产出 32 位整型 (>>> 除外可能超过 31 位正数)
 			if (op == TokenType.BIT_OR || op == TokenType.BIT_AND || op == TokenType.BIT_XOR
@@ -637,7 +721,7 @@ public class JSCompiler {
 				return VarType.DOUBLE;
 			}
 
-			// JS 规范：* / - % 是纯数值运算，只要不是纯整型，统一推断为 DOUBLE
+			// JS 规范：* / - % 是纯数值运算，统一推断为 DOUBLE
 			if (op == TokenType.STAR || op == TokenType.SLASH || op == TokenType.MINUS || op == TokenType.PERCENT) {
 				return VarType.DOUBLE;
 			}
@@ -660,10 +744,10 @@ public class JSCompiler {
 			TokenType op = un.op;
 			if (op == TokenType.PLUS_PLUS || op == TokenType.MINUS_MINUS) {
 				VarType inner = inferVarType(un.expr, ctx);
-				return inner.isPrimitive() ? inner : VarType.INT;
+				return inner.isPrimitive() ? inner : VarType.DOUBLE;
 			}
 			if (op == TokenType.MINUS) {
-				return inferVarType(un.expr, ctx);
+				return VarType.DOUBLE;
 			}
 			if (op == TokenType.PLUS) {
 				VarType inner = inferVarType(un.expr, ctx);
@@ -764,6 +848,16 @@ public class JSCompiler {
 		return false;
 	}
 
+	private static boolean isPureMemberTarget(Node node) {
+		if (node instanceof Node.IdentifierExpr) {
+			return true;
+		}
+		if (node instanceof Node.MemberAccessExpr m && !(m.target instanceof Node.SuperExpr)) {
+			return isPureMemberTarget(m.target);
+		}
+		return false;
+	}
+
 	private static VarType mergeTypes(VarType t1, VarType t2) {
 		if (t1 == null) return t2;
 		if (t2 == null) return t1;
@@ -833,10 +927,170 @@ public class JSCompiler {
 		return false;
 	}
 
+	/**
+	 * 判定局部变量 {@code decl} 是否满足：未捕获/非参数、有 init、全作用域仅此一处声明且无重赋值、
+	 * 在同一 {@link Node.BlockStmt} 或 {@link Node.Program} 内声明严格早于所有读取点。
+	 */
+	private static boolean isDeclaredBeforeAllUsesInSingleBlock(Node.VarDecl decl, Node root, CompileContext ctx) {
+		if (decl == null || decl.init == null || root == null) return false;
+		String name = decl.name;
+		if (ctx != null && (ctx.capturedVars.contains(name) || ctx.hoistedFuncAndClassNames.contains(name) || ctx.paramNames.contains(name))) {
+			return false;
+		}
+		if (countDeclBindingsInScope(root, name) != 1 || hasWriteOutsideDeclInScope(root, name)) {
+			return false;
+		}
+		if (countIdentReadsInScope(decl.init, name, null) > 0) {
+			return false;
+		}
+		List<Node> ownerStmts = findEnclosingStatementList(root, decl);
+		if (ownerStmts == null) return false;
+		int declIdx = -1;
+		for (int i = 0; i < ownerStmts.size(); i++) {
+			if (ownerStmts.get(i) == decl) {
+				declIdx = i;
+				break;
+			}
+		}
+		if (declIdx < 0) return false;
+		int totalReads = countIdentReadsInScope(root, name, decl);
+		if (totalReads <= 0) return false;
+		int afterReads = 0;
+		for (int i = declIdx + 1; i < ownerStmts.size(); i++) {
+			afterReads += countIdentReadsInScope(ownerStmts.get(i), name, decl);
+		}
+		return afterReads == totalReads;
+	}
+
+	private static int countDeclBindingsInScope(Node node, String name) {
+		if (node == null || node instanceof Node.FunctionDecl || node instanceof Node.FunctionExpr || node instanceof Node.ClassDecl) {
+			return 0;
+		}
+		int count = 0;
+		if (node instanceof Node.VarDecl vd && vd.name.equals(name)) count = 1;
+		else if (node instanceof Node.ForOfStmt fo && fo.isDeclaration && fo.varName.equals(name)) count = 1;
+		else if (node instanceof Node.ForInStmt fi && fi.isDeclaration && fi.varName.equals(name)) count = 1;
+		else if (node instanceof Node.TryStmt ts && name.equals(ts.catchParam)) count = 1;
+		int[] sum = new int[]{ count };
+		forEachChildNode(node, child -> sum[0] += countDeclBindingsInScope(child, name));
+		return sum[0];
+	}
+
+	private static boolean hasWriteOutsideDeclInScope(Node node, String name) {
+		if (node == null || node instanceof Node.FunctionDecl || node instanceof Node.FunctionExpr || node instanceof Node.ClassDecl) {
+			return false;
+		}
+		if (node instanceof Node.AssignExpr assign && assign.target instanceof Node.IdentifierExpr id && id.name.equals(name)) {
+			return true;
+		}
+		if (node instanceof Node.UnaryExpr un && (un.op == TokenType.PLUS_PLUS || un.op == TokenType.MINUS_MINUS)
+		    && un.expr instanceof Node.IdentifierExpr id && id.name.equals(name)) {
+			return true;
+		}
+		if (node instanceof Node.ForOfStmt fo && fo.varName.equals(name)) return true;
+		if (node instanceof Node.ForInStmt fi && fi.varName.equals(name)) return true;
+		boolean[] found = new boolean[1];
+		forEachChildNode(node, child -> {
+			if (!found[0] && hasWriteOutsideDeclInScope(child, name)) found[0] = true;
+		});
+		return found[0];
+	}
+
+	private static int countIdentReadsInScope(Node node, String name, Node skipVarDecl) {
+		if (node == null || node == skipVarDecl || node instanceof Node.FunctionDecl || node instanceof Node.FunctionExpr || node instanceof Node.ClassDecl) {
+			return 0;
+		}
+		if (node instanceof Node.IdentifierExpr id) {
+			return id.name.equals(name) ? 1 : 0;
+		}
+		int[] sum = new int[1];
+		forEachChildNode(node, child -> sum[0] += countIdentReadsInScope(child, name, skipVarDecl));
+		return sum[0];
+	}
+
+	@SuppressWarnings("unchecked")
+	private static List<Node> findEnclosingStatementList(Node node, Node targetStmt) {
+		if (node == null || node instanceof Node.FunctionDecl || node instanceof Node.FunctionExpr || node instanceof Node.ClassDecl) {
+			return null;
+		}
+		List<Node> stmts = null;
+		if (node instanceof Node.Program prog) stmts = prog.body;
+		else if (node instanceof Node.BlockStmt block) stmts = block.statements;
+		if (stmts != null) {
+			for (Node s : stmts) {
+				if (s == targetStmt) return stmts;
+			}
+		}
+		List<Node>[] found = new List[1];
+		forEachChildStmt(node, child -> {
+			if (found[0] == null) found[0] = findEnclosingStatementList(child, targetStmt);
+		});
+		return found[0];
+	}
+
+	/**
+	 * 严格校验变量 {@code name} 的全部读取位置是否都只参与数值/下标语境且不以 Object 形式逃逸。
+	 */
+	private static boolean areAllReadsStrictlyNumeric(String name, Node root) {
+		boolean[] state = new boolean[]{ true, false }; // [0]=allSafe, [1]=sawNumericUse
+		checkReadsStrictlyNumeric(name, root, null, state);
+		return state[0] && state[1];
+	}
+
+	private static void checkReadsStrictlyNumeric(String name, Node node, Node parent, boolean[] state) {
+		if (!state[0] || node == null) return;
+		if (node instanceof Node.FunctionDecl || node instanceof Node.FunctionExpr || node instanceof Node.ClassDecl) {
+			return;
+		}
+		if (node instanceof Node.VarDecl vd && vd.name.equals(name)) {
+			return;
+		}
+		if (node instanceof Node.IdentifierExpr id && id.name.equals(name)) {
+			if (parent instanceof Node.BinaryExpr bin) {
+				Node other = (bin.left == node) ? bin.right : bin.left;
+				if (isNumericBinaryOp(bin.op)) {
+					state[1] = true;
+					return;
+				}
+				if ((bin.op == TokenType.LT || bin.op == TokenType.LTE || bin.op == TokenType.GT || bin.op == TokenType.GTE)
+				    && !isStringExpr(other)) {
+					state[1] = true;
+					return;
+				}
+				if (bin.op == TokenType.PLUS && (isLiteralNumber(other) || isNumericExpr(other))) {
+					state[1] = true;
+					return;
+				}
+			} else if (parent instanceof Node.UnaryExpr un && isNumericUnaryOp(un.op)) {
+				state[1] = true;
+				return;
+			} else if (parent instanceof Node.IndexAccessExpr idx && idx.index == node && idx.target != node) {
+				state[1] = true;
+				return;
+			}
+			state[0] = false;
+			return;
+		}
+		forEachChildNode(node, child -> checkReadsStrictlyNumeric(name, child, node, state));
+	}
+
 	private static final Set<String> BUILTIN_OR_DANGEROUS_METHODS = Set.of(
 		"toString", "valueOf", "toLocaleString", "hasOwnProperty", "isPrototypeOf",
 		"propertyIsEnumerable", "constructor", "call", "apply", "bind"
 	);
+
+	private static void recordNumericCandidate(Map<String, Boolean> methodNumericMap, Node.FunctionDecl fd) {
+		if (fd.name == null || fd.body == null) return;
+		if (fd.isAsync || fd.kind != Node.PropertyKind.NORMAL
+		    || (fd.params != null && fd.params.size() > 4)
+		    || usesArguments(fd.body)
+		    || BUILTIN_OR_DANGEROUS_METHODS.contains(fd.name)) {
+			methodNumericMap.put(fd.name, false);
+			return;
+		}
+		boolean isNum = isNumericFunction(fd.body, fd.params != null ? fd.params : List.of(), fd.name);
+		methodNumericMap.compute(fd.name, (k, v) -> (v == null) ? isNum : (v && isNum));
+	}
 
 	private static Set<String> analyzeNumericMethods(Node root) {
 		if (root == null) return Collections.emptySet();
@@ -855,39 +1109,18 @@ public class JSCompiler {
 		for (Node.ClassDecl cd : classDecls) {
 			if (cd.methods != null) {
 				for (Node.FunctionDecl fd : cd.methods) {
-					if (fd.name != null && fd.body != null) {
-						if (BUILTIN_OR_DANGEROUS_METHODS.contains(fd.name)) {
-							methodNumericMap.put(fd.name, false);
-						} else {
-							boolean isNum = isNumericFunction(fd.body, fd.params != null ? fd.params : List.of(), fd.name);
-							methodNumericMap.compute(fd.name, (k, v) -> (v == null) ? isNum : (v && isNum));
-						}
-					}
+					recordNumericCandidate(methodNumericMap, fd);
 				}
 			}
 			if (cd.staticMethods != null) {
 				for (Node.FunctionDecl fd : cd.staticMethods) {
-					if (fd.name != null && fd.body != null) {
-						if (BUILTIN_OR_DANGEROUS_METHODS.contains(fd.name)) {
-							methodNumericMap.put(fd.name, false);
-						} else {
-							boolean isNum = isNumericFunction(fd.body, fd.params != null ? fd.params : List.of(), fd.name);
-							methodNumericMap.compute(fd.name, (k, v) -> (v == null) ? isNum : (v && isNum));
-						}
-					}
+					recordNumericCandidate(methodNumericMap, fd);
 				}
 			}
 		}
 
 		for (Node.FunctionDecl fd : funcDecls) {
-			if (fd.name != null && fd.body != null) {
-				if (BUILTIN_OR_DANGEROUS_METHODS.contains(fd.name)) {
-					methodNumericMap.put(fd.name, false);
-				} else {
-					boolean isNum = isNumericFunction(fd.body, fd.params != null ? fd.params : List.of(), fd.name);
-					methodNumericMap.compute(fd.name, (k, v) -> (v == null) ? isNum : (v && isNum));
-				}
-			}
+			recordNumericCandidate(methodNumericMap, fd);
 		}
 
 		Set<String> provenNumeric = new HashSet<>();
@@ -913,20 +1146,78 @@ public class JSCompiler {
 		return false;
 	}
 
+	private static void collectDirectTopInits(Node stmt, Set<String> seenReads, Set<String> guaranteedInits) {
+		if (stmt instanceof Node.VarDecl decl) {
+			if (decl.init != null) {
+				Set<String> initRefs = new HashSet<>();
+				collectReferencedIdentifiers(decl.init, initRefs);
+				seenReads.addAll(initRefs);
+				if (!seenReads.contains(decl.name)) {
+					guaranteedInits.add(decl.name);
+				}
+			}
+		} else if (stmt instanceof Node.BlockStmt block) {
+			for (Node s : block.statements) {
+				collectDirectTopInits(s, seenReads, guaranteedInits);
+			}
+		} else if (stmt instanceof Node.ForStmt forStmt) {
+			if (forStmt.init != null) {
+				collectDirectTopInits(forStmt.init, seenReads, guaranteedInits);
+			}
+			if (forStmt.condition != null) collectReferencedIdentifiers(forStmt.condition, seenReads);
+			if (forStmt.update != null) collectReferencedIdentifiers(forStmt.update, seenReads);
+			collectReferencedIdentifiers(forStmt.body, seenReads);
+		} else {
+			collectReferencedIdentifiers(stmt, seenReads);
+		}
+	}
+
 	private static void preScanVariables(Node root, CompileContext ctx) {
 		if (root == null || ctx == null) return;
+		List<Node.FunctionDecl> funcDecls = new ArrayList<>();
+		collectFunctionDecls(root, funcDecls);
+		for (Node.FunctionDecl fd : funcDecls) {
+			if (fd.name != null) {
+				ctx.hoistedFuncAndClassNames.add(fd.name);
+				if (!ctx.isFunction) ctx.topFuncNames.add(fd.name);
+			}
+		}
+		List<Node.ClassDecl> classDecls = new ArrayList<>();
+		collectClassDecls(root, classDecls);
+		for (Node.ClassDecl cd : classDecls) {
+			if (cd.name != null) {
+				ctx.hoistedFuncAndClassNames.add(cd.name);
+			}
+		}
+
+		Set<String> guaranteedInits = new HashSet<>();
+		if (root instanceof Node.Program prog) {
+			Set<String> seenReads = new HashSet<>();
+			for (Node stmt : prog.body) {
+				collectDirectTopInits(stmt, seenReads, guaranteedInits);
+			}
+		}
+
 		List<Node.VarDecl> varDecls = new ArrayList<>();
 		collectVarDecls(root, varDecls);
 
 		for (Node.VarDecl decl : varDecls) {
-			VarType init = decl.init != null ? inferVarType(decl.init, ctx) : null;
-			if ((decl.init instanceof Node.MemberAccessExpr || decl.init instanceof Node.IndexAccessExpr)
-			    && isVarUsedAsNumeric(decl.name, root)) {
-				if (/* ctx != null &&  */ctx.isDoubleSpecializedMethod) {
+			boolean blockLocalDominated = (decl.init instanceof Node.MemberAccessExpr || decl.init instanceof Node.IndexAccessExpr)
+			                              && isDeclaredBeforeAllUsesInSingleBlock(decl, root, ctx);
+			VarType init;
+			if (ctx.hoistedFuncAndClassNames.contains(decl.name) || decl.init == null
+			    || (!guaranteedInits.contains(decl.name) && !isSingleForLoopOnlyVar(decl.name, root, ctx) && !blockLocalDominated)) {
+				init = VarType.OBJECT;
+			} else {
+				init = inferVarType(decl.init, ctx);
+				if ((decl.init instanceof Node.MemberAccessExpr || decl.init instanceof Node.IndexAccessExpr)
+				    && ((ctx.isDoubleSpecializedMethod && isVarUsedAsNumeric(decl.name, root))
+				        || (blockLocalDominated && areAllReadsStrictlyNumeric(decl.name, root)))) {
 					init = VarType.DOUBLE;
 				}
 			}
-			ctx.preInferredTypes.put(decl.name, init != null ? init : VarType.OBJECT);
+			VarType existing = ctx.preInferredTypes.get(decl.name);
+			ctx.preInferredTypes.put(decl.name, mergeTypes(existing, init != null ? init : VarType.OBJECT));
 		}
 
 		for (int round = 0; round < 3; round++) {
@@ -946,9 +1237,10 @@ public class JSCompiler {
 
 	private record ScopeInfo(List<String> params, Node body) { }
 
-	private static Set<String> findCapturedVarsInFunction(List<String> params, Node.BlockStmt body) {
+	private static Set<String> findCapturedVarsInFunction(List<String> params, Node.BlockStmt body, String selfExprName) {
 		Set<String> declared = new HashSet<>();
 		if (params != null) declared.addAll(params);
+		if (selfExprName != null) declared.add(selfExprName);
 		List<Node.VarDecl> varDecls = new ArrayList<>();
 		collectVarDecls(body, varDecls);
 		for (Node.VarDecl d : varDecls) declared.add(d.name);
@@ -1001,25 +1293,46 @@ public class JSCompiler {
 		}
 	}
 
+	private static boolean containsEvalCall(Node node) {
+		if (node == null) return false;
+		if (node instanceof Node.CallExpr call) {
+			if (call.callee instanceof Node.IdentifierExpr ident && "eval".equals(ident.name)) {
+				return true;
+			}
+		}
+		boolean[] found = new boolean[1];
+		forEachChildNode(node, child -> {
+			if (!found[0] && containsEvalCall(child)) {
+				found[0] = true;
+			}
+		});
+		return found[0];
+	}
+
 	private static void findNestedScopesAndEval(Node node, List<ScopeInfo> nestedScopes, boolean[] hasEval) {
 		if (node == null) return;
 		if (node instanceof Node.FunctionDecl decl) {
 			nestedScopes.add(new ScopeInfo(decl.params, decl.body));
+			if (!hasEval[0] && containsEvalCall(decl.body)) hasEval[0] = true;
 			return;
 		}
 		if (node instanceof Node.FunctionExpr expr) {
 			nestedScopes.add(new ScopeInfo(expr.params, expr.body));
+			if (!hasEval[0] && containsEvalCall(expr.body)) hasEval[0] = true;
 			return;
 		}
 		if (node instanceof Node.ClassDecl cls) {
 			if (cls.constructor != null) {
 				nestedScopes.add(new ScopeInfo(cls.constructor.params, cls.constructor.body));
+				if (!hasEval[0] && containsEvalCall(cls.constructor.body)) hasEval[0] = true;
 			}
 			for (Node.FunctionDecl m : cls.methods) {
 				nestedScopes.add(new ScopeInfo(m.params, m.body));
+				if (!hasEval[0] && containsEvalCall(m.body)) hasEval[0] = true;
 			}
 			for (Node.FunctionDecl m : cls.staticMethods) {
 				nestedScopes.add(new ScopeInfo(m.params, m.body));
+				if (!hasEval[0] && containsEvalCall(m.body)) hasEval[0] = true;
 			}
 			return;
 		}
@@ -1062,6 +1375,11 @@ public class JSCompiler {
 		if (node instanceof Node.MemberAccessExpr member) {
 			collectReferencedIdentifiers(member.target, out);
 			return;
+		}
+		if (node instanceof Node.ForInStmt forIn && !forIn.isDeclaration) {
+			out.add(forIn.varName);
+		} else if (node instanceof Node.ForOfStmt forOf && !forOf.isDeclaration) {
+			out.add(forOf.varName);
 		}
 		forEachChildNode(node, child -> collectReferencedIdentifiers(child, out));
 	}
@@ -1329,143 +1647,132 @@ public class JSCompiler {
 
 	private static VarType findAssignedType(String name, Node node, CompileContext ctx) {
 		if (node == null) return null;
-		if (node instanceof Node.Program prog) {
-			VarType res = null;
-			for (Node s : prog.body) {
-				res = mergeTypes(res, findAssignedType(name, s, ctx));
-			}
-			return res;
-		} else if (node instanceof Node.BlockStmt block) {
-			VarType res = null;
-			for (Node s : block.statements) {
-				res = mergeTypes(res, findAssignedType(name, s, ctx));
-			}
-			return res;
-		} else if (node instanceof Node.IfStmt ifStmt) {
-			VarType tCond = findAssignedType(name, ifStmt.condition, ctx);
-			VarType t1    = findAssignedType(name, ifStmt.thenBranch, ctx);
-			VarType t2    = ifStmt.elseBranch != null ? findAssignedType(name, ifStmt.elseBranch, ctx) : null;
-			return mergeTypes(tCond, mergeTypes(t1, t2));
-		} else if (node instanceof Node.WhileStmt whileStmt) {
-			VarType tCond = findAssignedType(name, whileStmt.condition, ctx);
-			VarType tBody = findAssignedType(name, whileStmt.body, ctx);
-			return mergeTypes(tCond, tBody);
-		} else if (node instanceof Node.ForStmt forStmt) {
-			VarType tInit   = forStmt.init != null ? findAssignedType(name, forStmt.init, ctx) : null;
-			VarType tUpdate = forStmt.update != null ? findAssignedType(name, forStmt.update, ctx) : null;
-			VarType tBody   = findAssignedType(name, forStmt.body, ctx);
-			return mergeTypes(tInit, mergeTypes(tUpdate, tBody));
-		} else if (node instanceof Node.ForOfStmt forOf) {
+		if (node instanceof Node.FunctionDecl || node instanceof Node.FunctionExpr) {
+			return null;
+		}
+		if (node instanceof Node.ClassDecl cls) {
+			return cls.superClass != null ? findAssignedType(name, cls.superClass, ctx) : null;
+		}
+		if (node instanceof Node.ForOfStmt forOf) {
+			VarType bodyType = findAssignedType(name, forOf.body, ctx);
+			VarType iterType = findAssignedType(name, forOf.iterable, ctx);
 			if (forOf.varName.equals(name)) return VarType.OBJECT;
-			return findAssignedType(name, forOf.body, ctx);
-		} else if (node instanceof Node.ForInStmt forIn) {
+			return mergeTypes(iterType, bodyType);
+		}
+		if (node instanceof Node.ForInStmt forIn) {
+			VarType bodyType = findAssignedType(name, forIn.body, ctx);
+			VarType objType  = findAssignedType(name, forIn.object, ctx);
 			if (forIn.varName.equals(name)) return VarType.OBJECT;
-			return findAssignedType(name, forIn.body, ctx);
-		} else if (node instanceof Node.DoWhileStmt doWhile) {
-			VarType tCond = findAssignedType(name, doWhile.condition, ctx);
-			VarType tBody = findAssignedType(name, doWhile.body, ctx);
-			return mergeTypes(tCond, tBody);
-		} else if (node instanceof Node.TryStmt tryStmt) {
-			VarType t1 = findAssignedType(name, tryStmt.tryBlock, ctx);
-			VarType t2 = tryStmt.catchBlock != null ? findAssignedType(name, tryStmt.catchBlock, ctx) : null;
-			VarType t3 = tryStmt.finallyBlock != null ? findAssignedType(name, tryStmt.finallyBlock, ctx) : null;
-			return mergeTypes(t1, mergeTypes(t2, t3));
-		} else if (node instanceof Node.SwitchStmt switchStmt) {
-			VarType res = null;
-			for (Node.CaseClause c : switchStmt.cases) {
-				for (Node s : c.consequent) {
-					res = mergeTypes(res, findAssignedType(name, s, ctx));
-				}
-			}
-			return res;
-		} else if (node instanceof Node.ExprStmt exprStmt) {
-			return findAssignedType(name, exprStmt.expr, ctx);
-		} else if (node instanceof Node.AssignExpr assign) {
+			return mergeTypes(objType, bodyType);
+		}
+		if (node instanceof Node.AssignExpr assign) {
+			VarType selfType = null;
 			if (assign.target instanceof Node.IdentifierExpr ident && ident.name.equals(name)) {
-				// 如果赋值右侧是以 BIT_OR、BIT_AND、BIT_XOR、SHL、SHR 结尾的表达式，JS 规范保证其结果必然落入 32 位有符号整型
 				TokenType topOp = (assign.value instanceof Node.BinaryExpr bin) ? bin.op : null;
 				if (topOp == TokenType.BIT_OR || topOp == TokenType.BIT_AND || topOp == TokenType.BIT_XOR
 				    || topOp == TokenType.SHL || topOp == TokenType.SHR) {
-					return VarType.INT; // 强类型锁定为 INT，不再向上污染为 DOUBLE
-				}
-				if (assign.op == TokenType.SLASH_ASSIGN || assign.op == TokenType.USHR_ASSIGN) return VarType.DOUBLE;
-				if (assign.op == TokenType.BIT_AND_ASSIGN || assign.op == TokenType.BIT_OR_ASSIGN
-				    || assign.op == TokenType.BIT_XOR_ASSIGN || assign.op == TokenType.SHL_ASSIGN
-				    || assign.op == TokenType.SHR_ASSIGN) { return VarType.INT; }
-				if (assign.op == TokenType.PLUS_ASSIGN) {
-					if (ctx != null && ctx.isDoubleSpecializedMethod) {
-						return VarType.DOUBLE;
-					}
+					selfType = VarType.INT;
+				} else if (assign.op == TokenType.SLASH_ASSIGN || assign.op == TokenType.USHR_ASSIGN) {
+					selfType = VarType.DOUBLE;
+				} else if (assign.op == TokenType.BIT_AND_ASSIGN || assign.op == TokenType.BIT_OR_ASSIGN
+				           || assign.op == TokenType.BIT_XOR_ASSIGN || assign.op == TokenType.SHL_ASSIGN
+				           || assign.op == TokenType.SHR_ASSIGN) {
+					selfType = VarType.INT;
+				} else if (assign.op == TokenType.PLUS_ASSIGN) {
 					VarType valType = inferVarType(assign.value, ctx);
 					VarType current = (ctx != null) ? ctx.preInferredTypes.get(name) : null;
-					if (isNumeric(current) && (isNumeric(valType) || isNumericExpr(assign.value))) {
-						return VarType.DOUBLE; // 保证符合 JS 的 64 位双精度浮点规范
+					if (ctx != null && ctx.isDoubleSpecializedMethod && !isStringExpr(assign.value)
+					    && (isNumeric(valType) || isNumericExpr(assign.value)
+					        || assign.value instanceof Node.MemberAccessExpr || assign.value instanceof Node.IndexAccessExpr)) {
+						selfType = VarType.DOUBLE;
+					} else if (isNumeric(current) && (isNumeric(valType) || isNumericExpr(assign.value))) {
+						selfType = VarType.DOUBLE;
+					} else {
+						selfType = VarType.OBJECT;
 					}
-					return VarType.OBJECT;
-				}
-				if (assign.op == TokenType.MINUS_ASSIGN || assign.op == TokenType.STAR_ASSIGN || assign.op == TokenType.PERCENT_ASSIGN) {
-					if (ctx != null) {
-						VarType current = ctx.preInferredTypes.get(name);
-						if (current != null && isNumeric(current)) {
-							return VarType.DOUBLE;
+				} else if (assign.op == TokenType.MINUS_ASSIGN || assign.op == TokenType.STAR_ASSIGN || assign.op == TokenType.PERCENT_ASSIGN) {
+					VarType current = (ctx != null) ? ctx.preInferredTypes.get(name) : null;
+					if (current != null && isNumeric(current)) {
+						selfType = VarType.DOUBLE;
+					} else {
+						VarType valType = inferVarType(assign.value, ctx);
+						if (isNumeric(valType)) {
+							selfType = valType == VarType.DOUBLE ? VarType.DOUBLE : (valType == VarType.LONG ? VarType.LONG : VarType.INT);
+						} else if (assign.value instanceof Node.MemberAccessExpr || assign.value instanceof Node.IndexAccessExpr || isNumericExpr(assign.value)) {
+							selfType = VarType.DOUBLE;
+						} else {
+							selfType = valType;
 						}
 					}
+				} else {
 					VarType valType = inferVarType(assign.value, ctx);
-					if (isNumeric(valType)) {
-						return valType == VarType.DOUBLE ? VarType.DOUBLE : (valType == VarType.LONG ? VarType.LONG : VarType.INT);
+					if (valType == VarType.OBJECT && (assign.value instanceof Node.MemberAccessExpr || isNumericExpr(assign.value))) {
+						if (ctx != null && ctx.isDoubleSpecializedMethod) {
+							VarType pre = ctx.preInferredTypes.get(name);
+							if (pre != null && isNumeric(pre)) valType = VarType.DOUBLE;
+						}
 					}
-					if (assign.value instanceof Node.MemberAccessExpr || assign.value instanceof Node.IndexAccessExpr || isNumericExpr(assign.value)) {
-						return VarType.DOUBLE;
-					}
-					return valType;
+					selfType = valType;
 				}
-				VarType valType = inferVarType(assign.value, ctx);
-				if (valType == VarType.OBJECT && (assign.value instanceof Node.MemberAccessExpr || isNumericExpr(assign.value))) {
-					if (ctx != null && ctx.isDoubleSpecializedMethod) {
-						VarType pre = ctx.preInferredTypes.get(name);
-						if (pre != null && isNumeric(pre)) return VarType.DOUBLE;
-					}
-				}
-				return valType;
 			}
-		} else if (node instanceof Node.TernaryExpr ternary) {
-			VarType t1 = findAssignedType(name, ternary.thenExpr, ctx);
-			VarType t2 = findAssignedType(name, ternary.elseExpr, ctx);
-			return mergeTypes(t1, t2);
-		} else if (node instanceof Node.BinaryExpr bin) {
-			VarType t1 = findAssignedType(name, bin.left, ctx);
-			VarType t2 = findAssignedType(name, bin.right, ctx);
-			return mergeTypes(t1, t2);
-		} else if (node instanceof Node.UnaryExpr un) {
-			// 识别 x++ / ++x / x-- / --x
+			VarType targetSub = findAssignedType(name, assign.target, ctx);
+			VarType valSub    = findAssignedType(name, assign.value, ctx);
+			return mergeTypes(selfType, mergeTypes(targetSub, valSub));
+		}
+		if (node instanceof Node.UnaryExpr un) {
+			VarType selfType = null;
 			if ((un.op == TokenType.PLUS_PLUS || un.op == TokenType.MINUS_MINUS)
 			    && un.expr instanceof Node.IdentifierExpr ident
 			    && ident.name.equals(name)) {
-				if (isBoundedIntLoopVar(name, ctx)) {
-					return VarType.INT;
-				}
-				return VarType.DOUBLE;
+				selfType = isBoundedIntLoopVar(name, ctx) ? VarType.INT : VarType.DOUBLE;
 			}
-			return findAssignedType(name, un.expr, ctx);
+			return mergeTypes(selfType, findAssignedType(name, un.expr, ctx));
 		}
-		return null;
+		final VarType[] res = new VarType[1];
+		forEachChildNode(node, child -> res[0] = mergeTypes(res[0], findAssignedType(name, child, ctx)));
+		return res[0];
 	}
 
 	private static boolean isBoundedIntLoopVar(String name, CompileContext ctx) {
 		if (ctx == null || ctx.rootNode == null) return false;
-		return findBoundedForLoop(name, ctx.rootNode);
+		Set<Node.ForStmt> boundedLoops = new HashSet<>();
+		collectBoundedForLoops(name, ctx.rootNode, boundedLoops);
+		if (boundedLoops.isEmpty()) return false;
+		return !hasWriteOutsideBoundedLoopHeaders(name, ctx.rootNode, boundedLoops);
 	}
 
-	private static boolean findBoundedForLoop(String name, Node node) {
-		if (node == null) return false;
-		if (node instanceof Node.ForStmt forStmt) {
-			if (isLoopVarMatching(name, forStmt)) {
+	private static void collectBoundedForLoops(String name, Node node, Set<Node.ForStmt> out) {
+		if (node == null || node instanceof Node.FunctionDecl || node instanceof Node.FunctionExpr) return;
+		if (node instanceof Node.ForStmt forStmt && isLoopVarMatching(name, forStmt)) {
+			out.add(forStmt);
+		}
+		forEachChildNode(node, child -> collectBoundedForLoops(name, child, out));
+	}
+
+	private static boolean hasWriteOutsideBoundedLoopHeaders(String name, Node node, Set<Node.ForStmt> boundedLoops) {
+		if (node == null || node instanceof Node.FunctionDecl || node instanceof Node.FunctionExpr) return false;
+		if (node instanceof Node.ClassDecl cls) {
+			return cls.superClass != null && hasWriteOutsideBoundedLoopHeaders(name, cls.superClass, boundedLoops);
+		}
+		if (node instanceof Node.ForStmt forStmt && boundedLoops.contains(forStmt)) {
+			// Header init and update are the bounded loop control; condition and body must already have no writes
+			return hasWriteOutsideBoundedLoopHeaders(name, forStmt.condition, boundedLoops)
+			       || hasWriteOutsideBoundedLoopHeaders(name, forStmt.body, boundedLoops);
+		}
+		if (node instanceof Node.AssignExpr assign) {
+			if (assign.target instanceof Node.IdentifierExpr id && id.name.equals(name)) return true;
+		}
+		if (node instanceof Node.UnaryExpr un) {
+			if ((un.op == TokenType.PLUS_PLUS || un.op == TokenType.MINUS_MINUS)
+			    && un.expr instanceof Node.IdentifierExpr id && id.name.equals(name)) {
 				return true;
 			}
 		}
+		if (node instanceof Node.ForOfStmt forOf && forOf.varName.equals(name)) return true;
+		if (node instanceof Node.ForInStmt forIn && forIn.varName.equals(name)) return true;
 		boolean[] found = new boolean[1];
 		forEachChildNode(node, child -> {
-			if (!found[0] && findBoundedForLoop(name, child)) {
+			if (!found[0] && hasWriteOutsideBoundedLoopHeaders(name, child, boundedLoops)) {
 				found[0] = true;
 			}
 		});
@@ -1500,7 +1807,7 @@ public class JSCompiler {
 					if (boundOk) {
 						if (f.update instanceof Node.UnaryExpr un && (un.op == TokenType.PLUS_PLUS)
 						    && un.expr instanceof Node.IdentifierExpr uid && uid.name.equals(name)) {
-							return !hasAssignmentTo(name, f.body);
+							return !hasAssignmentTo(name, f.condition) && !hasAssignmentTo(name, f.body);
 						}
 					}
 				}
@@ -1525,6 +1832,72 @@ public class JSCompiler {
 			if (!found[0] && hasAssignmentTo(name, child)) {
 				found[0] = true;
 			}
+		});
+		return found[0];
+	}
+
+	/**
+	 * 若变量 name（非 var/let 捕获）在当前函数体中仅出现在单个 for(var name = init; ...) 语句内部，
+	 * 且 init 自身不引用 name，则其首次读取必定发生在初始化之后，可直接按 init 推断原始类型。
+	 */
+	private static boolean isSingleForLoopOnlyVar(String name, Node root, CompileContext ctx) {
+		if (root == null || name == null) return false;
+		if (ctx != null && ctx.capturedVars.contains(name)) return false;
+		Node.ForStmt[] ownerLoop = new Node.ForStmt[1];
+		boolean[]      valid     = new boolean[]{true};
+		scanSingleForLoopVar(name, root, null, ownerLoop, valid);
+		return valid[0] && ownerLoop[0] != null;
+	}
+
+	private static void scanSingleForLoopVar(String name, Node node, Node.ForStmt currentLoop,
+	                                         Node.ForStmt[] ownerLoop, boolean[] valid) {
+		if (!valid[0] || node == null) return;
+		if (node instanceof Node.FunctionDecl || node instanceof Node.FunctionExpr || node instanceof Node.ClassDecl) {
+			return;
+		}
+		if (node instanceof Node.ForStmt f && f.init instanceof Node.VarDecl vd && vd.name.equals(name) && vd.init != null) {
+			if (ownerLoop[0] != null || currentLoop != null || containsIdentOrDecl(vd.init, name)) {
+				valid[0] = false;
+				return;
+			}
+			ownerLoop[0] = f;
+			scanSingleForLoopVar(name, f.condition, f, ownerLoop, valid);
+			scanSingleForLoopVar(name, f.update, f, ownerLoop, valid);
+			scanSingleForLoopVar(name, f.body, f, ownerLoop, valid);
+			return;
+		}
+		if (currentLoop == null) {
+			if ((node instanceof Node.IdentifierExpr id && id.name.equals(name))
+			    || (node instanceof Node.VarDecl vd && vd.name.equals(name))
+			    || (node instanceof Node.ForOfStmt fo && fo.varName.equals(name))
+			    || (node instanceof Node.ForInStmt fi && fi.varName.equals(name))) {
+				valid[0] = false;
+				return;
+			}
+			if (node instanceof Node.AssignExpr assign && assign.target instanceof Node.IdentifierExpr id && id.name.equals(name)) {
+				valid[0] = false;
+				return;
+			}
+			if (node instanceof Node.UnaryExpr un && (un.op == TokenType.PLUS_PLUS || un.op == TokenType.MINUS_MINUS)
+			    && un.expr instanceof Node.IdentifierExpr id && id.name.equals(name)) {
+				valid[0] = false;
+				return;
+			}
+		} else if (node instanceof Node.VarDecl vd && vd.name.equals(name)) {
+			// 循环体内重复声明同名变量时保守回退
+			valid[0] = false;
+			return;
+		}
+		forEachChildNode(node, child -> scanSingleForLoopVar(name, child, currentLoop, ownerLoop, valid));
+	}
+
+	private static boolean containsIdentOrDecl(Node node, String name) {
+		if (node == null || node instanceof Node.FunctionDecl || node instanceof Node.FunctionExpr) return false;
+		if (node instanceof Node.IdentifierExpr id && id.name.equals(name)) return true;
+		if (node instanceof Node.VarDecl vd && vd.name.equals(name)) return true;
+		boolean[] found = new boolean[1];
+		forEachChildNode(node, child -> {
+			if (!found[0] && containsIdentOrDecl(child, name)) found[0] = true;
 		});
 		return found[0];
 	}
@@ -1631,14 +2004,32 @@ public class JSCompiler {
 		}
 	}
 
+	private static void emitCreateChildScope(int parentScopeSlot, int destScopeSlot, CompileContext ctx) {
+		MethodVisitor mv = ctx.mv;
+		if (parentScopeSlot >= 0) {
+			mv.visitVarInsn(Opcodes.ALOAD, parentScopeSlot);
+		} else if (ctx.isFunction) {
+			mv.visitVarInsn(Opcodes.ALOAD, 0); // this
+			mv.visitFieldInsn(Opcodes.GETFIELD, ctx.className, "scope", "L" + IN_JSObject + ";");
+		} else {
+			mv.visitInsn(Opcodes.ACONST_NULL);
+		}
+		mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSLinker, "createScope", "(L" + IN_JSObject + ";)L" + IN_JSObject + ";", false);
+		mv.visitVarInsn(Opcodes.ASTORE, destScopeSlot);
+	}
+
 	private static void loadIdentifier(CompileContext ctx, String name) {
 		MethodVisitor mv = ctx.mv;
-		if (ctx.isFunction) {
+		if (ctx.isFunction || ctx.scopeSlot >= 0) {
 			loadCurrentScope(ctx);
 			mv.visitVarInsn(Opcodes.ALOAD, 1); // cx
-			mv.visitLdcInsn(name);
-			pushInt(mv, JSContext.getGlobalSlot(name));
-			mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSLinker, "getScopeOrGlobal", "(L" + IN_JSObject + ";L" + IN_JSContext + ";Ljava/lang/String;I)Ljava/lang/Object;", false);
+			mv.visitInvokeDynamicInsn(
+			 "getScopeOrGlobal",
+			 "(L" + IN_JSObject + ";L" + IN_JSContext + ";)Ljava/lang/Object;",
+			 BSM_GET_SCOPE_OR_GLOBAL,
+			 name,
+			 JSContext.getGlobalSlot(name)
+			);
 		} else {
 			loadGlobal(mv, name);
 		}
@@ -1679,8 +2070,25 @@ public class JSCompiler {
 		} else if (node instanceof ExprStmt exprStmt) {
 			compileNode(exprStmt.expr, ctx, false);
 		} else if (node instanceof BlockStmt blockStmt) {
-			for (Node s : blockStmt.statements) {
-				compileNode(s, ctx, false);
+			if (blockStmt.isLexicalScope && hasCapturedDirectLexicalDecls(blockStmt, ctx)) {
+				int     prevScopeSlot     = ctx.scopeSlot;
+				boolean prevInLexical     = ctx.inLexicalBlock;
+				int     blockScopeSlot    = ctx.allocTempSlot();
+				emitCreateChildScope(prevScopeSlot, blockScopeSlot, ctx);
+				ctx.scopeSlot = blockScopeSlot;
+				ctx.inLexicalBlock = true;
+				try {
+					for (Node s : blockStmt.statements) {
+						compileNode(s, ctx, false);
+					}
+				} finally {
+					ctx.scopeSlot = prevScopeSlot;
+					ctx.inLexicalBlock = prevInLexical;
+				}
+			} else {
+				for (Node s : blockStmt.statements) {
+					compileNode(s, ctx, false);
+				}
 			}
 		} else if (node instanceof IfStmt ifStmt) {
 			compileIf(ifStmt, ctx);
@@ -1689,9 +2097,9 @@ public class JSCompiler {
 		} else if (node instanceof ForStmt forStmt) {
 			compileFor(forStmt, ctx);
 		} else if (node instanceof ForOfStmt forOf) {
-			compileIteratorLoop(forOf.iterable, "toIterator", forOf.varName, forOf.body, ctx);
+			compileIteratorLoop(forOf.iterable, "toIterator", forOf.varName, forOf.isDeclaration, forOf.declKind, forOf.body, ctx);
 		} else if (node instanceof ForInStmt forIn) {
-			compileIteratorLoop(forIn.object, "toKeyIterator", forIn.varName, forIn.body, ctx);
+			compileIteratorLoop(forIn.object, "toKeyIterator", forIn.varName, forIn.isDeclaration, forIn.declKind, forIn.body, ctx);
 		} else if (node instanceof DoWhileStmt doWhile) {
 			compileDoWhile(doWhile, ctx);
 		} else if (node instanceof ThrowStmt throwStmt) {
@@ -1703,11 +2111,11 @@ public class JSCompiler {
 		} else if (node instanceof SwitchStmt switchStmt) {
 			compileSwitch(switchStmt, ctx);
 		} else if (node instanceof BreakStmt) {
-			Label target = ctx.breakTargets.peek();
-			if (target != null) mv.visitJumpInsn(Opcodes.GOTO, target);
+			JumpTarget target = ctx.breakTargets.peek();
+			if (target != null) emitJumpToTarget(target, ctx);
 		} else if (node instanceof ContinueStmt) {
-			Label target = ctx.continueTargets.peek();
-			if (target != null) mv.visitJumpInsn(Opcodes.GOTO, target);
+			JumpTarget target = ctx.continueTargets.peek();
+			if (target != null) emitJumpToTarget(target, ctx);
 		} else if (node instanceof ReturnStmt returnStmt) {
 			compileReturn(returnStmt, ctx);
 		} else if (node instanceof LiteralExpr lit) {
@@ -1788,13 +2196,25 @@ public class JSCompiler {
 	private static void compileVarDecl(Node.VarDecl varDecl, CompileContext ctx, boolean needResult) {
 		MethodVisitor mv = ctx.mv;
 		if (ctx.capturedVars.contains(varDecl.name)) {
-			if (varDecl.init != null) {
-				if (ctx.isFunction && ctx.scopeSlot >= 0) {
+			boolean ownScopeBinding = ctx.scopeSlot >= 0 && (varDecl.kind != Node.VarDecl.VarKind.VAR || !ctx.inLexicalBlock);
+			if (ownScopeBinding) {
+				if (varDecl.init != null || varDecl.kind != Node.VarDecl.VarKind.VAR || ctx.inLexicalBlock) {
 					mv.visitVarInsn(Opcodes.ALOAD, ctx.scopeSlot);
 					mv.visitLdcInsn(varDecl.name);
-					compileNode(varDecl.init, ctx, true);
+					if (varDecl.init != null) {
+						compileNode(varDecl.init, ctx, true);
+					} else {
+						visitUndefined(mv);
+					}
 					mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSObject, "put", "(Ljava/lang/String;Ljava/lang/Object;)V", false);
-				} else if (!ctx.isFunction) {
+				}
+			} else if (varDecl.init != null) {
+				if (ctx.isFunction || ctx.scopeSlot >= 0) {
+					int valSlot = ctx.allocTempSlot();
+					compileNode(varDecl.init, ctx, true);
+					mv.visitVarInsn(Opcodes.ASTORE, valSlot);
+					storeScopeOrGlobalVar(varDecl.name, valSlot, ctx);
+				} else {
 					int slot = JSContext.getGlobalSlot(varDecl.name);
 					mv.visitVarInsn(Opcodes.ALOAD, 1); // cx
 					pushInt(mv, slot);
@@ -1807,7 +2227,7 @@ public class JSCompiler {
 		}
 		VarType  type = preInferVarType(varDecl, ctx);
 		LocalVar var  = ctx.declareLocal(varDecl.name, type);
-		if (!ctx.isFunction) {
+		if (!ctx.isFunction && !varDecl.name.startsWith("$blk_")) {
 			ctx.uncapturedTopLevelVars.add(varDecl.name);
 		}
 		if (varDecl.init != null) {
@@ -1822,6 +2242,21 @@ public class JSCompiler {
 				mv.visitVarInsn(Opcodes.DSTORE, var.slot);
 			} else {
 				compileNode(varDecl.init, ctx, true);
+				mv.visitVarInsn(Opcodes.ASTORE, var.slot);
+			}
+		} else if (varDecl.kind != Node.VarDecl.VarKind.VAR) {
+			// Reset uninitialized `let` binding on each block/loop entry
+			if (var.isInt()) {
+				mv.visitInsn(Opcodes.ICONST_0);
+				mv.visitVarInsn(Opcodes.ISTORE, var.slot);
+			} else if (var.isLong()) {
+				mv.visitInsn(Opcodes.LCONST_0);
+				mv.visitVarInsn(Opcodes.LSTORE, var.slot);
+			} else if (var.isDouble()) {
+				mv.visitInsn(Opcodes.DCONST_0);
+				mv.visitVarInsn(Opcodes.DSTORE, var.slot);
+			} else {
+				visitUndefined(mv);
 				mv.visitVarInsn(Opcodes.ASTORE, var.slot);
 			}
 		}
@@ -1854,9 +2289,9 @@ public class JSCompiler {
 		Set<String> writes         = new HashSet<>();
 		boolean[]   hasSideEffects = new boolean[1];
 
-		collectLoopIdentAccess(body, reads, writes, hasSideEffects);
-		if (cond != null) collectLoopIdentAccess(cond, reads, writes, hasSideEffects);
-		if (update != null) collectLoopIdentAccess(update, reads, writes, hasSideEffects);
+		collectLoopIdentAccess(body, reads, writes, hasSideEffects, ctx);
+		if (cond != null) collectLoopIdentAccess(cond, reads, writes, hasSideEffects, ctx);
+		if (update != null) collectLoopIdentAccess(update, reads, writes, hasSideEffects, ctx);
 
 		if (hasSideEffects[0]) {
 			return Collections.emptySet();
@@ -1873,71 +2308,137 @@ public class JSCompiler {
 		return hoistable;
 	}
 
+	private static boolean isSafeNonObjectValue(Node node, CompileContext ctx) {
+		if (node == null) return true;
+		if (inferVarType(node, ctx) != VarType.OBJECT) return true;
+		if (node instanceof Node.LiteralExpr lit) {
+			Object v = lit.value;
+			return v == null || v == JSUndefined.INSTANCE || v instanceof Number || v instanceof String || v instanceof Boolean;
+		}
+		if (node instanceof Node.TypeOfExpr || node instanceof Node.VoidExpr) return true;
+		if (node instanceof Node.UnaryExpr un && un.op == TokenType.NOT) return true;
+		if (node instanceof Node.BinaryExpr bin) {
+			TokenType op = bin.op;
+			if (op == TokenType.LT || op == TokenType.LTE || op == TokenType.GT || op == TokenType.GTE
+			    || op == TokenType.EQ || op == TokenType.EQ_EQ || op == TokenType.NOT_EQ || op == TokenType.NOT_EQ_EQ) {
+				return true;
+			}
+			if (op == TokenType.AND || op == TokenType.OR) {
+				return isSafeNonObjectValue(bin.left, ctx) && isSafeNonObjectValue(bin.right, ctx);
+			}
+		}
+		return false;
+	}
+
 	private static void collectLoopIdentAccess(Node node, Set<String> reads, Set<String> writes,
-	                                           boolean[] hasSideEffects) {
+	                                           boolean[] hasSideEffects, CompileContext ctx) {
 		if (node == null || hasSideEffects[0]) return;
 
 		if (node instanceof Node.IdentifierExpr ident) {
 			reads.add(ident.name);
 			return;
 		}
+		if (node instanceof Node.MemberAccessExpr || node instanceof Node.IndexAccessExpr) {
+			// Property / index access can invoke getters or key.toString()/valueOf() traps
+			hasSideEffects[0] = true;
+			return;
+		}
 		if (node instanceof Node.AssignExpr assign) {
 			if (assign.target instanceof Node.IdentifierExpr targetIdent) {
 				writes.add(targetIdent.name);
+				if (assign.op != TokenType.ASSIGN
+				    && (!isSafeNonObjectValue(assign.target, ctx) || !isSafeNonObjectValue(assign.value, ctx))) {
+					// Compound assignment on objects can invoke valueOf()/toString()
+					hasSideEffects[0] = true;
+					return;
+				}
 			} else {
-				collectLoopIdentAccess(assign.target, reads, writes, hasSideEffects);
+				hasSideEffects[0] = true;
+				return;
 			}
-			collectLoopIdentAccess(assign.value, reads, writes, hasSideEffects);
+			collectLoopIdentAccess(assign.value, reads, writes, hasSideEffects, ctx);
 			return;
 		}
 		if (node instanceof Node.UnaryExpr un) {
 			if (un.op == TokenType.PLUS_PLUS || un.op == TokenType.MINUS_MINUS) {
-				if (un.expr instanceof Node.IdentifierExpr targetIdent) {
+				if (un.expr instanceof Node.IdentifierExpr targetIdent && isSafeNonObjectValue(un.expr, ctx)) {
 					writes.add(targetIdent.name);
 					reads.add(targetIdent.name);
 					return;
 				}
+				hasSideEffects[0] = true;
+				return;
 			}
-			collectLoopIdentAccess(un.expr, reads, writes, hasSideEffects);
+			if ((un.op == TokenType.PLUS || un.op == TokenType.MINUS || un.op == TokenType.BIT_NOT)
+			    && !isSafeNonObjectValue(un.expr, ctx)) {
+				hasSideEffects[0] = true;
+				return;
+			}
+			collectLoopIdentAccess(un.expr, reads, writes, hasSideEffects, ctx);
+			return;
+		}
+		if (node instanceof Node.BinaryExpr bin) {
+			TokenType op = bin.op;
+			if (op == TokenType.IN || op == TokenType.INSTANCEOF) {
+				hasSideEffects[0] = true;
+				return;
+			}
+			if (op != TokenType.EQ_EQ && op != TokenType.NOT_EQ_EQ && op != TokenType.AND && op != TokenType.OR) {
+				if (!isSafeNonObjectValue(bin.left, ctx) || !isSafeNonObjectValue(bin.right, ctx)) {
+					// Arithmetic / relational / loose-equality on objects can invoke valueOf()/toString()
+					hasSideEffects[0] = true;
+					return;
+				}
+			}
+			collectLoopIdentAccess(bin.left, reads, writes, hasSideEffects, ctx);
+			collectLoopIdentAccess(bin.right, reads, writes, hasSideEffects, ctx);
 			return;
 		}
 		if (node instanceof Node.VarDecl decl) {
 			writes.add(decl.name);
 			if (decl.init != null) {
-				collectLoopIdentAccess(decl.init, reads, writes, hasSideEffects);
+				collectLoopIdentAccess(decl.init, reads, writes, hasSideEffects, ctx);
 			}
 			return;
 		}
-		if (node instanceof Node.ForInStmt forIn) {
-			writes.add(forIn.varName);
-			collectLoopIdentAccess(forIn.object, reads, writes, hasSideEffects);
-			collectLoopIdentAccess(forIn.body, reads, writes, hasSideEffects);
+		if (node instanceof Node.ForInStmt || node instanceof Node.ForOfStmt) {
+			hasSideEffects[0] = true;
 			return;
 		}
-		if (node instanceof Node.ForOfStmt forOf) {
-			writes.add(forOf.varName);
-			collectLoopIdentAccess(forOf.iterable, reads, writes, hasSideEffects);
-			collectLoopIdentAccess(forOf.body, reads, writes, hasSideEffects);
+		if (node instanceof Node.ObjectLiteralExpr obj) {
+			for (Node.ObjectLiteralExpr.Entry e : obj.entries) {
+				if (e.isComputed() || e.kind() != Node.PropertyKind.NORMAL) {
+					hasSideEffects[0] = true;
+					return;
+				}
+				collectLoopIdentAccess(e.value(), reads, writes, hasSideEffects, ctx);
+			}
 			return;
 		}
 		if (node instanceof Node.CallExpr call) {
-			if (call.callee instanceof Node.MemberAccessExpr mem
+			if (!isMathShadowed(ctx)
+			    && call.callee instanceof Node.MemberAccessExpr mem
 			    && mem.target instanceof Node.IdentifierExpr target
 			    && "Math".equals(target.name)) {
 				for (Node arg : call.arguments) {
-					collectLoopIdentAccess(arg, reads, writes, hasSideEffects);
+					if (!isSafeNonObjectValue(arg, ctx)) {
+						hasSideEffects[0] = true;
+						return;
+					}
+					collectLoopIdentAccess(arg, reads, writes, hasSideEffects, ctx);
 				}
 				return;
 			}
 			hasSideEffects[0] = true;
 			return;
 		}
-		if (node instanceof Node.FunctionDecl || node instanceof Node.FunctionExpr || node instanceof Node.AwaitExpr) {
+		if (node instanceof Node.NewExpr || node instanceof Node.FunctionDecl || node instanceof Node.FunctionExpr
+		    || node instanceof Node.ClassDecl || node instanceof Node.AwaitExpr || node instanceof Node.DynamicImportExpr) {
 			hasSideEffects[0] = true;
 			return;
 		}
 
-		forEachChildNode(node, child -> collectLoopIdentAccess(child, reads, writes, hasSideEffects));
+		forEachChildNode(node, child -> collectLoopIdentAccess(child, reads, writes, hasSideEffects, ctx));
 	}
 
 	private static boolean isSpecialGlobalOrBuiltin(String name) {
@@ -1965,6 +2466,19 @@ public class JSCompiler {
 		}
 	}
 
+	private static void emitJumpToTarget(JumpTarget target, CompileContext ctx) {
+		MethodVisitor mv = ctx.mv;
+		if (ctx.activeFinallyBlocks.size() > target.finallyDepth()) {
+			TryFinallyFrame inner = ctx.activeFinallyBlocks.peek();
+			int code = inner.registerJumpTarget(target);
+			pushInt(mv, code);
+			mv.visitVarInsn(Opcodes.ISTORE, inner.modeSlot);
+			mv.visitJumpInsn(Opcodes.GOTO, inner.finallyEntry);
+		} else {
+			mv.visitJumpInsn(Opcodes.GOTO, target.label());
+		}
+	}
+
 	private static void compileWhile(Node.WhileStmt whileStmt, CompileContext ctx) {
 		MethodVisitor mv = ctx.mv;
 
@@ -1975,8 +2489,9 @@ public class JSCompiler {
 		Label loopBody = new Label();
 		Label loopEnd  = new Label();
 
-		ctx.breakTargets.push(loopEnd);
-		ctx.continueTargets.push(loopCond);
+		int finDepth = ctx.activeFinallyBlocks.size();
+		ctx.breakTargets.push(new JumpTarget(loopEnd, finDepth));
+		ctx.continueTargets.push(new JumpTarget(loopCond, finDepth));
 
 		mv.visitJumpInsn(Opcodes.GOTO, loopCond);
 
@@ -1995,49 +2510,101 @@ public class JSCompiler {
 
 	private static void compileFor(Node.ForStmt forStmt, CompileContext ctx) {
 		MethodVisitor mv = ctx.mv;
-		if (forStmt.init != null) {
-			compileNode(forStmt.init, ctx, false);
+		List<String> headerCapturedVars = collectCapturedLexicalForHeaderVars(forStmt.init, ctx);
+		boolean hasPerIterScope = !headerCapturedVars.isEmpty();
+
+		int     prevScopeSlot     = ctx.scopeSlot;
+		boolean prevInLexical     = ctx.inLexicalBlock;
+		int     iterScopeSlot     = -1;
+
+		if (hasPerIterScope) {
+			iterScopeSlot = ctx.allocTempSlot();
+			emitCreateChildScope(prevScopeSlot, iterScopeSlot, ctx);
+			ctx.scopeSlot = iterScopeSlot;
+			ctx.inLexicalBlock = true;
 		}
 
-		Set<String>           hoistable  = findHoistableLoopInvariants(forStmt.body, forStmt.condition, forStmt.update, ctx);
-		Map<String, LocalVar> hoistedMap = hoistLoopInvariants(hoistable, ctx);
+		try {
+			if (forStmt.init != null) {
+				compileNode(forStmt.init, ctx, false);
+			}
 
-		Label loopCond   = new Label();
-		Label loopBody   = new Label();
-		Label loopUpdate = new Label();
-		Label loopEnd    = new Label();
+			Set<String>           hoistable  = findHoistableLoopInvariants(forStmt.body, forStmt.condition, forStmt.update, ctx);
+			Map<String, LocalVar> hoistedMap = hoistLoopInvariants(hoistable, ctx);
 
-		ctx.breakTargets.push(loopEnd);
-		ctx.continueTargets.push(loopUpdate);
+			Label loopCond   = new Label();
+			Label loopBody   = new Label();
+			Label loopUpdate = new Label();
+			Label loopEnd    = new Label();
 
-		if (forStmt.condition != null) {
-			mv.visitJumpInsn(Opcodes.GOTO, loopCond);
+			int finDepth = ctx.activeFinallyBlocks.size();
+			ctx.breakTargets.push(new JumpTarget(loopEnd, finDepth));
+			ctx.continueTargets.push(new JumpTarget(loopUpdate, finDepth));
+
+			if (forStmt.condition != null) {
+				mv.visitJumpInsn(Opcodes.GOTO, loopCond);
+			}
+
+			mv.visitLabel(loopBody);
+			compileNode(forStmt.body, ctx, false);
+
+			mv.visitLabel(loopUpdate);
+			if (hasPerIterScope) {
+				int nextScopeSlot = ctx.allocTempSlot();
+				emitCreateChildScope(prevScopeSlot, nextScopeSlot, ctx);
+				for (String hv : headerCapturedVars) {
+					mv.visitVarInsn(Opcodes.ALOAD, nextScopeSlot);
+					mv.visitLdcInsn(hv);
+					mv.visitVarInsn(Opcodes.ALOAD, iterScopeSlot);
+					mv.visitLdcInsn(hv);
+					mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSObject, "get", "(Ljava/lang/String;)Ljava/lang/Object;", false);
+					mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSObject, "put", "(Ljava/lang/String;Ljava/lang/Object;)V", false);
+				}
+				mv.visitVarInsn(Opcodes.ALOAD, nextScopeSlot);
+				mv.visitVarInsn(Opcodes.ASTORE, iterScopeSlot);
+			}
+			if (forStmt.update != null) {
+				compileNode(forStmt.update, ctx, false);
+			}
+
+			if (forStmt.condition != null) {
+				mv.visitLabel(loopCond);
+				compileConditionJumpTo(forStmt.condition, ctx, loopBody, true);
+			} else {
+				mv.visitJumpInsn(Opcodes.GOTO, loopBody);
+			}
+
+			mv.visitLabel(loopEnd);
+			ctx.breakTargets.pop();
+			ctx.continueTargets.pop();
+
+			cleanupHoistedLoopInvariants(hoistedMap, ctx);
+		} finally {
+			ctx.scopeSlot = prevScopeSlot;
+			ctx.inLexicalBlock = prevInLexical;
 		}
-
-		mv.visitLabel(loopBody);
-		compileNode(forStmt.body, ctx, false);
-
-		mv.visitLabel(loopUpdate);
-		if (forStmt.update != null) {
-			compileNode(forStmt.update, ctx, false);
-		}
-
-		if (forStmt.condition != null) {
-			mv.visitLabel(loopCond);
-			compileConditionJumpTo(forStmt.condition, ctx, loopBody, true);
-		} else {
-			mv.visitJumpInsn(Opcodes.GOTO, loopBody);
-		}
-
-		mv.visitLabel(loopEnd);
-		ctx.breakTargets.pop();
-		ctx.continueTargets.pop();
-
-		cleanupHoistedLoopInvariants(hoistedMap, ctx);
 	}
 
-	private static void compileIteratorLoop(Node iterable, String iterMethod, String varName, Node body,
-	                                        CompileContext ctx) {
+	private static void storeScopeOrGlobalVar(String varName, int valSlot, CompileContext ctx) {
+		MethodVisitor mv = ctx.mv;
+		int slot = JSContext.getGlobalSlot(varName);
+		if (ctx.isFunction || ctx.scopeSlot >= 0) {
+			loadCurrentScope(ctx);
+			mv.visitVarInsn(Opcodes.ALOAD, 1); // cx
+			mv.visitLdcInsn(varName);
+			pushInt(mv, slot);
+			mv.visitVarInsn(Opcodes.ALOAD, valSlot);
+			mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSLinker, "setScopeOrGlobal", "(L" + IN_JSObject + ";L" + IN_JSContext + ";Ljava/lang/String;ILjava/lang/Object;)V", false);
+		} else {
+			mv.visitVarInsn(Opcodes.ALOAD, 1); // cx
+			pushInt(mv, slot);
+			mv.visitVarInsn(Opcodes.ALOAD, valSlot);
+			mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSContext, "setSlot", "(ILjava/lang/Object;)V", false);
+		}
+	}
+
+	private static void compileIteratorLoop(Node iterable, String iterMethod, String varName, boolean isDeclaration,
+	                                        Node.VarDecl.VarKind declKind, Node body, CompileContext ctx) {
 		MethodVisitor mv = ctx.mv;
 		// 编译可迭代对象表达式压入栈顶并转为统一 Iterator<?>
 		if ("toIterator".equals(iterMethod)) {
@@ -2053,18 +2620,29 @@ public class JSCompiler {
 		LocalVar iterVar = ctx.declareLocal("$iter_" + (++ctx.tempVarCounter), VarType.OBJECT);
 		mv.visitVarInsn(Opcodes.ASTORE, iterVar.slot);
 
-		// 获取或声明循环变量
-		LocalVar loopVar = ctx.getLocal(varName);
-		if (loopVar == null) {
+		boolean  isCaptured      = ctx.capturedVars.contains(varName);
+		boolean  hasPerIterScope = isDeclaration && declKind != null && declKind != Node.VarDecl.VarKind.VAR && isCaptured;
+		LocalVar loopVar         = ctx.getLocal(varName);
+		if (loopVar == null && !isCaptured && isDeclaration) {
 			loopVar = ctx.declareLocal(varName, VarType.OBJECT);
+		}
+
+		int     prevScopeSlot = ctx.scopeSlot;
+		boolean prevInLexical = ctx.inLexicalBlock;
+		int     iterScopeSlot = -1;
+		if (hasPerIterScope) {
+			iterScopeSlot = ctx.allocTempSlot();
+			mv.visitInsn(Opcodes.ACONST_NULL);
+			mv.visitVarInsn(Opcodes.ASTORE, iterScopeSlot);
 		}
 
 		Label startLabel    = new Label();
 		Label continueLabel = new Label();
 		Label breakLabel    = new Label();
 
-		ctx.breakTargets.push(breakLabel);
-		ctx.continueTargets.push(continueLabel);
+		int finDepth = ctx.activeFinallyBlocks.size();
+		ctx.breakTargets.push(new JumpTarget(breakLabel, finDepth));
+		ctx.continueTargets.push(new JumpTarget(continueLabel, finDepth));
 
 		mv.visitLabel(startLabel);
 
@@ -2076,21 +2654,50 @@ public class JSCompiler {
 		// 提取元素 var = iter.next()
 		mv.visitVarInsn(Opcodes.ALOAD, iterVar.slot);
 		mv.visitMethodInsn(Opcodes.INVOKEINTERFACE, "java/util/Iterator", "next", "()Ljava/lang/Object;", true);
-		if (loopVar.isInt()) {
-			mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "toInt", "(Ljava/lang/Object;)I", false);
-			mv.visitVarInsn(Opcodes.ISTORE, loopVar.slot);
-		} else if (loopVar.isDouble()) {
-			mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "toDouble", "(Ljava/lang/Object;)D", false);
-			mv.visitVarInsn(Opcodes.DSTORE, loopVar.slot);
-		} else if (loopVar.isLong()) {
-			mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "toLong", "(Ljava/lang/Object;)J", false);
-			mv.visitVarInsn(Opcodes.LSTORE, loopVar.slot);
+		if (!isDeclaration && ctx.constVars.contains(varName)) {
+			mv.visitLdcInsn(varName);
+			mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "throwConstAssignment", "(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;", false);
+			mv.visitInsn(Opcodes.POP);
+		} else if (hasPerIterScope) {
+			int tmpVal = ctx.allocTempSlot();
+			mv.visitVarInsn(Opcodes.ASTORE, tmpVal);
+			emitCreateChildScope(prevScopeSlot, iterScopeSlot, ctx);
+			mv.visitVarInsn(Opcodes.ALOAD, iterScopeSlot);
+			mv.visitLdcInsn(varName);
+			mv.visitVarInsn(Opcodes.ALOAD, tmpVal);
+			mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSObject, "put", "(Ljava/lang/String;Ljava/lang/Object;)V", false);
+		} else if (loopVar != null && !isCaptured) {
+			if (loopVar.isInt()) {
+				mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "toInt", "(Ljava/lang/Object;)I", false);
+				mv.visitVarInsn(Opcodes.ISTORE, loopVar.slot);
+			} else if (loopVar.isDouble()) {
+				mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "toDouble", "(Ljava/lang/Object;)D", false);
+				mv.visitVarInsn(Opcodes.DSTORE, loopVar.slot);
+			} else if (loopVar.isLong()) {
+				mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "toLong", "(Ljava/lang/Object;)J", false);
+				mv.visitVarInsn(Opcodes.LSTORE, loopVar.slot);
+			} else {
+				mv.visitVarInsn(Opcodes.ASTORE, loopVar.slot);
+			}
 		} else {
-			mv.visitVarInsn(Opcodes.ASTORE, loopVar.slot);
+			int tmpVal = ctx.allocTempSlot();
+			mv.visitVarInsn(Opcodes.ASTORE, tmpVal);
+			storeScopeOrGlobalVar(varName, tmpVal, ctx);
 		}
 
 		// 编译循环体
-		compileNode(body, ctx, false);
+		if (hasPerIterScope) {
+			ctx.scopeSlot = iterScopeSlot;
+			ctx.inLexicalBlock = true;
+		}
+		try {
+			compileNode(body, ctx, false);
+		} finally {
+			if (hasPerIterScope) {
+				ctx.scopeSlot = prevScopeSlot;
+				ctx.inLexicalBlock = prevInLexical;
+			}
+		}
 
 		mv.visitLabel(continueLabel);
 		mv.visitJumpInsn(Opcodes.GOTO, startLabel);
@@ -2111,8 +2718,9 @@ public class JSCompiler {
 		Label continueLabel = new Label();
 		Label endLabel      = new Label();
 
-		ctx.breakTargets.push(endLabel);
-		ctx.continueTargets.push(continueLabel);
+		int finDepth = ctx.activeFinallyBlocks.size();
+		ctx.breakTargets.push(new JumpTarget(endLabel, finDepth));
+		ctx.continueTargets.push(new JumpTarget(continueLabel, finDepth));
 
 		mv.visitLabel(startLabel);
 		compileNode(doWhile.body, ctx, false);
@@ -2142,8 +2750,15 @@ public class JSCompiler {
 		boolean hasCatch   = tryStmt.catchBlock != null;
 		boolean hasFinally = tryStmt.finallyBlock != null;
 
+		TryFinallyFrame frame  = null;
+		int             exSlot = -1;
 		if (hasFinally) {
-			ctx.activeFinallyBlocks.push(tryStmt.finallyBlock);
+			int modeSlot = ctx.allocTempSlot();
+			exSlot = ctx.allocTempSlot();
+			mv.visitInsn(Opcodes.ACONST_NULL);
+			mv.visitVarInsn(Opcodes.ASTORE, exSlot);
+			frame = new TryFinallyFrame(tryStmt.finallyBlock, modeSlot);
+			ctx.activeFinallyBlocks.push(frame);
 		}
 
 		mv.visitLabel(tryStart);
@@ -2151,50 +2766,107 @@ public class JSCompiler {
 		mv.visitLabel(tryEnd);
 
 		if (hasFinally) {
-			ctx.activeFinallyBlocks.pop();
-			compileNode(tryStmt.finallyBlock, ctx, false);
+			mv.visitInsn(Opcodes.ICONST_0);
+			mv.visitVarInsn(Opcodes.ISTORE, frame.modeSlot);
+			mv.visitJumpInsn(Opcodes.GOTO, frame.finallyEntry);
+		} else {
+			mv.visitJumpInsn(Opcodes.GOTO, afterTryCatch);
 		}
-		mv.visitJumpInsn(Opcodes.GOTO, afterTryCatch);
 
 		if (hasCatch) {
 			mv.visitLabel(catchHandler);
 			mv.visitLabel(catchStart);
 			mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "unwrapException", "(Ljava/lang/Throwable;)Ljava/lang/Object;", false);
-			LocalVar catchVar = null;
 			if (tryStmt.catchParam != null) {
-				catchVar = ctx.getLocal(tryStmt.catchParam);
-				if (catchVar == null) {
-					catchVar = ctx.declareLocal(tryStmt.catchParam, VarType.OBJECT);
+				if (ctx.capturedVars.contains(tryStmt.catchParam)) {
+					int tmpEx = ctx.allocTempSlot();
+					mv.visitVarInsn(Opcodes.ASTORE, tmpEx);
+					storeScopeOrGlobalVar(tryStmt.catchParam, tmpEx, ctx);
+				} else {
+					LocalVar catchVar = ctx.getLocal(tryStmt.catchParam);
+					if (catchVar == null) {
+						catchVar = ctx.declareLocal(tryStmt.catchParam, VarType.OBJECT);
+					}
+					mv.visitVarInsn(Opcodes.ASTORE, catchVar.slot);
 				}
-			}
-			if (catchVar != null) {
-				mv.visitVarInsn(Opcodes.ASTORE, catchVar.slot);
 			} else {
 				mv.visitInsn(Opcodes.POP);
 			}
 
-			if (hasFinally) {
-				ctx.activeFinallyBlocks.push(tryStmt.finallyBlock);
-			}
 			compileNode(tryStmt.catchBlock, ctx, false);
-			if (hasFinally) {
-				ctx.activeFinallyBlocks.pop();
-			}
 			mv.visitLabel(catchEnd);
 
 			if (hasFinally) {
-				compileNode(tryStmt.finallyBlock, ctx, false);
+				mv.visitInsn(Opcodes.ICONST_0);
+				mv.visitVarInsn(Opcodes.ISTORE, frame.modeSlot);
+				mv.visitJumpInsn(Opcodes.GOTO, frame.finallyEntry);
+			} else {
+				mv.visitJumpInsn(Opcodes.GOTO, afterTryCatch);
 			}
-			mv.visitJumpInsn(Opcodes.GOTO, afterTryCatch);
 		}
 
 		if (hasFinally) {
 			mv.visitLabel(finallyHandler);
-			int exSlot = ctx.allocTempSlot();
 			mv.visitVarInsn(Opcodes.ASTORE, exSlot);
+			mv.visitInsn(Opcodes.ICONST_1);
+			mv.visitVarInsn(Opcodes.ISTORE, frame.modeSlot);
+
+			ctx.activeFinallyBlocks.pop();
+			mv.visitLabel(frame.finallyEntry);
 			compileNode(tryStmt.finallyBlock, ctx, false);
-			mv.visitVarInsn(Opcodes.ALOAD, exSlot);
-			mv.visitInsn(Opcodes.ATHROW);
+
+			if (!frame.hasReturn && frame.jumpTargets.isEmpty()) {
+				mv.visitVarInsn(Opcodes.ILOAD, frame.modeSlot);
+				mv.visitJumpInsn(Opcodes.IFEQ, afterTryCatch);
+				mv.visitVarInsn(Opcodes.ALOAD, exSlot);
+				mv.visitInsn(Opcodes.ATHROW);
+			} else {
+				// mode == 0: normal completion
+				mv.visitVarInsn(Opcodes.ILOAD, frame.modeSlot);
+				mv.visitJumpInsn(Opcodes.IFEQ, afterTryCatch);
+
+				// mode == 1: rethrow exception
+				Label checkReturnOrJump = new Label();
+				mv.visitVarInsn(Opcodes.ILOAD, frame.modeSlot);
+				mv.visitInsn(Opcodes.ICONST_1);
+				mv.visitJumpInsn(Opcodes.IF_ICMPNE, checkReturnOrJump);
+				mv.visitVarInsn(Opcodes.ALOAD, exSlot);
+				mv.visitInsn(Opcodes.ATHROW);
+				mv.visitLabel(checkReturnOrJump);
+
+				// mode == 2: return
+				if (frame.hasReturn) {
+					Label nextAfterRet = new Label();
+					mv.visitVarInsn(Opcodes.ILOAD, frame.modeSlot);
+					mv.visitInsn(Opcodes.ICONST_2);
+					mv.visitJumpInsn(Opcodes.IF_ICMPNE, nextAfterRet);
+					if (!ctx.activeFinallyBlocks.isEmpty()) {
+						TryFinallyFrame outer = ctx.activeFinallyBlocks.peek();
+						outer.hasReturn = true;
+						mv.visitInsn(Opcodes.ICONST_2);
+						mv.visitVarInsn(Opcodes.ISTORE, outer.modeSlot);
+						mv.visitJumpInsn(Opcodes.GOTO, outer.finallyEntry);
+					} else if (ctx.isDoubleSpecializedMethod) {
+						mv.visitVarInsn(Opcodes.DLOAD, ctx.returnSlot);
+						mv.visitInsn(Opcodes.DRETURN);
+					} else {
+						mv.visitVarInsn(Opcodes.ALOAD, ctx.returnSlot);
+						mv.visitInsn(Opcodes.ARETURN);
+					}
+					mv.visitLabel(nextAfterRet);
+				}
+
+				// mode == 3 + i: break / continue jump targets
+				for (int i = 0; i < frame.jumpTargets.size(); i++) {
+					JumpTarget jt = frame.jumpTargets.get(i);
+					Label nextTarget = new Label();
+					mv.visitVarInsn(Opcodes.ILOAD, frame.modeSlot);
+					pushInt(mv, 3 + i);
+					mv.visitJumpInsn(Opcodes.IF_ICMPNE, nextTarget);
+					emitJumpToTarget(jt, ctx);
+					mv.visitLabel(nextTarget);
+				}
+			}
 		}
 
 		mv.visitLabel(afterTryCatch);
@@ -2207,7 +2879,7 @@ public class JSCompiler {
 		mv.visitVarInsn(Opcodes.ASTORE, discSlot);
 
 		Label switchEnd = new Label();
-		ctx.breakTargets.push(switchEnd);
+		ctx.breakTargets.push(new JumpTarget(switchEnd, ctx.activeFinallyBlocks.size()));
 
 		int     numCases   = switchStmt.cases.size();
 		Label[] caseLabels = new Label[numCases];
@@ -2266,51 +2938,27 @@ public class JSCompiler {
 			return;
 		}
 
-		List<Node> fins = new ArrayList<>(ctx.activeFinallyBlocks);
+		TryFinallyFrame inner = ctx.activeFinallyBlocks.peek();
+		inner.hasReturn = true;
+		int retSlot = ctx.ensureReturnSlot(ctx.isDoubleSpecializedMethod);
 		if (ctx.isDoubleSpecializedMethod) {
 			if (returnStmt.value != null) {
 				compileNodeAsDouble(returnStmt.value, ctx);
 			} else {
-				mv.visitInsn(Opcodes.DCONST_0); // 0.0
+				mv.visitInsn(Opcodes.DCONST_0);
 			}
-			int retSlot = ctx.allocTempSlot();
-			ctx.allocTempSlot(); // double uses 2 slots
 			mv.visitVarInsn(Opcodes.DSTORE, retSlot);
-			for (int i = 0; i < fins.size(); i++) {
-				Node        fin   = fins.get(i);
-				Deque<Node> saved = new ArrayDeque<>(ctx.activeFinallyBlocks);
-				ctx.activeFinallyBlocks.clear();
-				for (int j = i + 1; j < fins.size(); j++) {
-					ctx.activeFinallyBlocks.addLast(fins.get(j));
-				}
-				compileNode(fin, ctx, false);
-				ctx.activeFinallyBlocks.clear();
-				ctx.activeFinallyBlocks.addAll(saved);
-			}
-			mv.visitVarInsn(Opcodes.DLOAD, retSlot);
-			mv.visitInsn(Opcodes.DRETURN);
 		} else {
 			if (returnStmt.value != null) {
 				compileNode(returnStmt.value, ctx, true);
 			} else {
 				visitUndefined(mv);
 			}
-			int retSlot = ctx.allocTempSlot();
 			mv.visitVarInsn(Opcodes.ASTORE, retSlot);
-			for (int i = 0; i < fins.size(); i++) {
-				Node        fin   = fins.get(i);
-				Deque<Node> saved = new ArrayDeque<>(ctx.activeFinallyBlocks);
-				ctx.activeFinallyBlocks.clear();
-				for (int j = i + 1; j < fins.size(); j++) {
-					ctx.activeFinallyBlocks.addLast(fins.get(j));
-				}
-				compileNode(fin, ctx, false);
-				ctx.activeFinallyBlocks.clear();
-				ctx.activeFinallyBlocks.addAll(saved);
-			}
-			mv.visitVarInsn(Opcodes.ALOAD, retSlot);
-			mv.visitInsn(Opcodes.ARETURN);
 		}
+		mv.visitInsn(Opcodes.ICONST_2);
+		mv.visitVarInsn(Opcodes.ISTORE, inner.modeSlot);
+		mv.visitJumpInsn(Opcodes.GOTO, inner.finallyEntry);
 	}
 
 	private static void compileLiteral(Node.LiteralExpr lit, MethodVisitor mv) {
@@ -2512,6 +3160,15 @@ public class JSCompiler {
 
 		if (assign.target instanceof Node.IdentifierExpr ident) {
 			String   name  = ident.name;
+			if (ctx.constVars.contains(name)) {
+				compileNode(assign.value, ctx, true);
+				mv.visitLdcInsn(name);
+				mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "throwConstAssignment", "(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;", false);
+				if (!needResult) {
+					mv.visitInsn(Opcodes.POP);
+				}
+				return;
+			}
 			LocalVar var   = ctx.getLocal(name);
 			String   opStr = getBinaryOpStr(assign.op);
 
@@ -2609,7 +3266,7 @@ public class JSCompiler {
 				storeAndResult(mv, var, needResult, ctx, name);
 			} else {
 				int slot = JSContext.getGlobalSlot(name);
-				if (ctx.isFunction) {
+				if (ctx.isFunction || ctx.scopeSlot >= 0) {
 					int resSlot = ctx.allocTempSlot();
 					if (assign.op == TokenType.ASSIGN) {
 						compileNode(assign.value, ctx, true);
@@ -2674,7 +3331,98 @@ public class JSCompiler {
 			return;
 		}
 
-		if (inferVarType(idxAccess.index, ctx) == VarType.INT) {
+		VarType idxType = inferVarType(idxAccess.index, ctx);
+		if (!needResult && value instanceof Node.MemberAccessExpr srcMember && !(srcMember.target instanceof Node.SuperExpr)) {
+			String srcProp = SymbolTable.symbol(srcMember.property);
+			if (idxType == VarType.INT) {
+				compileNode(idxAccess.target, ctx, true);
+				compileNodeAsInt(idxAccess.index, ctx);
+				compileNode(srcMember.target, ctx, true);
+				mv.visitInvokeDynamicInsn("setIndexFromProp", "(Ljava/lang/Object;ILjava/lang/Object;)V", BSM_SET_INDEX_FROM_PROP, srcProp);
+				return;
+			}
+			if (idxType == VarType.DOUBLE) {
+				int mark = ctx.markTempSlots();
+				try {
+					int targetSlot = ctx.allocTempSlot();
+					int dIdxSlot   = ctx.allocTempSlot();
+					ctx.allocTempSlot();
+					int srcSlot    = ctx.allocTempSlot();
+					int iIdxSlot   = ctx.allocTempSlot();
+
+					compileNode(idxAccess.target, ctx, true);
+					mv.visitVarInsn(Opcodes.ASTORE, targetSlot);
+					compileNodeAsDouble(idxAccess.index, ctx);
+					mv.visitVarInsn(Opcodes.DSTORE, dIdxSlot);
+					compileNode(srcMember.target, ctx, true);
+					mv.visitVarInsn(Opcodes.ASTORE, srcSlot);
+
+					Label nonIntPath = new Label();
+					Label endLabel   = new Label();
+					mv.visitVarInsn(Opcodes.DLOAD, dIdxSlot);
+					mv.visitInsn(Opcodes.D2I);
+					mv.visitInsn(Opcodes.DUP);
+					mv.visitVarInsn(Opcodes.ISTORE, iIdxSlot);
+					mv.visitJumpInsn(Opcodes.IFLT, nonIntPath);
+					mv.visitVarInsn(Opcodes.ILOAD, iIdxSlot);
+					mv.visitInsn(Opcodes.I2D);
+					mv.visitVarInsn(Opcodes.DLOAD, dIdxSlot);
+					mv.visitInsn(Opcodes.DCMPL);
+					mv.visitJumpInsn(Opcodes.IFNE, nonIntPath);
+
+					mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
+					mv.visitVarInsn(Opcodes.ILOAD, iIdxSlot);
+					mv.visitVarInsn(Opcodes.ALOAD, srcSlot);
+					mv.visitInvokeDynamicInsn("setIndexFromProp", "(Ljava/lang/Object;ILjava/lang/Object;)V", BSM_SET_INDEX_FROM_PROP, srcProp);
+					mv.visitJumpInsn(Opcodes.GOTO, endLabel);
+
+					mv.visitLabel(nonIntPath);
+					mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
+					mv.visitVarInsn(Opcodes.DLOAD, dIdxSlot);
+					boxDouble(mv);
+					mv.visitVarInsn(Opcodes.ALOAD, srcSlot);
+					mv.visitInvokeDynamicInsn("setIndexFromProp", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_INDEX_FROM_PROP, srcProp);
+					mv.visitLabel(endLabel);
+				} finally {
+					ctx.resetTempSlots(mark);
+				}
+				return;
+			}
+			compileNode(idxAccess.target, ctx, true);
+			compileNode(idxAccess.index, ctx, true);
+			compileNode(srcMember.target, ctx, true);
+			mv.visitInvokeDynamicInsn("setIndexFromProp", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_INDEX_FROM_PROP, srcProp);
+			return;
+		}
+
+		if (idxType == VarType.DOUBLE) {
+			VarType valType  = inferVarType(value, ctx);
+			boolean isValNum = isNumeric(valType) || isNumericExpr(value);
+			if (isValNum) {
+				int mark = ctx.markTempSlots();
+				try {
+					compileNode(idxAccess.target, ctx, true);
+					compileNodeAsDouble(idxAccess.index, ctx);
+					compileNodeAsDouble(value, ctx);
+					if (needResult) {
+						int valSlot = ctx.allocTempSlot();
+						ctx.allocTempSlot();
+						mv.visitInsn(Opcodes.DUP2);
+						mv.visitVarInsn(Opcodes.DSTORE, valSlot);
+						mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSIndexOps, "setIndexDoubleKeyDoubleVal", "(Ljava/lang/Object;DD)V", false);
+						mv.visitVarInsn(Opcodes.DLOAD, valSlot);
+						boxDouble(mv);
+					} else {
+						mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSIndexOps, "setIndexDoubleKeyDoubleVal", "(Ljava/lang/Object;DD)V", false);
+					}
+				} finally {
+					ctx.resetTempSlots(mark);
+				}
+				return;
+			}
+		}
+
+		if (idxType == VarType.INT) {
 			VarType valType  = inferVarType(value, ctx);
 			boolean isValNum = isNumeric(valType) || isNumericExpr(value);
 			if (isValNum) {
@@ -2803,6 +3551,122 @@ public class JSCompiler {
 			return;
 		}
 
+		if (!needResult && !(target instanceof Node.SuperExpr)) {
+			Node rhs = value;
+			if (rhs instanceof Node.IndexAccessExpr idxA && idxA.index instanceof Node.LiteralExpr lit && lit.value instanceof String s) {
+				rhs = new Node.MemberAccessExpr(idxA.target, s, idxA.line, idxA.column);
+			}
+			if (rhs instanceof Node.MemberAccessExpr srcMember && !(srcMember.target instanceof Node.SuperExpr)) {
+				compileNode(target, ctx, true);
+				compileNode(srcMember.target, ctx, true);
+				mv.visitInvokeDynamicInsn("copyProp", "(Ljava/lang/Object;Ljava/lang/Object;)V", BSM_COPY_PROP, SymbolTable.symbol(prop), SymbolTable.symbol(srcMember.property));
+				return;
+			}
+			if (rhs instanceof Node.IndexAccessExpr idxAccess) {
+				VarType idxType = inferVarType(idxAccess.index, ctx);
+				int     mark    = ctx.markTempSlots();
+				try {
+					int dstSlot = ctx.allocTempSlot();
+					int arrSlot = ctx.allocTempSlot();
+					compileNode(target, ctx, true);
+					mv.visitVarInsn(Opcodes.ASTORE, dstSlot);
+					compileNode(idxAccess.target, ctx, true);
+					mv.visitVarInsn(Opcodes.ASTORE, arrSlot);
+
+					Label slowPath = new Label();
+					Label endLabel = new Label();
+					if (idxType == VarType.INT) {
+						int idxSlot = ctx.allocTempSlot();
+						compileNodeAsInt(idxAccess.index, ctx);
+						mv.visitVarInsn(Opcodes.ISTORE, idxSlot);
+
+						mv.visitVarInsn(Opcodes.ALOAD, arrSlot);
+						mv.visitVarInsn(Opcodes.ILOAD, idxSlot);
+						mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSArray, "isDenseDoubleIndex", "(Ljava/lang/Object;I)Z", false);
+						mv.visitJumpInsn(Opcodes.IFEQ, slowPath);
+
+						mv.visitVarInsn(Opcodes.ALOAD, dstSlot);
+						mv.visitVarInsn(Opcodes.ALOAD, arrSlot);
+						mv.visitTypeInsn(Opcodes.CHECKCAST, IN_JSArray);
+						mv.visitFieldInsn(Opcodes.GETFIELD, IN_JSArray, "doubleElements", "[D");
+						mv.visitVarInsn(Opcodes.ILOAD, idxSlot);
+						mv.visitInsn(Opcodes.DALOAD);
+						mv.visitInvokeDynamicInsn("setPropDouble", "(Ljava/lang/Object;D)V", BSM_SET_PROP_DOUBLE, prop);
+						mv.visitJumpInsn(Opcodes.GOTO, endLabel);
+
+						mv.visitLabel(slowPath);
+						mv.visitVarInsn(Opcodes.ALOAD, dstSlot);
+						mv.visitVarInsn(Opcodes.ALOAD, arrSlot);
+						mv.visitVarInsn(Opcodes.ILOAD, idxSlot);
+						mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSLinker, "getIndex", "(Ljava/lang/Object;I)Ljava/lang/Object;", false);
+						mv.visitInvokeDynamicInsn("setProp", "(Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_PROP, prop);
+					} else if (idxType == VarType.DOUBLE) {
+						int idxDoubleSlot = ctx.allocTempSlot();
+						ctx.allocTempSlot();
+						int denseIdxSlot = ctx.allocTempSlot();
+						compileNodeAsDouble(idxAccess.index, ctx);
+						mv.visitVarInsn(Opcodes.DSTORE, idxDoubleSlot);
+
+						mv.visitVarInsn(Opcodes.ALOAD, arrSlot);
+						mv.visitVarInsn(Opcodes.DLOAD, idxDoubleSlot);
+						mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSArray, "tryGetDenseDoubleIndex", "(Ljava/lang/Object;D)I", false);
+						mv.visitInsn(Opcodes.DUP);
+						mv.visitVarInsn(Opcodes.ISTORE, denseIdxSlot);
+						mv.visitJumpInsn(Opcodes.IFLT, slowPath);
+
+						mv.visitVarInsn(Opcodes.ALOAD, dstSlot);
+						mv.visitVarInsn(Opcodes.ALOAD, arrSlot);
+						mv.visitTypeInsn(Opcodes.CHECKCAST, IN_JSArray);
+						mv.visitFieldInsn(Opcodes.GETFIELD, IN_JSArray, "doubleElements", "[D");
+						mv.visitVarInsn(Opcodes.ILOAD, denseIdxSlot);
+						mv.visitInsn(Opcodes.DALOAD);
+						mv.visitInvokeDynamicInsn("setPropDouble", "(Ljava/lang/Object;D)V", BSM_SET_PROP_DOUBLE, prop);
+						mv.visitJumpInsn(Opcodes.GOTO, endLabel);
+
+						mv.visitLabel(slowPath);
+						mv.visitVarInsn(Opcodes.ALOAD, dstSlot);
+						mv.visitVarInsn(Opcodes.ALOAD, arrSlot);
+						mv.visitVarInsn(Opcodes.DLOAD, idxDoubleSlot);
+						boxDouble(mv);
+						mv.visitInvokeDynamicInsn("getIndex", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", BSM_GET_INDEX);
+						mv.visitInvokeDynamicInsn("setProp", "(Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_PROP, prop);
+					} else {
+						int idxObjSlot   = ctx.allocTempSlot();
+						int denseIdxSlot = ctx.allocTempSlot();
+						compileNode(idxAccess.index, ctx, true);
+						mv.visitVarInsn(Opcodes.ASTORE, idxObjSlot);
+
+						mv.visitVarInsn(Opcodes.ALOAD, arrSlot);
+						mv.visitVarInsn(Opcodes.ALOAD, idxObjSlot);
+						mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSArray, "tryGetDenseDoubleIndex", "(Ljava/lang/Object;Ljava/lang/Object;)I", false);
+						mv.visitInsn(Opcodes.DUP);
+						mv.visitVarInsn(Opcodes.ISTORE, denseIdxSlot);
+						mv.visitJumpInsn(Opcodes.IFLT, slowPath);
+
+						mv.visitVarInsn(Opcodes.ALOAD, dstSlot);
+						mv.visitVarInsn(Opcodes.ALOAD, arrSlot);
+						mv.visitTypeInsn(Opcodes.CHECKCAST, IN_JSArray);
+						mv.visitFieldInsn(Opcodes.GETFIELD, IN_JSArray, "doubleElements", "[D");
+						mv.visitVarInsn(Opcodes.ILOAD, denseIdxSlot);
+						mv.visitInsn(Opcodes.DALOAD);
+						mv.visitInvokeDynamicInsn("setPropDouble", "(Ljava/lang/Object;D)V", BSM_SET_PROP_DOUBLE, prop);
+						mv.visitJumpInsn(Opcodes.GOTO, endLabel);
+
+						mv.visitLabel(slowPath);
+						mv.visitVarInsn(Opcodes.ALOAD, dstSlot);
+						mv.visitVarInsn(Opcodes.ALOAD, arrSlot);
+						mv.visitVarInsn(Opcodes.ALOAD, idxObjSlot);
+						mv.visitInvokeDynamicInsn("getIndex", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", BSM_GET_INDEX);
+						mv.visitInvokeDynamicInsn("setProp", "(Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_PROP, prop);
+					}
+					mv.visitLabel(endLabel);
+				} finally {
+					ctx.resetTempSlots(mark);
+				}
+				return;
+			}
+		}
+
 		compileNode(target, ctx, true);
 		compileNode(value, ctx, true);
 		if (needResult) {
@@ -2816,6 +3680,74 @@ public class JSCompiler {
 		MethodVisitor mv   = ctx.mv;
 		int           mark = ctx.markTempSlots();
 		try {
+			if (!(target instanceof Node.SuperExpr)) {
+				boolean isArithDouble = (op == TokenType.MINUS_ASSIGN || op == TokenType.STAR_ASSIGN
+				                         || op == TokenType.SLASH_ASSIGN || op == TokenType.PERCENT_ASSIGN);
+				boolean isBitwise = (op == TokenType.BIT_OR_ASSIGN || op == TokenType.BIT_AND_ASSIGN
+				                     || op == TokenType.BIT_XOR_ASSIGN || op == TokenType.SHL_ASSIGN
+				                     || op == TokenType.SHR_ASSIGN || op == TokenType.USHR_ASSIGN);
+				if (isArithDouble || isBitwise) {
+					int targetSlot = ctx.allocTempSlot();
+					compileNode(target, ctx, true);
+					mv.visitVarInsn(Opcodes.ASTORE, targetSlot);
+
+					String propName = SymbolTable.symbol(prop);
+					if (isArithDouble) {
+						mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
+						mv.visitInvokeDynamicInsn("getPropDouble", "(Ljava/lang/Object;)D", BSM_GET_PROP_DOUBLE, propName);
+						compileNodeAsDouble(value, ctx);
+						int opcode = switch (op) {
+							case MINUS_ASSIGN -> Opcodes.DSUB;
+							case STAR_ASSIGN -> Opcodes.DMUL;
+							case SLASH_ASSIGN -> Opcodes.DDIV;
+							case PERCENT_ASSIGN -> Opcodes.DREM;
+							default -> Opcodes.DADD;
+						};
+						mv.visitInsn(opcode);
+					} else {
+						mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
+						mv.visitInvokeDynamicInsn("getPropInt", "(Ljava/lang/Object;)I", BSM_GET_PROP_INT, propName);
+						compileNodeAsInt(value, ctx);
+						if (op == TokenType.SHL_ASSIGN || op == TokenType.SHR_ASSIGN || op == TokenType.USHR_ASSIGN) {
+							pushInt(mv, 31);
+							mv.visitInsn(Opcodes.IAND);
+						}
+						int opcode = switch (op) {
+							case BIT_OR_ASSIGN -> Opcodes.IOR;
+							case BIT_AND_ASSIGN -> Opcodes.IAND;
+							case BIT_XOR_ASSIGN -> Opcodes.IXOR;
+							case SHL_ASSIGN -> Opcodes.ISHL;
+							case SHR_ASSIGN -> Opcodes.ISHR;
+							case USHR_ASSIGN -> Opcodes.IUSHR;
+							default -> throw new IllegalStateException("Unexpected op: " + op);
+						};
+						mv.visitInsn(opcode);
+						if (op == TokenType.USHR_ASSIGN) {
+							mv.visitInsn(Opcodes.I2L);
+							pushLong(mv, MASK_UINT32);
+							mv.visitInsn(Opcodes.LAND);
+							mv.visitInsn(Opcodes.L2D);
+						} else {
+							mv.visitInsn(Opcodes.I2D);
+						}
+					}
+
+					int writeDoubleSlot = ctx.allocTempSlot();
+					ctx.allocTempSlot();
+					if (needResult) {
+						mv.visitInsn(Opcodes.DUP2);
+					}
+					mv.visitVarInsn(Opcodes.DSTORE, writeDoubleSlot);
+					mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
+					mv.visitVarInsn(Opcodes.DLOAD, writeDoubleSlot);
+					mv.visitInvokeDynamicInsn("setPropDouble", "(Ljava/lang/Object;D)V", BSM_SET_PROP_DOUBLE, propName);
+					if (needResult) {
+						boxDouble(mv);
+					}
+					return;
+				}
+			}
+
 			int targetSlot = ctx.allocTempSlot();
 			compileNode(target, ctx, true);
 			mv.visitVarInsn(Opcodes.ASTORE, targetSlot);
@@ -2852,6 +3784,10 @@ public class JSCompiler {
 
 	private static void compileCompoundAssignIndex(Node.IndexAccessExpr idxAccess, TokenType op, Node value,
 	                                               CompileContext ctx, boolean needResult) {
+		if (idxAccess.index instanceof Node.LiteralExpr lit && lit.value instanceof String s) {
+			compileCompoundSetProp(idxAccess.target, s, op, value, ctx, needResult);
+			return;
+		}
 		MethodVisitor mv   = ctx.mv;
 		int           mark = ctx.markTempSlots();
 		try {
@@ -3103,7 +4039,7 @@ public class JSCompiler {
 			int newValSlot = ctx.allocTempSlot();
 			int slot       = JSContext.getGlobalSlot(name);
 
-			if (ctx.isFunction) {
+			if (ctx.isFunction || ctx.scopeSlot >= 0) {
 				loadIdentifier(ctx, name);
 			} else {
 				mv.visitVarInsn(Opcodes.ALOAD, 1); // cx
@@ -3129,7 +4065,7 @@ public class JSCompiler {
 
 			int writeSlot = ctx.allocTempSlot();
 			mv.visitVarInsn(Opcodes.ASTORE, writeSlot);
-			if (ctx.isFunction) {
+			if (ctx.isFunction || ctx.scopeSlot >= 0) {
 				loadCurrentScope(ctx);
 				mv.visitVarInsn(Opcodes.ALOAD, 1); // cx
 				mv.visitLdcInsn(name);
@@ -3156,6 +4092,48 @@ public class JSCompiler {
 		MethodVisitor mv   = ctx.mv;
 		int           mark = ctx.markTempSlots();
 		try {
+			if (!(member.target instanceof Node.SuperExpr)) {
+				int targetSlot = ctx.allocTempSlot();
+				compileNode(member.target, ctx, true);
+				mv.visitVarInsn(Opcodes.ASTORE, targetSlot);
+
+				String propName = SymbolTable.symbol(member.property);
+				mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
+				mv.visitInvokeDynamicInsn("getPropDouble", "(Ljava/lang/Object;)D", BSM_GET_PROP_DOUBLE, propName);
+
+				int resDoubleSlot = -1;
+				if (!un.isPrefix && needResult) {
+					resDoubleSlot = ctx.allocTempSlot();
+					ctx.allocTempSlot();
+					mv.visitInsn(Opcodes.DUP2);
+					mv.visitVarInsn(Opcodes.DSTORE, resDoubleSlot);
+				}
+
+				mv.visitInsn(Opcodes.DCONST_1);
+				mv.visitInsn(un.op == TokenType.PLUS_PLUS ? Opcodes.DADD : Opcodes.DSUB);
+
+				if (un.isPrefix && needResult) {
+					resDoubleSlot = ctx.allocTempSlot();
+					ctx.allocTempSlot();
+					mv.visitInsn(Opcodes.DUP2);
+					mv.visitVarInsn(Opcodes.DSTORE, resDoubleSlot);
+				}
+
+				int writeDoubleSlot = ctx.allocTempSlot();
+				ctx.allocTempSlot();
+				mv.visitVarInsn(Opcodes.DSTORE, writeDoubleSlot);
+
+				mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
+				mv.visitVarInsn(Opcodes.DLOAD, writeDoubleSlot);
+				mv.visitInvokeDynamicInsn("setPropDouble", "(Ljava/lang/Object;D)V", BSM_SET_PROP_DOUBLE, propName);
+
+				if (needResult) {
+					mv.visitVarInsn(Opcodes.DLOAD, resDoubleSlot);
+					boxDouble(mv);
+				}
+				return;
+			}
+
 			int targetSlot = ctx.allocTempSlot();
 			int oldValSlot = ctx.allocTempSlot();
 			int newValSlot = ctx.allocTempSlot();
@@ -3198,9 +4176,96 @@ public class JSCompiler {
 
 	private static void compileIndexIncDec(Node.UnaryExpr un, Node.IndexAccessExpr idxAccess, CompileContext ctx,
 	                                       boolean needResult) {
+		if (idxAccess.index instanceof Node.LiteralExpr lit && lit.value instanceof String s) {
+			compileMemberIncDec(
+			 un,
+			 new Node.MemberAccessExpr(idxAccess.target, s, idxAccess.line, idxAccess.column),
+			 ctx,
+			 needResult
+			);
+			return;
+		}
 		MethodVisitor mv   = ctx.mv;
 		int           mark = ctx.markTempSlots();
 		try {
+			if (inferVarType(idxAccess.index, ctx) == VarType.INT) {
+				int targetSlot = ctx.allocTempSlot();
+				int idxSlot    = ctx.allocTempSlot();
+				compileNode(idxAccess.target, ctx, true);
+				mv.visitVarInsn(Opcodes.ASTORE, targetSlot);
+				compileNodeAsInt(idxAccess.index, ctx);
+				mv.visitVarInsn(Opcodes.ISTORE, idxSlot);
+
+				Label slowPath = new Label();
+				Label endLabel = new Label();
+
+				mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
+				mv.visitTypeInsn(Opcodes.INSTANCEOF, IN_JSArray);
+				mv.visitJumpInsn(Opcodes.IFEQ, slowPath);
+
+				mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
+				mv.visitTypeInsn(Opcodes.CHECKCAST, IN_JSArray);
+				mv.visitVarInsn(Opcodes.ILOAD, idxSlot);
+				mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSArray, "getElementDouble", "(I)D", false);
+				mv.visitJumpInsn(Opcodes.GOTO, endLabel);
+
+				mv.visitLabel(slowPath);
+				mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
+				mv.visitVarInsn(Opcodes.ILOAD, idxSlot);
+				mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSLinker, "getIndex", "(Ljava/lang/Object;I)Ljava/lang/Object;", false);
+				mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "toDouble", "(Ljava/lang/Object;)D", false);
+
+				mv.visitLabel(endLabel);
+
+				int resDoubleSlot = -1;
+				if (!un.isPrefix && needResult) {
+					resDoubleSlot = ctx.allocTempSlot();
+					ctx.allocTempSlot();
+					mv.visitInsn(Opcodes.DUP2);
+					mv.visitVarInsn(Opcodes.DSTORE, resDoubleSlot);
+				}
+
+				mv.visitInsn(Opcodes.DCONST_1);
+				mv.visitInsn(un.op == TokenType.PLUS_PLUS ? Opcodes.DADD : Opcodes.DSUB);
+
+				if (un.isPrefix && needResult) {
+					resDoubleSlot = ctx.allocTempSlot();
+					ctx.allocTempSlot();
+					mv.visitInsn(Opcodes.DUP2);
+					mv.visitVarInsn(Opcodes.DSTORE, resDoubleSlot);
+				}
+
+				int writeDoubleSlot = ctx.allocTempSlot();
+				ctx.allocTempSlot();
+				mv.visitVarInsn(Opcodes.DSTORE, writeDoubleSlot);
+
+				Label setSlow = new Label();
+				Label setEnd  = new Label();
+				mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
+				mv.visitTypeInsn(Opcodes.INSTANCEOF, IN_JSArray);
+				mv.visitJumpInsn(Opcodes.IFEQ, setSlow);
+
+				mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
+				mv.visitTypeInsn(Opcodes.CHECKCAST, IN_JSArray);
+				mv.visitVarInsn(Opcodes.ILOAD, idxSlot);
+				mv.visitVarInsn(Opcodes.DLOAD, writeDoubleSlot);
+				mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSArray, "setElementDouble", "(ID)V", false);
+				mv.visitJumpInsn(Opcodes.GOTO, setEnd);
+
+				mv.visitLabel(setSlow);
+				mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
+				mv.visitVarInsn(Opcodes.ILOAD, idxSlot);
+				mv.visitVarInsn(Opcodes.DLOAD, writeDoubleSlot);
+				boxDouble(mv);
+				mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSLinker, "setIndex", "(Ljava/lang/Object;ILjava/lang/Object;)V", false);
+
+				mv.visitLabel(setEnd);
+				if (needResult) {
+					mv.visitVarInsn(Opcodes.DLOAD, resDoubleSlot);
+					boxDouble(mv);
+				}
+				return;
+			}
 			int targetSlot = ctx.allocTempSlot();
 			int idxSlot    = ctx.allocTempSlot();
 			int oldValSlot = ctx.allocTempSlot();
@@ -3280,6 +4345,15 @@ public class JSCompiler {
 			boxDouble(mv);
 		} else if (un.op == TokenType.PLUS_PLUS || un.op == TokenType.MINUS_MINUS) {
 			if (un.expr instanceof Node.IdentifierExpr ident) {
+				if (ctx.constVars.contains(ident.name)) {
+					compileIdentifier(ident, ctx);
+					mv.visitLdcInsn(ident.name);
+					mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "throwConstAssignment", "(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;", false);
+					if (!needResult) {
+						mv.visitInsn(Opcodes.POP);
+					}
+					return;
+				}
 				LocalVar var = ctx.getLocal(ident.name);
 				if (var != null) {
 					compileIncDec(un, var, ctx, needResult);
@@ -3398,7 +4472,8 @@ public class JSCompiler {
 			return;
 		}
 
-		if (call.callee instanceof Node.IdentifierExpr ident && ctx.isFunction && ctx.functionName != null && ctx.functionName.equals(ident.name)) {
+		if (call.callee instanceof Node.IdentifierExpr ident && ctx.isFunction && ctx.functionName != null && ctx.functionName.equals(ident.name)
+		    && (ident.name.equals(ctx.selfRefName) || (ctx.getLocal(ident.name) == null && !ctx.capturedVars.contains(ident.name)))) {
 			// 自递归单态直连调用 (Direct self-recursive monomorphic invocation on 'this')
 			int arity = call.arguments.size();
 			if (ctx.isDoubleSpecializedMethod && arity <= 3) {
@@ -3491,18 +4566,25 @@ public class JSCompiler {
 	private static void compileObjectLiteral(Node.ObjectLiteralExpr objLit, CompileContext ctx, boolean needResult) {
 		MethodVisitor mv = ctx.mv;
 
-		boolean hasAccessors = false;
-		boolean hasComputed  = false;
+		boolean hasAccessors  = false;
+		boolean hasComputed   = false;
+		boolean hasDuplicates = false;
+		Set<String> seenKeys  = null;
 		for (var entry : objLit.entries) {
 			if (entry.kind() != Node.PropertyKind.NORMAL) {
 				hasAccessors = true;
 			}
 			if (entry.isComputed()) {
 				hasComputed = true;
+			} else if (entry.key() != null) {
+				if (seenKeys == null) seenKeys = new HashSet<>();
+				if (!seenKeys.add(entry.key())) {
+					hasDuplicates = true;
+				}
 			}
 		}
 
-		if (hasAccessors || hasComputed) {
+		if (hasAccessors || hasComputed || hasDuplicates) {
 			mv.visitTypeInsn(Opcodes.NEW, IN_JSObject);
 			mv.visitInsn(Opcodes.DUP);
 			mv.visitMethodInsn(Opcodes.INVOKESPECIAL, IN_JSObject, "<init>", "()V", false);
@@ -3681,7 +4763,7 @@ public class JSCompiler {
 	}
 
 	private static void compileFunctionExpr(Node.FunctionExpr funcExpr, CompileContext ctx, boolean needResult) {
-		String funcClass = generateFunctionClass(funcExpr.name, funcExpr.params, funcExpr.body, funcExpr.isAsync);
+		String funcClass = generateFunctionClass(funcExpr.name, funcExpr.params, funcExpr.body, funcExpr.isAsync, true);
 		if (needResult) {
 			instantiateFunction(ctx, funcClass);
 		}
@@ -3804,7 +4886,8 @@ public class JSCompiler {
 		// Bind class name into scope
 		if (classDecl.name != null) {
 			if (!ctx.isFunction) {
-				LocalVar temp = ctx.declareLocal(classDecl.name, VarType.OBJECT);
+				LocalVar temp = ctx.getLocal(classDecl.name);
+				if (temp == null) temp = ctx.declareLocal(classDecl.name, VarType.OBJECT);
 				mv.visitVarInsn(Opcodes.ASTORE, temp.slot);
 
 				int slot = JSContext.getGlobalSlot(classDecl.name);
@@ -3830,7 +4913,8 @@ public class JSCompiler {
 						mv.visitVarInsn(Opcodes.ALOAD, temp.slot);
 					}
 				} else {
-					LocalVar var = ctx.declareLocal(classDecl.name, VarType.OBJECT);
+					LocalVar var = ctx.getLocal(classDecl.name);
+					if (var == null) var = ctx.declareLocal(classDecl.name, VarType.OBJECT);
 					if (needResult) {
 						mv.visitInsn(Opcodes.DUP);
 					}
@@ -3920,11 +5004,34 @@ public class JSCompiler {
 		return false;
 	}
 
+	private static boolean isIdentUsedInAmbiguousPlus(String name, Node node) {
+		if (node == null || node instanceof Node.FunctionDecl || node instanceof Node.FunctionExpr) return false;
+		if (node instanceof Node.BinaryExpr bin && bin.op == TokenType.PLUS) {
+			if ((bin.left instanceof Node.IdentifierExpr id && id.name.equals(name))
+			    || (bin.right instanceof Node.IdentifierExpr id2 && id2.name.equals(name))) {
+				return true;
+			}
+		}
+		if (node instanceof Node.AssignExpr assign && assign.op == TokenType.PLUS_ASSIGN) {
+			if (assign.target instanceof Node.IdentifierExpr id && id.name.equals(name)) {
+				return true;
+			}
+		}
+		boolean[] found = new boolean[1];
+		forEachChildNode(node, child -> {
+			if (!found[0] && isIdentUsedInAmbiguousPlus(name, child)) {
+				found[0] = true;
+			}
+		});
+		return found[0];
+	}
+
 	private static boolean isNumericFunction(Node.BlockStmt body, List<String> params, String functionName) {
 		if (body == null || body.statements.isEmpty()) return false;
 
 		for (String param : params) {
-			if (!isParamStrictlyNumeric(param, body) || isIdentUsedAsObject(param, body)) {
+			if ("Math".equals(param) || !isParamStrictlyNumeric(param, body)
+			    || isIdentUsedAsObject(param, body) || isIdentUsedInAmbiguousPlus(param, body)) {
 				return false;
 			}
 		}
@@ -3936,7 +5043,8 @@ public class JSCompiler {
 		List<Node.VarDecl> varDecls     = new ArrayList<>();
 		collectVarDecls(body, varDecls);
 		for (Node.VarDecl vd : varDecls) {
-			if (isVarUsedAsNumeric(vd.name, body) || isVarStrictlyNumeric(vd.name, vd.init, body)) {
+			if ("Math".equals(vd.name)) return false;
+			if (isVarStrictlyNumeric(vd.name, vd.init, body)) {
 				numericNames.add(vd.name);
 			}
 		}
@@ -4115,6 +5223,11 @@ public class JSCompiler {
 		}
 		if (node instanceof Node.BinaryExpr bin) return usesArguments(bin.left) || usesArguments(bin.right);
 		if (node instanceof Node.UnaryExpr un) return usesArguments(un.expr);
+		if (node instanceof Node.TypeOfExpr typeOf) return usesArguments(typeOf.expr);
+		if (node instanceof Node.VoidExpr voidExpr) return usesArguments(voidExpr.expr);
+		if (node instanceof Node.AwaitExpr awaitExpr) return usesArguments(awaitExpr.expr);
+		if (node instanceof Node.DynamicImportExpr dyn) return usesArguments(dyn.specifier);
+		if (node instanceof Node.ClassDecl cls) return usesArguments(cls.superClass);
 		if (node instanceof Node.AssignExpr assign) return usesArguments(assign.target) || usesArguments(assign.value);
 		if (node instanceof Node.MemberAccessExpr mem) return usesArguments(mem.target);
 		if (node instanceof Node.IndexAccessExpr idx) return usesArguments(idx.target) || usesArguments(idx.index);
@@ -4156,6 +5269,11 @@ public class JSCompiler {
 
 	public static String generateFunctionClass(String functionName, List<String> params, Node.BlockStmt body,
 	                                           boolean isAsync) {
+		return generateFunctionClass(functionName, params, body, isAsync, false);
+	}
+
+	public static String generateFunctionClass(String functionName, List<String> params, Node.BlockStmt body,
+	                                           boolean isAsync, boolean isFunctionExpr) {
 		Map<Node, String> cache = CURRENT_FUNC_CACHE.get();
 		if (cache != null && body != null) {
 			String cached = cache.get(body);
@@ -4173,7 +5291,37 @@ public class JSCompiler {
 		if (isNumericOwner && body != null) {
 			CURRENT_NUMERIC_METHODS.set(analyzeNumericMethods(body));
 		}
+		Set<String> prevOuterNames = CURRENT_OUTER_NAMES.get();
+		Set<String> prevConstVars  = CURRENT_CONST_VARS.get();
 		try {
+			Set<String> localDeclared = new HashSet<>();
+			if (params != null) localDeclared.addAll(params);
+			if (body != null) {
+				List<Node.VarDecl> vds = new ArrayList<>();
+				collectVarDecls(body, vds);
+				for (Node.VarDecl d : vds) localDeclared.add(d.name);
+				List<Node.FunctionDecl> fds = new ArrayList<>();
+				collectFunctionDecls(new Node.Program(body.statements, body.line, body.column), fds);
+				for (Node.FunctionDecl fd : fds) if (fd.name != null) localDeclared.add(fd.name);
+				List<Node.ClassDecl> cds = new ArrayList<>();
+				collectClassDecls(new Node.Program(body.statements, body.line, body.column), cds);
+				for (Node.ClassDecl cd : cds) if (cd.name != null) localDeclared.add(cd.name);
+			}
+			String selfExprName = (isFunctionExpr && functionName != null && !functionName.isEmpty() && !localDeclared.contains(functionName))
+			 ? functionName : null;
+
+			Set<String> nextOuterNames = new HashSet<>();
+			if (prevOuterNames != null) nextOuterNames.addAll(prevOuterNames);
+			nextOuterNames.addAll(localDeclared);
+			CURRENT_OUTER_NAMES.set(nextOuterNames);
+
+			Set<String> nextConstVars = new HashSet<>();
+			if (prevConstVars != null) nextConstVars.addAll(prevConstVars);
+			nextConstVars.removeAll(localDeclared);
+			if (body != null) {
+				nextConstVars.addAll(collectDirectConstVars(body));
+			}
+			CURRENT_CONST_VARS.set(nextConstVars);
 			String funcClassName = "hope/magic/gen/MagicJSFunction_" + SCRIPT_ID.incrementAndGet();
 			if (body != null) {
 				cache.put(body, funcClassName);
@@ -4244,7 +5392,7 @@ public class JSCompiler {
 
 			boolean     hasArguments     = usesArguments(body) && !params.contains("arguments");
 			int         paramCount       = params.size();
-			Set<String> thisFuncCaptured = findCapturedVarsInFunction(params, body);
+			Set<String> thisFuncCaptured = findCapturedVarsInFunction(params, body, selfExprName);
 
 			if (isAsync) {
 				// call(cx, thisObj, args) -> JSLinker.runAsync(this, cx, thisObj, args)
@@ -4290,6 +5438,7 @@ public class JSCompiler {
 				CompileContext ctx      = createCompileContext(asyncMv, funcClassName, fakeProg, functionName, false);
 				ctx.isFunction = true;
 				ctx.isAsync = true;
+				ctx.paramNames.addAll(params);
 				ctx.locals.put("this", new LocalVar(2, VarType.OBJECT));
 
 				ctx.capturedVars.clear();
@@ -4302,6 +5451,18 @@ public class JSCompiler {
 					asyncMv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSLinker, "createScope", "(L" + IN_JSObject + ";)L" + IN_JSObject + ";", false);
 					asyncMv.visitVarInsn(Opcodes.ASTORE, ctx.scopeSlot);
 				}
+				if (selfExprName != null) {
+					ctx.selfRefName = selfExprName;
+					if (thisFuncCaptured.contains(selfExprName)) {
+						asyncMv.visitVarInsn(Opcodes.ALOAD, ctx.scopeSlot);
+						asyncMv.visitLdcInsn(selfExprName);
+						asyncMv.visitVarInsn(Opcodes.ALOAD, 0);
+						asyncMv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSObject, "put", "(Ljava/lang/String;Ljava/lang/Object;)V", false);
+						ctx.hoistedScopeVars.add(selfExprName);
+					} else {
+						ctx.locals.put(selfExprName, new LocalVar(0, VarType.OBJECT));
+					}
+				}
 				for (int i = 0; i < params.size(); i++) {
 					String p = params.get(i);
 					if (thisFuncCaptured.contains(p)) {
@@ -4309,6 +5470,7 @@ public class JSCompiler {
 						asyncMv.visitLdcInsn(p);
 						loadArgSafe(asyncMv, 3, i);
 						asyncMv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSObject, "put", "(Ljava/lang/String;Ljava/lang/Object;)V", false);
+						ctx.hoistedScopeVars.add(p);
 					} else {
 						LocalVar var = ctx.declareLocal(p, VarType.OBJECT);
 						loadArgSafe(asyncMv, 3, i);
@@ -4345,7 +5507,8 @@ public class JSCompiler {
 				 ? "(L" + IN_JSContext + ";Ljava/lang/Object;" + "Ljava/lang/Object;".repeat(paramCount) + ")Ljava/lang/Object;"
 				 : "(L" + IN_JSContext + ";Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;";
 
-				boolean isNumFunc = !hasArguments && thisFuncCaptured.isEmpty() && isNumericFunction(body, params, functionName) && paramCount <= 4;
+				boolean isNumFunc = !hasArguments && thisFuncCaptured.isEmpty() && (prevOuterNames == null || !prevOuterNames.contains("Math"))
+				                    && isNumericFunction(body, params, functionName) && paramCount <= 4;
 
 				if (isNumFunc) {
 					String primMethodName = "call" + paramCount + "Double";
@@ -4364,6 +5527,11 @@ public class JSCompiler {
 					Node.Program   fakeProgPrim = new Node.Program(body.statements, body.line, body.column);
 					CompileContext primCtx      = createCompileContext(primMv, funcClassName, fakeProgPrim, functionName, true);
 					primCtx.isFunction = true;
+					primCtx.paramNames.addAll(params);
+					if (selfExprName != null) {
+						primCtx.selfRefName = selfExprName;
+						primCtx.locals.put(selfExprName, new LocalVar(0, VarType.OBJECT));
+					}
 
 					primCtx.nextLocalSlot = 3; // this(0), cx(1), thisObj(2)
 					for (int i = 0; i < paramCount; i++) {
@@ -4421,6 +5589,7 @@ public class JSCompiler {
 					Node.Program   fakeProg = new Node.Program(body.statements, body.line, body.column);
 					CompileContext ctx      = createCompileContext(callMv, funcClassName, fakeProg, functionName, false);
 					ctx.isFunction = true;
+					ctx.paramNames.addAll(params);
 					ctx.locals.put("this", new LocalVar(2, VarType.OBJECT));
 
 					ctx.capturedVars.clear();
@@ -4435,6 +5604,18 @@ public class JSCompiler {
 							callMv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSLinker, "createScope", "(L" + IN_JSObject + ";)L" + IN_JSObject + ";", false);
 							callMv.visitVarInsn(Opcodes.ASTORE, ctx.scopeSlot);
 						}
+						if (selfExprName != null) {
+							ctx.selfRefName = selfExprName;
+							if (thisFuncCaptured.contains(selfExprName)) {
+								callMv.visitVarInsn(Opcodes.ALOAD, ctx.scopeSlot);
+								callMv.visitLdcInsn(selfExprName);
+								callMv.visitVarInsn(Opcodes.ALOAD, 0);
+								callMv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSObject, "put", "(Ljava/lang/String;Ljava/lang/Object;)V", false);
+								ctx.hoistedScopeVars.add(selfExprName);
+							} else {
+								ctx.locals.put(selfExprName, new LocalVar(0, VarType.OBJECT));
+							}
+						}
 						for (int i = 0; i < paramCount; i++) {
 							String p = params.get(i);
 							if (thisFuncCaptured.contains(p)) {
@@ -4442,6 +5623,7 @@ public class JSCompiler {
 								callMv.visitLdcInsn(p);
 								callMv.visitVarInsn(Opcodes.ALOAD, 3 + i);
 								callMv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSObject, "put", "(Ljava/lang/String;Ljava/lang/Object;)V", false);
+								ctx.hoistedScopeVars.add(p);
 							} else {
 								ctx.locals.put(p, new LocalVar(3 + i, VarType.OBJECT));
 							}
@@ -4455,6 +5637,18 @@ public class JSCompiler {
 							callMv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSLinker, "createScope", "(L" + IN_JSObject + ";)L" + IN_JSObject + ";", false);
 							callMv.visitVarInsn(Opcodes.ASTORE, ctx.scopeSlot);
 						}
+						if (selfExprName != null) {
+							ctx.selfRefName = selfExprName;
+							if (thisFuncCaptured.contains(selfExprName)) {
+								callMv.visitVarInsn(Opcodes.ALOAD, ctx.scopeSlot);
+								callMv.visitLdcInsn(selfExprName);
+								callMv.visitVarInsn(Opcodes.ALOAD, 0);
+								callMv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSObject, "put", "(Ljava/lang/String;Ljava/lang/Object;)V", false);
+								ctx.hoistedScopeVars.add(selfExprName);
+							} else {
+								ctx.locals.put(selfExprName, new LocalVar(0, VarType.OBJECT));
+							}
+						}
 						for (int i = 0; i < params.size(); i++) {
 							String p = params.get(i);
 							if (thisFuncCaptured.contains(p)) {
@@ -4462,6 +5656,7 @@ public class JSCompiler {
 								callMv.visitLdcInsn(p);
 								loadArgSafe(callMv, 3, i);
 								callMv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSObject, "put", "(Ljava/lang/String;Ljava/lang/Object;)V", false);
+								ctx.hoistedScopeVars.add(p);
 							} else {
 								LocalVar var = ctx.declareLocal(p, VarType.OBJECT);
 								loadArgSafe(callMv, 3, i);
@@ -4534,11 +5729,21 @@ public class JSCompiler {
 			}
 			return funcClassName;
 		} finally {
+			if (prevOuterNames != null) {
+				CURRENT_OUTER_NAMES.set(prevOuterNames);
+			} else {
+				CURRENT_OUTER_NAMES.remove();
+			}
 			if (isCacheOwner) {
 				CURRENT_FUNC_CACHE.remove();
 			}
 			if (isNumericOwner) {
 				CURRENT_NUMERIC_METHODS.remove();
+			}
+			if (prevConstVars != null) {
+				CURRENT_CONST_VARS.set(prevConstVars);
+			} else {
+				CURRENT_CONST_VARS.remove();
 			}
 		}
 	}
@@ -4677,27 +5882,48 @@ public class JSCompiler {
 		mv.visitLabel(lEnd);
 	}
 
+	private static void initReturnSlotIfNeeded(CompileContext ctx) {
+		boolean hasFinally = false;
+		for (Node.TryStmt t : ctx.tryCatchMap.keySet()) {
+			if (t.finallyBlock != null) {
+				hasFinally = true;
+				break;
+			}
+		}
+		if (hasFinally) {
+			int slot = ctx.ensureReturnSlot(ctx.isDoubleSpecializedMethod);
+			if (ctx.isDoubleSpecializedMethod) {
+				ctx.mv.visitInsn(Opcodes.DCONST_0);
+				ctx.mv.visitVarInsn(Opcodes.DSTORE, slot);
+			} else {
+				visitUndefined(ctx.mv);
+				ctx.mv.visitVarInsn(Opcodes.ASTORE, slot);
+			}
+		}
+	}
+
 	private static void hoistVariables(Node root, CompileContext ctx) {
 		if (root == null || ctx == null) return;
+		initReturnSlotIfNeeded(ctx);
 		List<Node.VarDecl> varDecls = new ArrayList<>();
 		collectVarDecls(root, varDecls);
 		MethodVisitor mv = ctx.mv;
 		for (Node.VarDecl decl : varDecls) {
 			if (ctx.capturedVars.contains(decl.name)) {
-				if (ctx.isFunction && ctx.scopeSlot >= 0) {
+				if (ctx.isFunction && ctx.scopeSlot >= 0
+				    && !ctx.paramNames.contains(decl.name)
+				    && !ctx.hoistedScopeVars.contains(decl.name)) {
 					mv.visitVarInsn(Opcodes.ALOAD, ctx.scopeSlot);
 					mv.visitLdcInsn(decl.name);
 					visitUndefined(mv);
 					mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSObject, "put", "(Ljava/lang/String;Ljava/lang/Object;)V", false);
+					ctx.hoistedScopeVars.add(decl.name);
 				}
 				continue;
 			}
 			if (ctx.getLocal(decl.name) == null) {
 				VarType  type = preInferVarType(decl, ctx);
 				LocalVar var  = ctx.declareLocal(decl.name, type);
-				// // 如果变量带初值，且后续立即被初始化，跳过死指令发射
-				// 不要跳过！顶层变量在脚本入口必须有合法的确定类型（undefined / 0），
-				// 否则进入分支/循环后在外部再读取就会出现 JVM 校验期的 Type top 错误。
 				if (var.isInt()) {
 					mv.visitInsn(Opcodes.ICONST_0);
 					mv.visitVarInsn(Opcodes.ISTORE, var.slot);
@@ -4708,12 +5934,37 @@ public class JSCompiler {
 					mv.visitInsn(Opcodes.DCONST_0);
 					mv.visitVarInsn(Opcodes.DSTORE, var.slot);
 				} else {
-					visitUndefined(mv);
+					if (!ctx.isFunction && ctx.topFuncNames.contains(decl.name)) {
+						loadGlobal(mv, decl.name);
+					} else {
+						visitUndefined(mv);
+					}
 					mv.visitVarInsn(Opcodes.ASTORE, var.slot);
 				}
-				if (!ctx.isFunction) {
+				if (!ctx.isFunction && !decl.name.startsWith("$blk_")) {
 					ctx.uncapturedTopLevelVars.add(decl.name);
 				}
+			}
+		}
+
+		List<Node.ClassDecl> classDecls = new ArrayList<>();
+		collectClassDecls(root, classDecls);
+		for (Node.ClassDecl cd : classDecls) {
+			if (cd.name == null) continue;
+			if (ctx.capturedVars.contains(cd.name)) {
+				if (ctx.isFunction && ctx.scopeSlot >= 0 && !ctx.hoistedScopeVars.contains(cd.name)) {
+					mv.visitVarInsn(Opcodes.ALOAD, ctx.scopeSlot);
+					mv.visitLdcInsn(cd.name);
+					visitUndefined(mv);
+					mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSObject, "put", "(Ljava/lang/String;Ljava/lang/Object;)V", false);
+					ctx.hoistedScopeVars.add(cd.name);
+				}
+				continue;
+			}
+			if (ctx.getLocal(cd.name) == null) {
+				LocalVar var = ctx.declareLocal(cd.name, VarType.OBJECT);
+				visitUndefined(mv);
+				mv.visitVarInsn(Opcodes.ASTORE, var.slot);
 			}
 		}
 	}
@@ -4769,9 +6020,11 @@ public class JSCompiler {
 
 		if (node instanceof Node.BinaryExpr bin) {
 			// ── Tree Reassociation for PLUS ──────────────────────────────────────
-			if (bin.op == TokenType.PLUS) {
+			if (bin.op == TokenType.PLUS
+			    && inferVarType(bin.left, ctx) == VarType.INT
+			    && inferVarType(bin.right, ctx) == VarType.INT) {
 				List<Node> operands = new ArrayList<>();
-				collectPlusChain(bin, operands);
+				collectIntPlusChain(bin, operands, ctx);
 				if (operands.size() >= 4) {
 					emitBalancedIntAdd(operands, 0, operands.size(), ctx);
 					return;
@@ -4781,12 +6034,16 @@ public class JSCompiler {
 				mv.visitInsn(Opcodes.IADD);
 				return;
 			}
+			if (bin.op == TokenType.MINUS
+			    && inferVarType(bin.left, ctx) == VarType.INT
+			    && inferVarType(bin.right, ctx) == VarType.INT) {
+				compileNodeAsInt(bin.left, ctx);
+				compileNodeAsInt(bin.right, ctx);
+				mv.visitInsn(Opcodes.ISUB);
+				return;
+			}
 			// ─────────────────────────────────────────────────────────────────────
 			int opcode = switch (bin.op) {
-				case STAR -> Opcodes.IMUL;
-				case PERCENT -> Opcodes.IREM;
-				case MINUS -> Opcodes.ISUB;
-				case SLASH -> Opcodes.IDIV;
 				case BIT_OR -> Opcodes.IOR;
 				case BIT_AND -> Opcodes.IAND;
 				case BIT_XOR -> Opcodes.IXOR;
@@ -4804,7 +6061,7 @@ public class JSCompiler {
 		}
 
 		if (node instanceof Node.UnaryExpr un) {
-			if (un.op == TokenType.PLUS) {
+			if (un.op == TokenType.PLUS && inferVarType(un.expr, ctx) == VarType.INT) {
 				compileNodeAsInt(un.expr, ctx);
 				return;
 			}
@@ -4814,7 +6071,7 @@ public class JSCompiler {
 				mv.visitInsn(Opcodes.IXOR);
 				return;
 			}
-			if (un.op == TokenType.MINUS) {
+			if (un.op == TokenType.MINUS && inferVarType(un.expr, ctx) == VarType.INT) {
 				compileNodeAsInt(un.expr, ctx);
 				mv.visitInsn(Opcodes.INEG);
 				return;
@@ -4883,9 +6140,11 @@ public class JSCompiler {
 
 		if (node instanceof Node.BinaryExpr bin) {
 			// ── Tree Reassociation for PLUS ──────────────────────────────────────
-			if (bin.op == TokenType.PLUS) {
+			if (bin.op == TokenType.PLUS
+			    && inferVarType(bin.left, ctx) == VarType.LONG
+			    && inferVarType(bin.right, ctx) == VarType.LONG) {
 				List<Node> operands = new ArrayList<>();
-				collectPlusChain(bin, operands);
+				collectLongPlusChain(bin, operands, ctx);
 				if (operands.size() >= 4) {
 					emitBalancedLongAdd(operands, 0, operands.size(), ctx);
 					return;
@@ -4895,28 +6154,22 @@ public class JSCompiler {
 				mv.visitInsn(Opcodes.LADD);
 				return;
 			}
-			// ─────────────────────────────────────────────────────────────────────
-			int opcode = switch (bin.op) {
-				case STAR -> Opcodes.LMUL;
-				case PERCENT -> Opcodes.LREM;
-				case MINUS -> Opcodes.LSUB;
-				case SLASH -> Opcodes.LDIV;
-				default -> 0;
-			};
-			if (opcode != 0) {
+			if (bin.op == TokenType.MINUS
+			    && inferVarType(bin.left, ctx) == VarType.LONG
+			    && inferVarType(bin.right, ctx) == VarType.LONG) {
 				compileNodeAsLong(bin.left, ctx);
 				compileNodeAsLong(bin.right, ctx);
-				mv.visitInsn(opcode);
+				mv.visitInsn(Opcodes.LSUB);
 				return;
 			}
 		}
 
 		if (node instanceof Node.UnaryExpr un) {
-			if (un.op == TokenType.PLUS) {
+			if (un.op == TokenType.PLUS && inferVarType(un.expr, ctx) == VarType.LONG) {
 				compileNodeAsLong(un.expr, ctx);
 				return;
 			}
-			if (un.op == TokenType.MINUS) {
+			if (un.op == TokenType.MINUS && inferVarType(un.expr, ctx) == VarType.LONG) {
 				compileNodeAsLong(un.expr, ctx);
 				mv.visitInsn(Opcodes.LNEG);
 				return;
@@ -4962,28 +6215,31 @@ public class JSCompiler {
 		}
 
 		if (node instanceof Node.BinaryExpr bin) {
-			// ── Tree Reassociation for PLUS ──────────────────────────────────────
-			// 展平左结合 + 链（IdentifierExpr / MemberAccessExpr / LiteralExpr 均包含），
-			// 若操作数 ≥ 4 则按平衡二叉树顺序 emit DADD，降低 JVM 操作数栈峰值深度。
-			if (bin.op == TokenType.PLUS) {
-				List<Node> operands = new ArrayList<>();
-				collectPlusChain(bin, operands);
-				if (operands.size() >= 4) {
-					emitBalancedDoubleAdd(operands, 0, operands.size(), ctx);
-					return;
+			// Preserve exact IEEE-754 left-to-right addition semantics (do not reassociate floats).
+			if (bin.op == TokenType.PLUS && isNumericPlusNode(bin, ctx)) {
+				Deque<Node> rightStack = new ArrayDeque<>();
+				Node        cur        = bin;
+				while (cur instanceof Node.BinaryExpr b && b.op == TokenType.PLUS && isNumericPlusNode(b, ctx)) {
+					rightStack.push(b.right);
+					cur = b.left;
 				}
-				// 链短（≤ 3 个操作数）：直接 left + right，不改变
-				compileNodeAsDouble(bin.left, ctx);
-				compileNodeAsDouble(bin.right, ctx);
-				mv.visitInsn(Opcodes.DADD);
+				compileNodeAsDouble(cur, ctx);
+				while (!rightStack.isEmpty()) {
+					compileNodeAsDouble(rightStack.pop(), ctx);
+					mv.visitInsn(Opcodes.DADD);
+				}
 				return;
 			}
-			// ─────────────────────────────────────────────────────────────────────
 			if (bin.op == TokenType.PERCENT && ENABLE_INTEGER_MOD_SPECIALIZATION) {
 				if (inferVarType(bin.left, ctx) == VarType.INT && inferVarType(bin.right, ctx) == VarType.INT) {
-					compileNodeAsInt(bin, ctx);
-					mv.visitInsn(Opcodes.I2D);
-					return;
+					if (bin.right instanceof Node.LiteralExpr rLit && rLit.value instanceof Number rNum
+					    && rNum.doubleValue() != 0.0 && rNum.doubleValue() == rNum.intValue()) {
+						compileNodeAsInt(bin.left, ctx);
+						pushInt(mv, rNum.intValue());
+						mv.visitInsn(Opcodes.IREM);
+						mv.visitInsn(Opcodes.I2D);
+						return;
+					}
 				}
 			}
 			int opcode = switch (bin.op) {
@@ -5063,8 +6319,7 @@ public class JSCompiler {
 						}
 						case "round" -> {
 							compileNodeAsDouble(call.arguments.get(0), ctx);
-							mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/Math", "round", "(D)J", false);
-							mv.visitInsn(Opcodes.L2D);
+							mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "mathRound", "(D)D", false);
 							return;
 						}
 						case "sign" -> {
@@ -5096,7 +6351,7 @@ public class JSCompiler {
 			}
 
 			// 针对 a.b(...) 的成员方法调用：在 compileNodeAsDouble 下调用者确切需要 double，直接发射 invokeDouble
-			if (call.callee instanceof Node.MemberAccessExpr member) {
+			if (call.callee instanceof Node.MemberAccessExpr member && !(member.target instanceof Node.SuperExpr)) {
 				compileNode(member.target, ctx, true); // target
 				String desc = compileArgsAndGetDescDouble(call.arguments, ctx);
 				// 发射返回 double 的特化 invokedynamic (结合 SwitchPoint 守护)
@@ -5107,7 +6362,9 @@ public class JSCompiler {
 			int arity = call.arguments.size();
 			if (arity <= 3) {
 				// 自递归单态调用 (仅在当前函数已被编译为 double 特化方法时有效)
-				if (call.callee instanceof Node.IdentifierExpr ident && ctx.isFunction && ctx.isDoubleSpecializedMethod && ctx.functionName != null && ctx.functionName.equals(ident.name)) {
+				if (call.callee instanceof Node.IdentifierExpr ident && ctx.isFunction && ctx.isDoubleSpecializedMethod
+				    && ctx.functionName != null && ctx.functionName.equals(ident.name)
+				    && (ident.name.equals(ctx.selfRefName) || (ctx.getLocal(ident.name) == null && !ctx.capturedVars.contains(ident.name)))) {
 					mv.visitVarInsn(Opcodes.ALOAD, 0); // this
 					mv.visitVarInsn(Opcodes.ALOAD, 1); // cx
 					mv.visitInsn(Opcodes.ACONST_NULL); // null
@@ -5209,9 +6466,11 @@ public class JSCompiler {
 					Node targetNode = isZeroLiteral(bin.right) ? bin.left : bin.right;
 					if (targetNode instanceof Node.BinaryExpr modBin && modBin.op == TokenType.PERCENT) {
 						VarType mLeftType = inferVarType(modBin.left, ctx);
-						if ((mLeftType == VarType.INT || mLeftType == VarType.DOUBLE || mLeftType == VarType.LONG) && isLiteralNumber(modBin.right)) {
-							int divisor = ((Number) ((Node.LiteralExpr) modBin.right).value).intValue();
-							if (divisor > 0) {
+						if (mLeftType == VarType.INT && isLiteralNumber(modBin.right)) {
+							double dVal = ((Number) ((Node.LiteralExpr) modBin.right).value).doubleValue();
+							boolean isNegZero = (dVal == 0.0 && Double.doubleToRawLongBits(dVal) == Double.doubleToRawLongBits(-0.0));
+							if (!isNegZero && dVal > 0 && dVal <= Integer.MAX_VALUE && dVal == Math.floor(dVal)) {
+								int divisor = (int) dVal;
 								compileNodeAsInt(modBin.left, ctx);
 								if ((divisor & (divisor - 1)) == 0) {
 									pushInt(mv, divisor - 1);
@@ -5285,17 +6544,39 @@ public class JSCompiler {
 						mv.visitJumpInsn(getZeroCompareOpcode(op, jumpOnTrue), targetLabel);
 						return;
 					}
+					int relOpCode = switch (op) {
+						case LT -> 0;
+						case LTE -> 1;
+						case GT -> 2;
+						case GTE -> 3;
+						default -> throw new IllegalStateException();
+					};
+					if (bin.left instanceof Node.MemberAccessExpr leftMem && !(leftMem.target instanceof Node.SuperExpr)
+					    && bin.right instanceof Node.MemberAccessExpr rightMem && !(rightMem.target instanceof Node.SuperExpr)
+					    && isPureMemberTarget(rightMem.target)) {
+						compileNode(leftMem.target, ctx, true);
+						compileNode(rightMem.target, ctx, true);
+						mv.visitInvokeDynamicInsn(
+						 "cmpProps",
+						 "(Ljava/lang/Object;Ljava/lang/Object;)Z",
+						 BSM_CMP_PROPS,
+						 SymbolTable.symbol(leftMem.property),
+						 SymbolTable.symbol(rightMem.property),
+						 relOpCode
+						);
+						mv.visitJumpInsn(jumpOnTrue ? Opcodes.IFNE : Opcodes.IFEQ, targetLabel);
+						return;
+					}
 					compileNode(bin.left, ctx, true);
 					compileNode(bin.right, ctx, true);
 					String opMethod = switch (op) {
-						case LT -> "lt";
-						case LTE -> "lte";
-						case GT -> "gt";
-						case GTE -> "gte";
+						case LT -> "isLt";
+						case LTE -> "isLte";
+						case GT -> "isGt";
+						case GTE -> "isGte";
 						default -> throw new IllegalStateException();
 					};
-					mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, opMethod, "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", false);
-					mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "isTruthy", "(Ljava/lang/Object;)Z", false);
+					mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, opMethod, "(Ljava/lang/Object;Ljava/lang/Object;)Z", false);
 					mv.visitJumpInsn(jumpOnTrue ? Opcodes.IFNE : Opcodes.IFEQ, targetLabel);
 					return;
 				}
@@ -5380,6 +6661,15 @@ public class JSCompiler {
 						return;
 					}
 
+					if (target instanceof Node.MemberAccessExpr m && !(m.target instanceof Node.SuperExpr)) {
+						compileNode(m.target, ctx, true);
+						pushDouble(mv, numVal.doubleValue());
+						int strictFlag = (op == TokenType.EQ_EQ || op == TokenType.NOT_EQ_EQ) ? 1 : 0;
+						mv.visitInvokeDynamicInsn("eqPropDouble", "(Ljava/lang/Object;D)Z", BSM_PROP_EQ_DOUBLE, SymbolTable.symbol(m.property), strictFlag);
+						jumpOnEqualityResult(mv, op, jumpOnTrue, targetLabel);
+						return;
+					}
+
 					compileNode(target, ctx, true);
 					pushDouble(mv, numVal.doubleValue());
 					boolean strict = (op == TokenType.EQ_EQ || op == TokenType.NOT_EQ_EQ);
@@ -5403,8 +6693,50 @@ public class JSCompiler {
 					return;
 				}
 
-				// 特化 9: 通用 strictEq / eq 快速跳转
-				boolean strict = (op == TokenType.EQ_EQ || op == TokenType.NOT_EQ_EQ);
+				// 特化 8.5: 一侧为属性访问、另一侧为已知数值表达式时的无装箱比较
+				boolean strict        = (op == TokenType.EQ_EQ || op == TokenType.NOT_EQ_EQ);
+				boolean leftIsNum     = isNumeric(leftType) || isNumericExpr(bin.left);
+				boolean rightIsNum    = isNumeric(rightType) || isNumericExpr(bin.right);
+				if (rightIsNum && bin.left instanceof Node.MemberAccessExpr m && !(m.target instanceof Node.SuperExpr)) {
+					compileNode(m.target, ctx, true);
+					compileNodeAsDouble(bin.right, ctx);
+					mv.visitInvokeDynamicInsn("eqPropDouble", "(Ljava/lang/Object;D)Z", BSM_PROP_EQ_DOUBLE, SymbolTable.symbol(m.property), strict ? 1 : 0);
+					jumpOnEqualityResult(mv, op, jumpOnTrue, targetLabel);
+					return;
+				}
+				if (leftIsNum && bin.right instanceof Node.MemberAccessExpr m && !(m.target instanceof Node.SuperExpr)) {
+					int mark = ctx.markTempSlots();
+					try {
+						int lhsSlot = ctx.allocTempSlot();
+						ctx.allocTempSlot();
+						compileNodeAsDouble(bin.left, ctx);
+						mv.visitVarInsn(Opcodes.DSTORE, lhsSlot);
+						compileNode(m.target, ctx, true);
+						mv.visitVarInsn(Opcodes.DLOAD, lhsSlot);
+						mv.visitInvokeDynamicInsn("eqPropDouble", "(Ljava/lang/Object;D)Z", BSM_PROP_EQ_DOUBLE, SymbolTable.symbol(m.property), strict ? 1 : 0);
+						jumpOnEqualityResult(mv, op, jumpOnTrue, targetLabel);
+					} finally {
+						ctx.resetTempSlots(mark);
+					}
+					return;
+				}
+
+				// 特化 9: 属性与任意对象比较的无装箱 IC + 通用 strictEq / eq 快速跳转
+				if (bin.left instanceof Node.MemberAccessExpr m && !(m.target instanceof Node.SuperExpr)) {
+					compileNode(m.target, ctx, true);
+					compileNode(bin.right, ctx, true);
+					mv.visitInvokeDynamicInsn("eqProp", "(Ljava/lang/Object;Ljava/lang/Object;)Z", BSM_PROP_EQ, SymbolTable.symbol(m.property), strict ? 1 : 0);
+					jumpOnEqualityResult(mv, op, jumpOnTrue, targetLabel);
+					return;
+				}
+				if (bin.right instanceof Node.MemberAccessExpr m && !(m.target instanceof Node.SuperExpr)) {
+					compileNode(bin.left, ctx, true);
+					compileNode(m.target, ctx, true);
+					mv.visitInsn(Opcodes.SWAP);
+					mv.visitInvokeDynamicInsn("eqProp", "(Ljava/lang/Object;Ljava/lang/Object;)Z", BSM_PROP_EQ, SymbolTable.symbol(m.property), strict ? 1 : 0);
+					jumpOnEqualityResult(mv, op, jumpOnTrue, targetLabel);
+					return;
+				}
 				compileNode(bin.left, ctx, true);
 				compileNode(bin.right, ctx, true);
 				mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, strict ? "isStrictEq" : "isEq", "(Ljava/lang/Object;Ljava/lang/Object;)Z", false);
@@ -5435,25 +6767,37 @@ public class JSCompiler {
 	}
 
 	private static void compileMemberAccessAsDouble(Node.MemberAccessExpr member, CompileContext ctx) {
-		MethodVisitor mv       = ctx.mv;
-		String        propName = SymbolTable.symbol(member.property);
-
+		MethodVisitor mv = ctx.mv;
+		if (member.target instanceof Node.SuperExpr) {
+			compileMemberAccess(member, ctx, true);
+			mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "toDouble", "(Ljava/lang/Object;)D", false);
+			return;
+		}
+		String propName = SymbolTable.symbol(member.property);
 		compileNode(member.target, ctx, true);
 		mv.visitInvokeDynamicInsn("getPropDouble", "(Ljava/lang/Object;)D", BSM_GET_PROP_DOUBLE, propName);
 	}
 
 	private static void compileMemberAccessAsInt(Node.MemberAccessExpr member, CompileContext ctx) {
-		MethodVisitor mv       = ctx.mv;
-		String        propName = SymbolTable.symbol(member.property);
-
+		MethodVisitor mv = ctx.mv;
+		if (member.target instanceof Node.SuperExpr) {
+			compileMemberAccess(member, ctx, true);
+			mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "toInt", "(Ljava/lang/Object;)I", false);
+			return;
+		}
+		String propName = SymbolTable.symbol(member.property);
 		compileNode(member.target, ctx, true);
 		mv.visitInvokeDynamicInsn("getPropInt", "(Ljava/lang/Object;)I", BSM_GET_PROP_INT, propName);
 	}
 
 	private static void compileMemberAccessAsLong(Node.MemberAccessExpr member, CompileContext ctx) {
-		MethodVisitor mv       = ctx.mv;
-		String        propName = SymbolTable.symbol(member.property);
-
+		MethodVisitor mv = ctx.mv;
+		if (member.target instanceof Node.SuperExpr) {
+			compileMemberAccess(member, ctx, true);
+			mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "toLong", "(Ljava/lang/Object;)J", false);
+			return;
+		}
+		String propName = SymbolTable.symbol(member.property);
 		compileNode(member.target, ctx, true);
 		mv.visitInvokeDynamicInsn("getPropLong", "(Ljava/lang/Object;)J", BSM_GET_PROP_LONG, propName);
 	}
@@ -5553,8 +6897,23 @@ public class JSCompiler {
 			return;
 		}
 
-		if (inferVarType(idxAccess.index, ctx) == VarType.INT) {
+		VarType idxType = inferVarType(idxAccess.index, ctx);
+		if (idxType == VarType.INT) {
 			compileIntIndexedAccess(idxAccess.target, idxAccess.index, ctx, false, needResult);
+			return;
+		}
+		if (idxType == VarType.DOUBLE) {
+			compileNode(idxAccess.target, ctx, true);
+			compileNodeAsDouble(idxAccess.index, ctx);
+			mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSIndexOps, "getIndexWithDoubleKey", "(Ljava/lang/Object;D)Ljava/lang/Object;", false);
+			if (!needResult) mv.visitInsn(Opcodes.POP);
+			return;
+		}
+		if (idxAccess.index instanceof Node.MemberAccessExpr srcMember && !(srcMember.target instanceof Node.SuperExpr)) {
+			compileNode(idxAccess.target, ctx, true);
+			compileNode(srcMember.target, ctx, true);
+			mv.visitInvokeDynamicInsn("getIndexProp", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", BSM_GET_INDEX_PROP, SymbolTable.symbol(srcMember.property));
+			if (!needResult) mv.visitInsn(Opcodes.POP);
 			return;
 		}
 
@@ -5605,29 +6964,39 @@ public class JSCompiler {
 	 * 调用方已处于 typed-compile 上下文（{@code compileNodeAsDouble/Int/Long}），
 	 * 因此无需额外的数值类型守卫。
 	 */
-	private static void collectPlusChain(Node node, List<Node> out) {
-		if (node instanceof Node.BinaryExpr bin && bin.op == TokenType.PLUS) {
-			collectPlusChain(bin.left, out);
-			collectPlusChain(bin.right, out);
+	private static boolean isNumericPlusNode(Node.BinaryExpr bin, CompileContext ctx) {
+		if (bin.op != TokenType.PLUS) return false;
+		if (isStringExpr(bin.left) || isStringExpr(bin.right)) return false;
+		VarType leftType   = inferVarType(bin.left, ctx);
+		VarType rightType  = inferVarType(bin.right, ctx);
+		boolean leftIsNum  = isNumeric(leftType) || isNumericExpr(bin.left);
+		boolean rightIsNum = isNumeric(rightType) || isNumericExpr(bin.right);
+		if (ctx != null && ctx.isDoubleSpecializedMethod) {
+			return leftIsNum || rightIsNum;
+		}
+		return leftIsNum && rightIsNum;
+	}
+
+	private static void collectIntPlusChain(Node node, List<Node> out, CompileContext ctx) {
+		if (node instanceof Node.BinaryExpr bin && bin.op == TokenType.PLUS
+		    && inferVarType(bin.left, ctx) == VarType.INT
+		    && inferVarType(bin.right, ctx) == VarType.INT) {
+			collectIntPlusChain(bin.left, out, ctx);
+			collectIntPlusChain(bin.right, out, ctx);
 		} else {
 			out.add(node);
 		}
 	}
 
-	/**
-	 * 将 {@code ops[lo..hi)} 以平衡二叉树方式递归 emit 为 {@code double} 加法字节码。
-	 * 奇数段时左半比右半少一个操作数：mid = lo + len/2（向下取整）。
-	 */
-	private static void emitBalancedDoubleAdd(List<Node> ops, int lo, int hi, CompileContext ctx) {
-		int len = hi - lo;
-		if (len == 1) {
-			compileNodeAsDouble(ops.get(lo), ctx);
-			return;
+	private static void collectLongPlusChain(Node node, List<Node> out, CompileContext ctx) {
+		if (node instanceof Node.BinaryExpr bin && bin.op == TokenType.PLUS
+		    && inferVarType(bin.left, ctx) == VarType.LONG
+		    && inferVarType(bin.right, ctx) == VarType.LONG) {
+			collectLongPlusChain(bin.left, out, ctx);
+			collectLongPlusChain(bin.right, out, ctx);
+		} else {
+			out.add(node);
 		}
-		int mid = lo + len / 2;
-		emitBalancedDoubleAdd(ops, lo, mid, ctx);
-		emitBalancedDoubleAdd(ops, mid, hi, ctx);
-		ctx.mv.visitInsn(Opcodes.DADD);
 	}
 
 	/** 将 {@code ops[lo..hi)} 以平衡二叉树方式递归 emit 为 {@code int} 加法字节码。 */
@@ -5654,6 +7023,412 @@ public class JSCompiler {
 		emitBalancedLongAdd(ops, lo, mid, ctx);
 		emitBalancedLongAdd(ops, mid, hi, ctx);
 		ctx.mv.visitInsn(Opcodes.LADD);
+	}
+	//endregion
+
+	//region Block Scope & Const Analysis Helpers
+
+	private static boolean hasCapturedDirectLexicalDecls(Node.BlockStmt blockStmt, CompileContext ctx) {
+		if (blockStmt == null || ctx.capturedVars.isEmpty()) return false;
+		for (Node stmt : blockStmt.statements) {
+			if (containsDirectCapturedLexicalVar(stmt, ctx)) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private static boolean containsDirectCapturedLexicalVar(Node node, CompileContext ctx) {
+		if (node instanceof Node.VarDecl decl) {
+			return decl.kind != Node.VarDecl.VarKind.VAR && ctx.capturedVars.contains(decl.name);
+		}
+		if (node instanceof Node.BlockStmt inner && !inner.isLexicalScope) {
+			for (Node s : inner.statements) {
+				if (containsDirectCapturedLexicalVar(s, ctx)) return true;
+			}
+		}
+		return false;
+	}
+
+	private static List<String> collectCapturedLexicalForHeaderVars(Node init, CompileContext ctx) {
+		if (init == null || ctx.capturedVars.isEmpty()) return Collections.emptyList();
+		List<String> result = new ArrayList<>();
+		collectCapturedLexicalForHeaderVarsRec(init, ctx, result);
+		return result;
+	}
+
+	private static void collectCapturedLexicalForHeaderVarsRec(Node node, CompileContext ctx, List<String> out) {
+		if (node instanceof Node.VarDecl decl) {
+			if (decl.kind != Node.VarDecl.VarKind.VAR && ctx.capturedVars.contains(decl.name)) {
+				out.add(decl.name);
+			}
+		} else if (node instanceof Node.BlockStmt b && !b.isLexicalScope) {
+			for (Node s : b.statements) {
+				collectCapturedLexicalForHeaderVarsRec(s, ctx, out);
+			}
+		}
+	}
+
+	private static Set<String> collectDirectConstVars(Node root) {
+		Set<String> out = new HashSet<>();
+		collectDirectConstVarsRec(root, out);
+		return out;
+	}
+
+	private static void collectDirectConstVarsRec(Node node, Set<String> out) {
+		if (node == null) return;
+		if (node instanceof Node.FunctionDecl || node instanceof Node.FunctionExpr || node instanceof Node.ClassDecl) {
+			return;
+		}
+		if (node instanceof Node.VarDecl decl) {
+			if (decl.kind == Node.VarDecl.VarKind.CONST) {
+				out.add(decl.name);
+			}
+			return;
+		}
+		if (node instanceof Node.ForOfStmt forOf) {
+			if (forOf.isDeclaration && forOf.declKind == Node.VarDecl.VarKind.CONST) {
+				out.add(forOf.varName);
+			}
+			collectDirectConstVarsRec(forOf.body, out);
+			return;
+		}
+		if (node instanceof Node.ForInStmt forIn) {
+			if (forIn.isDeclaration && forIn.declKind == Node.VarDecl.VarKind.CONST) {
+				out.add(forIn.varName);
+			}
+			collectDirectConstVarsRec(forIn.body, out);
+			return;
+		}
+		forEachChildStmt(node, child -> collectDirectConstVarsRec(child, out));
+	}
+
+	private static final class LexicalScope {
+		final LexicalScope parent;
+		final boolean isTopLevelBody;
+		final Map<String, String> renames = new HashMap<>();
+
+		LexicalScope(LexicalScope parent, boolean isTopLevelBody) {
+			this.parent = parent;
+			this.isTopLevelBody = isTopLevelBody;
+		}
+
+		String resolve(String name) {
+			for (LexicalScope s = this; s != null; s = s.parent) {
+				String mapped = s.renames.get(name);
+				if (mapped != null) return mapped;
+			}
+			return name;
+		}
+	}
+
+	private static Node.Program lowerBlockScopes(Node.Program program) {
+		if (program == null) return null;
+		int[] idGen = new int[1];
+		LexicalScope rootScope = new LexicalScope(null, true);
+		registerFunctionScopeBindings(program.body, null, null, rootScope);
+		List<Node> newBody = rewriteStmtList(program.body, rootScope, idGen);
+		return new Node.Program(newBody, program.line, program.column);
+	}
+
+	private static void registerFunctionScopeBindings(List<Node> stmts, List<String> params, String selfName,
+	                                                  LexicalScope fnScope) {
+		if (selfName != null && !selfName.isEmpty()) {
+			fnScope.renames.put(selfName, selfName);
+		}
+		if (params != null) {
+			for (String p : params) {
+				fnScope.renames.put(p, p);
+			}
+		}
+		if (stmts == null) return;
+		// Register direct top-level let/const, plus all hoisted var/function/class decls in this function/program
+		for (Node s : stmts) {
+			registerTopLevelLexicalDecls(s, fnScope);
+			registerHoistedDeclsRec(s, fnScope);
+		}
+	}
+
+	private static void registerTopLevelLexicalDecls(Node node, LexicalScope fnScope) {
+		if (node instanceof Node.VarDecl decl && decl.kind != Node.VarDecl.VarKind.VAR) {
+			fnScope.renames.put(decl.name, decl.name);
+		} else if (node instanceof Node.BlockStmt b && !b.isLexicalScope) {
+			for (Node s : b.statements) {
+				registerTopLevelLexicalDecls(s, fnScope);
+			}
+		}
+	}
+
+	private static void registerHoistedDeclsRec(Node node, LexicalScope fnScope) {
+		if (node == null) return;
+		if (node instanceof Node.FunctionExpr || node instanceof Node.ClassDecl) {
+			if (node instanceof Node.ClassDecl cd && cd.name != null) {
+				fnScope.renames.putIfAbsent(cd.name, cd.name);
+			}
+			return;
+		}
+		if (node instanceof Node.FunctionDecl fd) {
+			if (fd.name != null) {
+				fnScope.renames.putIfAbsent(fd.name, fd.name);
+			}
+			return;
+		}
+		if (node instanceof Node.VarDecl decl) {
+			if (decl.kind == Node.VarDecl.VarKind.VAR) {
+				fnScope.renames.putIfAbsent(decl.name, decl.name);
+			}
+			return;
+		}
+		if (node instanceof Node.ForOfStmt forOf) {
+			if (forOf.isDeclaration && forOf.declKind == Node.VarDecl.VarKind.VAR) {
+				fnScope.renames.putIfAbsent(forOf.varName, forOf.varName);
+			}
+			registerHoistedDeclsRec(forOf.body, fnScope);
+			return;
+		}
+		if (node instanceof Node.ForInStmt forIn) {
+			if (forIn.isDeclaration && forIn.declKind == Node.VarDecl.VarKind.VAR) {
+				fnScope.renames.putIfAbsent(forIn.varName, forIn.varName);
+			}
+			registerHoistedDeclsRec(forIn.body, fnScope);
+			return;
+		}
+		forEachChildStmt(node, child -> registerHoistedDeclsRec(child, fnScope));
+	}
+
+	private static void registerBlockLexicalDecls(Node node, LexicalScope blockScope, int[] idGen) {
+		if (node instanceof Node.VarDecl decl && decl.kind != Node.VarDecl.VarKind.VAR) {
+			blockScope.renames.computeIfAbsent(decl.name, k -> "$blk_" + k + "_" + (++idGen[0]));
+		} else if (node instanceof Node.BlockStmt b && !b.isLexicalScope) {
+			for (Node s : b.statements) {
+				registerBlockLexicalDecls(s, blockScope, idGen);
+			}
+		}
+	}
+
+	private static List<Node> rewriteStmtList(List<Node> stmts, LexicalScope scope, int[] idGen) {
+		List<Node> out = new ArrayList<>(stmts.size());
+		for (Node s : stmts) {
+			out.add(rewriteNode(s, scope, idGen));
+		}
+		return out;
+	}
+
+	private static Node.BlockStmt rewriteFunctionBody(Node.BlockStmt body, List<String> params, String selfName,
+	                                                  LexicalScope parentScope, int[] idGen) {
+		if (body == null) return null;
+		LexicalScope fnScope = new LexicalScope(parentScope, true);
+		registerFunctionScopeBindings(body.statements, params, selfName, fnScope);
+		List<Node> newStmts = rewriteStmtList(body.statements, fnScope, idGen);
+		return new Node.BlockStmt(newStmts, body.isLexicalScope, body.line, body.column);
+	}
+
+	private static Node rewriteNode(Node node, LexicalScope scope, int[] idGen) {
+		if (node == null) return null;
+
+		if (node instanceof Node.IdentifierExpr ident) {
+			String resolved = scope.resolve(ident.name);
+			return resolved.equals(ident.name) ? ident : new Node.IdentifierExpr(resolved, ident.line, ident.column);
+		}
+		if (node instanceof Node.LiteralExpr || node instanceof Node.RegExpLiteral
+		    || node instanceof Node.SuperExpr || node instanceof Node.BreakStmt
+		    || node instanceof Node.ContinueStmt || node instanceof Node.ImportDecl) {
+			return node;
+		}
+		if (node instanceof Node.VarDecl decl) {
+			String targetName = (decl.kind == Node.VarDecl.VarKind.VAR)
+			 ? decl.name
+			 : scope.resolve(decl.name);
+			Node newInit = decl.init != null ? rewriteNode(decl.init, scope, idGen) : null;
+			return new Node.VarDecl(decl.kind, targetName, newInit, decl.line, decl.column);
+		}
+		if (node instanceof Node.BlockStmt block) {
+			LexicalScope targetScope = scope;
+			if (block.isLexicalScope) {
+				targetScope = new LexicalScope(scope, false);
+				for (Node s : block.statements) {
+					registerBlockLexicalDecls(s, targetScope, idGen);
+				}
+			}
+			List<Node> newStmts = rewriteStmtList(block.statements, targetScope, idGen);
+			return new Node.BlockStmt(newStmts, block.isLexicalScope, block.line, block.column);
+		}
+		if (node instanceof Node.ForStmt forStmt) {
+			LexicalScope loopScope = scope;
+			if (hasLexicalVarDecl(forStmt.init)) {
+				loopScope = new LexicalScope(scope, false);
+				registerBlockLexicalDecls(forStmt.init, loopScope, idGen);
+			}
+			Node newInit   = forStmt.init != null ? rewriteNode(forStmt.init, loopScope, idGen) : null;
+			Node newCond   = forStmt.condition != null ? rewriteNode(forStmt.condition, loopScope, idGen) : null;
+			Node newUpdate = forStmt.update != null ? rewriteNode(forStmt.update, loopScope, idGen) : null;
+			Node newBody   = rewriteNode(forStmt.body, loopScope, idGen);
+			return new Node.ForStmt(newInit, newCond, newUpdate, newBody, forStmt.line, forStmt.column);
+		}
+		if (node instanceof Node.ForOfStmt forOf) {
+			Node newIter = rewriteNode(forOf.iterable, scope, idGen);
+			if (forOf.isDeclaration && forOf.declKind != null && forOf.declKind != Node.VarDecl.VarKind.VAR) {
+				LexicalScope loopScope = new LexicalScope(scope, false);
+				String renamed = "$blk_" + forOf.varName + "_" + (++idGen[0]);
+				loopScope.renames.put(forOf.varName, renamed);
+				Node newBody = rewriteNode(forOf.body, loopScope, idGen);
+				return new Node.ForOfStmt(renamed, true, forOf.declKind, newIter, newBody, forOf.line, forOf.column);
+			}
+			Node newBody = rewriteNode(forOf.body, scope, idGen);
+			return new Node.ForOfStmt(forOf.varName, forOf.isDeclaration, forOf.declKind, newIter, newBody, forOf.line, forOf.column);
+		}
+		if (node instanceof Node.ForInStmt forIn) {
+			Node newObj = rewriteNode(forIn.object, scope, idGen);
+			if (forIn.isDeclaration && forIn.declKind != null && forIn.declKind != Node.VarDecl.VarKind.VAR) {
+				LexicalScope loopScope = new LexicalScope(scope, false);
+				String renamed = "$blk_" + forIn.varName + "_" + (++idGen[0]);
+				loopScope.renames.put(forIn.varName, renamed);
+				Node newBody = rewriteNode(forIn.body, loopScope, idGen);
+				return new Node.ForInStmt(renamed, true, forIn.declKind, newObj, newBody, forIn.line, forIn.column);
+			}
+			Node newBody = rewriteNode(forIn.body, scope, idGen);
+			return new Node.ForInStmt(forIn.varName, forIn.isDeclaration, forIn.declKind, newObj, newBody, forIn.line, forIn.column);
+		}
+		if (node instanceof Node.SwitchStmt sw) {
+			Node newDisc = rewriteNode(sw.discriminant, scope, idGen);
+			LexicalScope switchScope = new LexicalScope(scope, false);
+			for (Node.CaseClause c : sw.cases) {
+				for (Node s : c.consequent) {
+					registerBlockLexicalDecls(s, switchScope, idGen);
+				}
+			}
+			List<Node.CaseClause> newCases = new ArrayList<>(sw.cases.size());
+			for (Node.CaseClause c : sw.cases) {
+				Node newTest = c.test != null ? rewriteNode(c.test, switchScope, idGen) : null;
+				List<Node> newCons = rewriteStmtList(c.consequent, switchScope, idGen);
+				newCases.add(new Node.CaseClause(newTest, newCons, c.line, c.column));
+			}
+			return new Node.SwitchStmt(newDisc, newCases, sw.line, sw.column);
+		}
+		if (node instanceof Node.TryStmt tr) {
+			Node.BlockStmt newTry = (Node.BlockStmt) rewriteNode(tr.tryBlock, scope, idGen);
+			Node.BlockStmt newCatch = null;
+			if (tr.catchBlock != null) {
+				LexicalScope catchScope = new LexicalScope(scope, false);
+				if (tr.catchParam != null) {
+					catchScope.renames.put(tr.catchParam, tr.catchParam);
+				}
+				for (Node s : tr.catchBlock.statements) {
+					registerBlockLexicalDecls(s, catchScope, idGen);
+				}
+				List<Node> catchStmts = rewriteStmtList(tr.catchBlock.statements, catchScope, idGen);
+				newCatch = new Node.BlockStmt(catchStmts, tr.catchBlock.isLexicalScope, tr.catchBlock.line, tr.catchBlock.column);
+			}
+			Node.BlockStmt newFinally = tr.finallyBlock != null ? (Node.BlockStmt) rewriteNode(tr.finallyBlock, scope, idGen) : null;
+			return new Node.TryStmt(newTry, tr.catchParam, newCatch, newFinally, tr.line, tr.column);
+		}
+		if (node instanceof Node.FunctionDecl fd) {
+			Node.BlockStmt newBody = rewriteFunctionBody(fd.body, fd.params, null, scope, idGen);
+			return new Node.FunctionDecl(fd.name, fd.params, newBody, fd.kind, fd.isAsync, fd.line, fd.column);
+		}
+		if (node instanceof Node.FunctionExpr fe) {
+			Node.BlockStmt newBody = rewriteFunctionBody(fe.body, fe.params, fe.name, scope, idGen);
+			return new Node.FunctionExpr(fe.name, fe.params, newBody, fe.isAsync, fe.line, fe.column);
+		}
+		if (node instanceof Node.ClassDecl cd) {
+			Node newSuper = cd.superClass != null ? rewriteNode(cd.superClass, scope, idGen) : null;
+			Node.FunctionDecl newCtor = cd.constructor != null ? (Node.FunctionDecl) rewriteNode(cd.constructor, scope, idGen) : null;
+			List<Node.FunctionDecl> newMethods = new ArrayList<>(cd.methods.size());
+			for (Node.FunctionDecl m : cd.methods) newMethods.add((Node.FunctionDecl) rewriteNode(m, scope, idGen));
+			List<Node.FunctionDecl> newStaticMethods = new ArrayList<>(cd.staticMethods.size());
+			for (Node.FunctionDecl m : cd.staticMethods) newStaticMethods.add((Node.FunctionDecl) rewriteNode(m, scope, idGen));
+			return new Node.ClassDecl(cd.name, newSuper, newCtor, newMethods, newStaticMethods, cd.line, cd.column);
+		}
+		if (node instanceof Node.ExprStmt es) {
+			return new Node.ExprStmt(rewriteNode(es.expr, scope, idGen), es.line, es.column);
+		}
+		if (node instanceof Node.IfStmt ifs) {
+			return new Node.IfStmt(
+			 rewriteNode(ifs.condition, scope, idGen),
+			 rewriteNode(ifs.thenBranch, scope, idGen),
+			 ifs.elseBranch != null ? rewriteNode(ifs.elseBranch, scope, idGen) : null,
+			 ifs.line, ifs.column
+			);
+		}
+		if (node instanceof Node.WhileStmt ws) {
+			return new Node.WhileStmt(rewriteNode(ws.condition, scope, idGen), rewriteNode(ws.body, scope, idGen), ws.line, ws.column);
+		}
+		if (node instanceof Node.DoWhileStmt dws) {
+			return new Node.DoWhileStmt(rewriteNode(dws.body, scope, idGen), rewriteNode(dws.condition, scope, idGen), dws.line, dws.column);
+		}
+		if (node instanceof Node.ReturnStmt rs) {
+			return new Node.ReturnStmt(rs.value != null ? rewriteNode(rs.value, scope, idGen) : null, rs.line, rs.column);
+		}
+		if (node instanceof Node.ThrowStmt ts) {
+			return new Node.ThrowStmt(rewriteNode(ts.expr, scope, idGen), ts.line, ts.column);
+		}
+		if (node instanceof Node.AssignExpr as) {
+			return new Node.AssignExpr(rewriteNode(as.target, scope, idGen), as.op, rewriteNode(as.value, scope, idGen), as.line, as.column);
+		}
+		if (node instanceof Node.BinaryExpr bin) {
+			return new Node.BinaryExpr(rewriteNode(bin.left, scope, idGen), bin.op, rewriteNode(bin.right, scope, idGen), bin.line, bin.column);
+		}
+		if (node instanceof Node.UnaryExpr un) {
+			return new Node.UnaryExpr(un.op, rewriteNode(un.expr, scope, idGen), un.isPrefix, un.line, un.column);
+		}
+		if (node instanceof Node.TypeOfExpr ty) {
+			return new Node.TypeOfExpr(rewriteNode(ty.expr, scope, idGen), ty.line, ty.column);
+		}
+		if (node instanceof Node.VoidExpr ve) {
+			return new Node.VoidExpr(rewriteNode(ve.expr, scope, idGen), ve.line, ve.column);
+		}
+		if (node instanceof Node.MemberAccessExpr ma) {
+			return new Node.MemberAccessExpr(rewriteNode(ma.target, scope, idGen), ma.property, ma.line, ma.column);
+		}
+		if (node instanceof Node.IndexAccessExpr ia) {
+			return new Node.IndexAccessExpr(rewriteNode(ia.target, scope, idGen), rewriteNode(ia.index, scope, idGen), ia.line, ia.column);
+		}
+		if (node instanceof Node.CallExpr ce) {
+			List<Node> newArgs = new ArrayList<>(ce.arguments.size());
+			for (Node a : ce.arguments) newArgs.add(rewriteNode(a, scope, idGen));
+			return new Node.CallExpr(rewriteNode(ce.callee, scope, idGen), newArgs, ce.line, ce.column);
+		}
+		if (node instanceof Node.NewExpr ne) {
+			List<Node> newArgs = new ArrayList<>(ne.arguments.size());
+			for (Node a : ne.arguments) newArgs.add(rewriteNode(a, scope, idGen));
+			return new Node.NewExpr(rewriteNode(ne.constructor, scope, idGen), newArgs, ne.line, ne.column);
+		}
+		if (node instanceof Node.TernaryExpr te) {
+			return new Node.TernaryExpr(rewriteNode(te.condition, scope, idGen), rewriteNode(te.thenExpr, scope, idGen), rewriteNode(te.elseExpr, scope, idGen), te.line, te.column);
+		}
+		if (node instanceof Node.ArrayLiteralExpr al) {
+			List<Node> newElems = new ArrayList<>(al.elements.size());
+			for (Node e : al.elements) newElems.add(rewriteNode(e, scope, idGen));
+			return new Node.ArrayLiteralExpr(newElems, al.line, al.column);
+		}
+		if (node instanceof Node.ObjectLiteralExpr ol) {
+			List<Node.ObjectLiteralExpr.Entry> newEntries = new ArrayList<>(ol.entries.size());
+			for (Node.ObjectLiteralExpr.Entry e : ol.entries) {
+				Node newKeyExpr = e.keyExpr() != null ? rewriteNode(e.keyExpr(), scope, idGen) : null;
+				Node newVal = rewriteNode(e.value(), scope, idGen);
+				newEntries.add(new Node.ObjectLiteralExpr.Entry(e.key(), newKeyExpr, newVal, e.kind()));
+			}
+			return new Node.ObjectLiteralExpr(newEntries, ol.line, ol.column);
+		}
+		if (node instanceof Node.AwaitExpr ae) {
+			return new Node.AwaitExpr(rewriteNode(ae.expr, scope, idGen), ae.line, ae.column);
+		}
+		if (node instanceof Node.DynamicImportExpr di) {
+			return new Node.DynamicImportExpr(rewriteNode(di.specifier, scope, idGen), di.line, di.column);
+		}
+		return node;
+	}
+
+	private static boolean hasLexicalVarDecl(Node node) {
+		if (node instanceof Node.VarDecl decl) {
+			return decl.kind != Node.VarDecl.VarKind.VAR;
+		}
+		if (node instanceof Node.BlockStmt b && !b.isLexicalScope) {
+			for (Node s : b.statements) {
+				if (hasLexicalVarDecl(s)) return true;
+			}
+		}
+		return false;
 	}
 	//endregion
 }

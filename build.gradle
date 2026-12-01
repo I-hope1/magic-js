@@ -45,6 +45,8 @@ test {
 
 tasks.withType(JavaExec).configureEach {
 	jvmArgs += [
+		'--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED',
+		'--add-exports=java.base/jdk.internal.reflect=ALL-UNNAMED',
 		'-Dfile.encoding=UTF-8',
 		'-Dsun.stdout.encoding=UTF-8',
 		'-Dsun.stderr.encoding=UTF-8'
@@ -103,6 +105,8 @@ tasks.register('soakTest', Test) {
 	useJUnitPlatform()
 	include '**/PolyMorphicSoakTest.*'
 	jvmArgs = [
+		'--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED',
+		'--add-exports=java.base/jdk.internal.reflect=ALL-UNNAMED',
 		'-Xcheck:jni',
 		'-XX:+UnlockDiagnosticVMOptions',
 		'-XX:+VerifyBeforeGC',

@@ -1,13 +1,12 @@
 package hope.magic.js.runtime;
 
-import hope.magic.runtime.Magic;
-import sun.misc.Unsafe;
+import jdk.internal.misc.Unsafe;
 
 import java.lang.reflect.Field;
 
 @SuppressWarnings("JavaExistingMethodCanBeUsed")
 public class FastAccessor {
-	private static final Unsafe UNSAFE = Magic.unsafe;
+	private static final Unsafe UNSAFE = Unsafe.getUnsafe();
 
 	private static char tc(Object value) {
 		char c;
@@ -47,7 +46,7 @@ public class FastAccessor {
 		return UNSAFE.getBoolean(target, offset);
 	}
 	public static Object getObjectDirect(long offset, Object target) {
-		return UNSAFE.getObject(target, offset);
+		return UNSAFE.getReference(target, offset);
 	}
 	// instanceof XXX xx 模式匹配的字节码会多一些
 	public static void putIntDirect(long offset, Object target, Object val) {
@@ -75,7 +74,7 @@ public class FastAccessor {
 		UNSAFE.putBoolean(target, offset, JSOps.isTruthy(val));
 	}
 	public static void putObjectDirect(long offset, Object target, Object val) {
-		UNSAFE.putObject(target, offset, val);
+		UNSAFE.putReference(target, offset, val);
 	}
 	static void setFieldDirect(Object target, Field field, Object value) throws IllegalAccessException {
 		Class<?> type = field.getType();
@@ -121,209 +120,233 @@ public class FastAccessor {
 	// ----------------------------------------------------
 	// 针对 In-Object Top 8 槽位的单层扁平方法 (内联深度为 1，直接发射单条 vmovsd 汇编指令)
 	// ----------------------------------------------------
-	public static double getSlot0Double(JSObject target) { return Double.longBitsToDouble(target.prim0); }
-	public static double getSlot1Double(JSObject target) { return Double.longBitsToDouble(target.prim1); }
-	public static double getSlot2Double(JSObject target) { return Double.longBitsToDouble(target.prim2); }
-	public static double getSlot3Double(JSObject target) { return Double.longBitsToDouble(target.prim3); }
-	public static double getSlot4Double(JSObject target) { return Double.longBitsToDouble(target.prim4); }
-	public static double getSlot5Double(JSObject target) { return Double.longBitsToDouble(target.prim5); }
-	public static double getSlot6Double(JSObject target) { return Double.longBitsToDouble(target.prim6); }
-	public static double getSlot7Double(JSObject target) { return Double.longBitsToDouble(target.prim7); }
+	public static double getSlot0Double(Object target) { return Double.longBitsToDouble(((JSObject) target).prim0); }
+	public static double getSlot1Double(Object target) { return Double.longBitsToDouble(((JSObject) target).prim1); }
+	public static double getSlot2Double(Object target) { return Double.longBitsToDouble(((JSObject) target).prim2); }
+	public static double getSlot3Double(Object target) { return Double.longBitsToDouble(((JSObject) target).prim3); }
+	public static double getSlot4Double(Object target) { return Double.longBitsToDouble(((JSObject) target).prim4); }
+	public static double getSlot5Double(Object target) { return Double.longBitsToDouble(((JSObject) target).prim5); }
+	public static double getSlot6Double(Object target) { return Double.longBitsToDouble(((JSObject) target).prim6); }
+	public static double getSlot7Double(Object target) { return Double.longBitsToDouble(((JSObject) target).prim7); }
+	public static int getSlot0DoubleAsInt(Object target) { return JSOps.toInt(Double.longBitsToDouble(((JSObject) target).prim0)); }
+	public static int getSlot1DoubleAsInt(Object target) { return JSOps.toInt(Double.longBitsToDouble(((JSObject) target).prim1)); }
+	public static int getSlot2DoubleAsInt(Object target) { return JSOps.toInt(Double.longBitsToDouble(((JSObject) target).prim2)); }
+	public static int getSlot3DoubleAsInt(Object target) { return JSOps.toInt(Double.longBitsToDouble(((JSObject) target).prim3)); }
+	public static int getSlot4DoubleAsInt(Object target) { return JSOps.toInt(Double.longBitsToDouble(((JSObject) target).prim4)); }
+	public static int getSlot5DoubleAsInt(Object target) { return JSOps.toInt(Double.longBitsToDouble(((JSObject) target).prim5)); }
+	public static int getSlot6DoubleAsInt(Object target) { return JSOps.toInt(Double.longBitsToDouble(((JSObject) target).prim6)); }
+	public static int getSlot7DoubleAsInt(Object target) { return JSOps.toInt(Double.longBitsToDouble(((JSObject) target).prim7)); }
 	// 安全性说明：如果该槽位之前存的是 Object，
 	// 第一次变 Double 时走的是 setPropDoubleFallback -> jsObj.setDoubleSlot，
 	// 在 fallback 里已经执行了 setDoubleMask 和 obj0 = null。因此在缓存命中（Fast Path）的热路径上，
 	// 直接裸写 UNSAFE.putDouble 是完全安全的。
-	public static void setSlot0Double(JSObject target, double val) { target.prim0 = Double.doubleToRawLongBits(val); }
-	public static void setSlot1Double(JSObject target, double val) { target.prim1 = Double.doubleToRawLongBits(val); }
-	public static void setSlot2Double(JSObject target, double val) { target.prim2 = Double.doubleToRawLongBits(val); }
-	public static void setSlot3Double(JSObject target, double val) { target.prim3 = Double.doubleToRawLongBits(val); }
-	public static void setSlot4Double(JSObject target, double val) { target.prim4 = Double.doubleToRawLongBits(val); }
-	public static void setSlot5Double(JSObject target, double val) { target.prim5 = Double.doubleToRawLongBits(val); }
-	public static void setSlot6Double(JSObject target, double val) { target.prim6 = Double.doubleToRawLongBits(val); }
-	public static void setSlot7Double(JSObject target, double val) { target.prim7 = Double.doubleToRawLongBits(val); }
-	public static Object getSlot0PureObject(JSObject obj) {
+	public static void setSlot0Double(Object target, double val) { ((JSObject) target).prim0 = Double.doubleToRawLongBits(val); }
+	public static void setSlot1Double(Object target, double val) { ((JSObject) target).prim1 = Double.doubleToRawLongBits(val); }
+	public static void setSlot2Double(Object target, double val) { ((JSObject) target).prim2 = Double.doubleToRawLongBits(val); }
+	public static void setSlot3Double(Object target, double val) { ((JSObject) target).prim3 = Double.doubleToRawLongBits(val); }
+	public static void setSlot4Double(Object target, double val) { ((JSObject) target).prim4 = Double.doubleToRawLongBits(val); }
+	public static void setSlot5Double(Object target, double val) { ((JSObject) target).prim5 = Double.doubleToRawLongBits(val); }
+	public static void setSlot6Double(Object target, double val) { ((JSObject) target).prim6 = Double.doubleToRawLongBits(val); }
+	public static void setSlot7Double(Object target, double val) { ((JSObject) target).prim7 = Double.doubleToRawLongBits(val); }
+	public static Object getSlot0PureObject(Object obj) {
 		Object val;
-		if ((val = obj.obj0) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
+		if ((val = ((JSObject) obj).obj0) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
 		return val;
 	}
-	public static Object getSlot1PureObject(JSObject obj) {
+	public static Object getSlot1PureObject(Object obj) {
 		Object val;
-		if ((val = obj.obj1) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
+		if ((val = ((JSObject) obj).obj1) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
 		return val;
 	}
-	public static Object getSlot2PureObject(JSObject obj) {
+	public static Object getSlot2PureObject(Object obj) {
 		Object val;
-		if ((val = obj.obj2) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
+		if ((val = ((JSObject) obj).obj2) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
 		return val;
 	}
-	public static Object getSlot3PureObject(JSObject obj) {
+	public static Object getSlot3PureObject(Object obj) {
 		Object val;
-		if ((val = obj.obj3) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
+		if ((val = ((JSObject) obj).obj3) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
 		return val;
 	}
-	public static Object getSlot4PureObject(JSObject obj) {
+	public static Object getSlot4PureObject(Object obj) {
 		Object val;
-		if ((val = obj.obj4) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
+		if ((val = ((JSObject) obj).obj4) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
 		return val;
 	}
-	public static Object getSlot5PureObject(JSObject obj) {
+	public static Object getSlot5PureObject(Object obj) {
 		Object val;
-		if ((val = obj.obj5) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
+		if ((val = ((JSObject) obj).obj5) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
 		return val;
 	}
-	public static Object getSlot6PureObject(JSObject obj) {
+	public static Object getSlot6PureObject(Object obj) {
 		Object val;
-		if ((val = obj.obj6) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
+		if ((val = ((JSObject) obj).obj6) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
 		return val;
 	}
-	public static Object getSlot7PureObject(JSObject obj) {
+	public static Object getSlot7PureObject(Object obj) {
 		Object val;
-		if ((val = obj.obj7) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
+		if ((val = ((JSObject) obj).obj7) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
 		return val;
 	}
-	public static void setSlot0PureObject(JSObject obj, Object val) { obj.obj0 = val; }
-	public static void setSlot1PureObject(JSObject obj, Object val) { obj.obj1 = val; }
-	public static void setSlot2PureObject(JSObject obj, Object val) { obj.obj2 = val; }
-	public static void setSlot3PureObject(JSObject obj, Object val) { obj.obj3 = val; }
-	public static void setSlot4PureObject(JSObject obj, Object val) { obj.obj4 = val; }
-	public static void setSlot5PureObject(JSObject obj, Object val) { obj.obj5 = val; }
-	public static void setSlot6PureObject(JSObject obj, Object val) { obj.obj6 = val; }
-	public static void setSlot7PureObject(JSObject obj, Object val) { obj.obj7 = val; }
-	public static Object getSlot0DoubleAsObject(JSObject obj) {
-		return Double.longBitsToDouble(obj.prim0);
+	public static void setSlot0PureObject(Object obj, Object val) { ((JSObject) obj).obj0 = val; }
+	public static void setSlot1PureObject(Object obj, Object val) { ((JSObject) obj).obj1 = val; }
+	public static void setSlot2PureObject(Object obj, Object val) { ((JSObject) obj).obj2 = val; }
+	public static void setSlot3PureObject(Object obj, Object val) { ((JSObject) obj).obj3 = val; }
+	public static void setSlot4PureObject(Object obj, Object val) { ((JSObject) obj).obj4 = val; }
+	public static void setSlot5PureObject(Object obj, Object val) { ((JSObject) obj).obj5 = val; }
+	public static void setSlot6PureObject(Object obj, Object val) { ((JSObject) obj).obj6 = val; }
+	public static void setSlot7PureObject(Object obj, Object val) { ((JSObject) obj).obj7 = val; }
+	public static Object getSlot0DoubleAsObject(Object obj) {
+		return Double.longBitsToDouble(((JSObject) obj).prim0);
 	}
-	public static Object getSlot1DoubleAsObject(JSObject obj) {
-		return Double.longBitsToDouble(obj.prim1);
+	public static Object getSlot1DoubleAsObject(Object obj) {
+		return Double.longBitsToDouble(((JSObject) obj).prim1);
 	}
-	public static Object getSlot2DoubleAsObject(JSObject obj) {
-		return Double.longBitsToDouble(obj.prim2);
+	public static Object getSlot2DoubleAsObject(Object obj) {
+		return Double.longBitsToDouble(((JSObject) obj).prim2);
 	}
-	public static Object getSlot3DoubleAsObject(JSObject obj) {
-		return Double.longBitsToDouble(obj.prim3);
+	public static Object getSlot3DoubleAsObject(Object obj) {
+		return Double.longBitsToDouble(((JSObject) obj).prim3);
 	}
-	public static Object getSlot4DoubleAsObject(JSObject obj) {
-		return Double.longBitsToDouble(obj.prim4);
+	public static Object getSlot4DoubleAsObject(Object obj) {
+		return Double.longBitsToDouble(((JSObject) obj).prim4);
 	}
-	public static Object getSlot5DoubleAsObject(JSObject obj) {
-		return Double.longBitsToDouble(obj.prim5);
+	public static Object getSlot5DoubleAsObject(Object obj) {
+		return Double.longBitsToDouble(((JSObject) obj).prim5);
 	}
-	public static Object getSlot6DoubleAsObject(JSObject obj) {
-		return Double.longBitsToDouble(obj.prim6);
+	public static Object getSlot6DoubleAsObject(Object obj) {
+		return Double.longBitsToDouble(((JSObject) obj).prim6);
 	}
-	public static Object getSlot7DoubleAsObject(JSObject obj) {
-		return Double.longBitsToDouble(obj.prim7);
+	public static Object getSlot7DoubleAsObject(Object obj) {
+		return Double.longBitsToDouble(((JSObject) obj).prim7);
 	}
-	public static void setSlot0DoubleAsObject(JSObject target, Object val) {
-		target.prim0 = Double.doubleToRawLongBits(JSOps.toDouble(val));
+	public static void setSlot0DoubleAsObject(Object target, Object val) {
+		((JSObject) target).prim0 = Double.doubleToRawLongBits(JSOps.toDouble(val));
 	}
-	public static void setSlot1DoubleAsObject(JSObject target, Object val) {
-		target.prim1 = Double.doubleToRawLongBits(JSOps.toDouble(val));
+	public static void setSlot1DoubleAsObject(Object target, Object val) {
+		((JSObject) target).prim1 = Double.doubleToRawLongBits(JSOps.toDouble(val));
 	}
-	public static void setSlot2DoubleAsObject(JSObject target, Object val) {
-		target.prim2 = Double.doubleToRawLongBits(JSOps.toDouble(val));
+	public static void setSlot2DoubleAsObject(Object target, Object val) {
+		((JSObject) target).prim2 = Double.doubleToRawLongBits(JSOps.toDouble(val));
 	}
-	public static void setSlot3DoubleAsObject(JSObject target, Object val) {
-		target.prim3 = Double.doubleToRawLongBits(JSOps.toDouble(val));
+	public static void setSlot3DoubleAsObject(Object target, Object val) {
+		((JSObject) target).prim3 = Double.doubleToRawLongBits(JSOps.toDouble(val));
 	}
-	public static void setSlot4DoubleAsObject(JSObject target, Object val) {
-		target.prim4 = Double.doubleToRawLongBits(JSOps.toDouble(val));
+	public static void setSlot4DoubleAsObject(Object target, Object val) {
+		((JSObject) target).prim4 = Double.doubleToRawLongBits(JSOps.toDouble(val));
 	}
-	public static void setSlot5DoubleAsObject(JSObject target, Object val) {
-		target.prim5 = Double.doubleToRawLongBits(JSOps.toDouble(val));
+	public static void setSlot5DoubleAsObject(Object target, Object val) {
+		((JSObject) target).prim5 = Double.doubleToRawLongBits(JSOps.toDouble(val));
 	}
-	public static void setSlot6DoubleAsObject(JSObject target, Object val) {
-		target.prim6 = Double.doubleToRawLongBits(JSOps.toDouble(val));
+	public static void setSlot6DoubleAsObject(Object target, Object val) {
+		((JSObject) target).prim6 = Double.doubleToRawLongBits(JSOps.toDouble(val));
 	}
-	public static void setSlot7DoubleAsObject(JSObject target, Object val) {
-		target.prim7 = Double.doubleToRawLongBits(JSOps.toDouble(val));
+	public static void setSlot7DoubleAsObject(Object target, Object val) {
+		((JSObject) target).prim7 = Double.doubleToRawLongBits(JSOps.toDouble(val));
 	}
 	private static Object boxDoubleBits(long bits) {
 		return Double.longBitsToDouble(bits); // Double.valueOf(Double.longBitsToDouble(bits))
 	}
-	public static Object getSlot0Object(JSObject obj) {
-		if (((int) obj.doubleFieldMask & 1) != 0) return boxDoubleBits(obj.prim0);
+	public static Object getSlot0Object(Object obj) {
+		JSObject o = (JSObject) obj;
+		if (((int) o.doubleFieldMask & 1) != 0) return boxDoubleBits(o.prim0);
 		Object val;
-		if ((val = obj.obj0) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
+		if ((val = o.obj0) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
 		return val;
 	}
-	public static Object getSlot1Object(JSObject obj) {
-		if (((int) obj.doubleFieldMask & 2) != 0) return boxDoubleBits(obj.prim1);
+	public static Object getSlot1Object(Object obj) {
+		JSObject o = (JSObject) obj;
+		if (((int) o.doubleFieldMask & 2) != 0) return boxDoubleBits(o.prim1);
 		Object val;
-		if ((val = obj.obj1) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
+		if ((val = o.obj1) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
 		return val;
 	}
-	public static Object getSlot2Object(JSObject obj) {
-		if (((int) obj.doubleFieldMask & 4) != 0) return boxDoubleBits(obj.prim2);
+	public static Object getSlot2Object(Object obj) {
+		JSObject o = (JSObject) obj;
+		if (((int) o.doubleFieldMask & 4) != 0) return boxDoubleBits(o.prim2);
 		Object val;
-		if ((val = obj.obj2) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
+		if ((val = o.obj2) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
 		return val;
 	}
-	public static Object getSlot3Object(JSObject obj) {
-		if (((int) obj.doubleFieldMask & 8) != 0) return boxDoubleBits(obj.prim3);
+	public static Object getSlot3Object(Object obj) {
+		JSObject o = (JSObject) obj;
+		if (((int) o.doubleFieldMask & 8) != 0) return boxDoubleBits(o.prim3);
 		Object val;
-		if ((val = obj.obj3) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
+		if ((val = o.obj3) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
 		return val;
 	}
-	public static Object getSlot4Object(JSObject obj) {
-		if (((int) obj.doubleFieldMask & 16) != 0) return boxDoubleBits(obj.prim4);
+	public static Object getSlot4Object(Object obj) {
+		JSObject o = (JSObject) obj;
+		if (((int) o.doubleFieldMask & 16) != 0) return boxDoubleBits(o.prim4);
 		Object val;
-		if ((val = obj.obj4) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
+		if ((val = o.obj4) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
 		return val;
 	}
-	public static Object getSlot5Object(JSObject obj) {
-		if (((int) obj.doubleFieldMask & 32) != 0) return boxDoubleBits(obj.prim5);
+	public static Object getSlot5Object(Object obj) {
+		JSObject o = (JSObject) obj;
+		if (((int) o.doubleFieldMask & 32) != 0) return boxDoubleBits(o.prim5);
 		Object val;
-		if ((val = obj.obj5) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
+		if ((val = o.obj5) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
 		return val;
 	}
-	public static Object getSlot6Object(JSObject obj) {
-		if (((int) obj.doubleFieldMask & 64) != 0) return boxDoubleBits(obj.prim6);
+	public static Object getSlot6Object(Object obj) {
+		JSObject o = (JSObject) obj;
+		if (((int) o.doubleFieldMask & 64) != 0) return boxDoubleBits(o.prim6);
 		Object val;
-		if ((val = obj.obj6) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
+		if ((val = o.obj6) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
 		return val;
 	}
-	public static Object getSlot7Object(JSObject obj) {
-		if (((int) obj.doubleFieldMask & 128) != 0) return boxDoubleBits(obj.prim7);
+	public static Object getSlot7Object(Object obj) {
+		JSObject o = (JSObject) obj;
+		if (((int) o.doubleFieldMask & 128) != 0) return boxDoubleBits(o.prim7);
 		Object val;
-		if ((val = obj.obj7) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
+		if ((val = o.obj7) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
 		return val;
 	}
-	public static void setSlot0Object(JSObject target, Object val) {
-		target.doubleFieldMask &= ~1L;
-		target.obj0 = val;
+	public static void setSlot0Object(Object target, Object val) {
+		JSObject o = (JSObject) target;
+		o.doubleFieldMask &= ~1L;
+		o.obj0 = val;
 	}
-	public static void setSlot1Object(JSObject target, Object val) {
-		target.doubleFieldMask &= ~2L;
-		target.obj1 = val;
+	public static void setSlot1Object(Object target, Object val) {
+		JSObject o = (JSObject) target;
+		o.doubleFieldMask &= ~2L;
+		o.obj1 = val;
 	}
-	public static void setSlot2Object(JSObject target, Object val) {
-		target.doubleFieldMask &= ~4L;
-		target.obj2 = val;
+	public static void setSlot2Object(Object target, Object val) {
+		JSObject o = (JSObject) target;
+		o.doubleFieldMask &= ~4L;
+		o.obj2 = val;
 	}
-	public static void setSlot3Object(JSObject target, Object val) {
-		target.doubleFieldMask &= ~8L;
-		target.obj3 = val;
+	public static void setSlot3Object(Object target, Object val) {
+		JSObject o = (JSObject) target;
+		o.doubleFieldMask &= ~8L;
+		o.obj3 = val;
 	}
-	public static void setSlot4Object(JSObject target, Object val) {
-		target.doubleFieldMask &= ~16L;
-		target.obj4 = val;
+	public static void setSlot4Object(Object target, Object val) {
+		JSObject o = (JSObject) target;
+		o.doubleFieldMask &= ~16L;
+		o.obj4 = val;
 	}
-	public static void setSlot5Object(JSObject target, Object val) {
-		target.doubleFieldMask &= ~32L;
-		target.obj5 = val;
+	public static void setSlot5Object(Object target, Object val) {
+		JSObject o = (JSObject) target;
+		o.doubleFieldMask &= ~32L;
+		o.obj5 = val;
 	}
-	public static void setSlot6Object(JSObject target, Object val) {
-		target.doubleFieldMask &= ~64L;
-		target.obj6 = val;
+	public static void setSlot6Object(Object target, Object val) {
+		JSObject o = (JSObject) target;
+		o.doubleFieldMask &= ~64L;
+		o.obj6 = val;
 	}
-	public static void setSlot7Object(JSObject target, Object val) {
-		target.doubleFieldMask &= ~128L;
-		target.obj7 = val;
+	public static void setSlot7Object(Object target, Object val) {
+		JSObject o = (JSObject) target;
+		o.doubleFieldMask &= ~128L;
+		o.obj7 = val;
 	}
 	public static int getJSObjSlotAsInt(int slot, Object target) {
 		JSObject obj = (JSObject) target;
 		if (obj.isDoubleSlot(slot)) {
-			return (int) obj.getDoubleSlot(slot); // 单条机器指令直转，0 堆分配！
+			return JSOps.toInt(obj.getDoubleSlot(slot));
 		}
 		return JSOps.toInt(obj.getSlot(slot));
 	}
@@ -354,7 +377,7 @@ public class FastAccessor {
 	public static int getBooleanAsIntPrim(long offset,
 	                                      Object target) { return UNSAFE.getByte(target, offset); }
 	public static int getObjectAsIntPrim(long offset,
-	                                     Object target) { return JSOps.toInt(UNSAFE.getObject(target, offset)); }
+	                                     Object target) { return JSOps.toInt(UNSAFE.getReference(target, offset)); }
 	public static double getDoubleDirectPrim(long offset, Object target) { return UNSAFE.getDouble(target, offset); }
 	public static double getIntAsDoublePrim(long offset, Object target) { return (double) UNSAFE.getInt(target, offset); }
 	public static double getLongAsDoublePrim(long offset,
@@ -371,7 +394,7 @@ public class FastAccessor {
 	public static double getBooleanAsDoublePrim(long offset,
 	                                            Object target) { return (double) UNSAFE.getByte(target, offset); }
 	public static double getObjectAsDoublePrim(long offset,
-	                                           Object target) { return JSOps.toDouble(UNSAFE.getObject(target, offset)); }
+	                                           Object target) { return JSOps.toDouble(UNSAFE.getReference(target, offset)); }
 	public static long getLongDirectPrim(long offset, Object target) { return UNSAFE.getLong(target, offset); }
 	public static long getIntAsLongPrim(long offset, Object target) { return (long) UNSAFE.getInt(target, offset); }
 	public static long getDoubleAsLongPrim(long offset, Object target) { return (long) UNSAFE.getDouble(target, offset); }
@@ -383,5 +406,5 @@ public class FastAccessor {
 	public static long getBooleanAsLongPrim(long offset,
 	                                        Object target) { return (long) UNSAFE.getByte(target, offset); }
 	public static long getObjectAsLongPrim(long offset,
-	                                       Object target) { return JSOps.toLong(UNSAFE.getObject(target, offset)); }
+	                                       Object target) { return JSOps.toLong(UNSAFE.getReference(target, offset)); }
 }

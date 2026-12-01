@@ -7,6 +7,7 @@ import hope.magic.js.module.JSModuleManager.RequireFunction;
 import hope.magic.js.parser.*;
 import hope.magic.runtime.Magic;
 
+import java.lang.invoke.SwitchPoint;
 import java.lang.reflect.Array;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
@@ -51,7 +52,9 @@ public class JSContext {
 
 	private static final Object NULL_VALUE = new Object();
 
-	public volatile Object[]            globalSlots        = new Object[INITIAL_GLOBAL_SLOTS_CAPACITY];
+	public volatile Object[]      globalSlots            = new Object[INITIAL_GLOBAL_SLOTS_CAPACITY];
+	private volatile SwitchPoint[] globalSlotSwitchPoints = new SwitchPoint[INITIAL_GLOBAL_SLOTS_CAPACITY];
+	private volatile boolean[]     globalSlotMutable      = new boolean[INITIAL_GLOBAL_SLOTS_CAPACITY];
 	// 架构优化说明：
 	// 原 globals 采用 ConcurrentHashMap<String, Object> 作为实例字段，
 	// 导致每个 JSContext 实例化时均需要分配包含并发分段/计数器单元的重型哈希表，增加了堆分配与 GC 压力。
@@ -278,7 +281,7 @@ public class JSContext {
 				case OP_SQRT -> Math.sqrt(a0);
 				case OP_FLOOR -> Math.floor(a0);
 				case OP_CEIL -> Math.ceil(a0);
-				case OP_ROUND -> (double) Math.round(a0);
+				case OP_ROUND -> JSOps.mathRound(a0);
 				case OP_SIN -> Math.sin(a0);
 				case OP_COS -> Math.cos(a0);
 				case OP_TAN -> Math.tan(a0);
@@ -4401,6 +4404,7 @@ public class JSContext {
 		if (val != null) {
 			ensureGlobalSlotCapacity(slot);
 			globalSlots[slot] = val;
+			invalidateSlotSwitchPoint(slot, false);
 			return val;
 		}
 
@@ -4442,6 +4446,7 @@ public class JSContext {
 					if (slot >= 0) {
 						ensureGlobalSlotCapacity(slot);
 						globalSlots[slot] = c;
+						invalidateSlotSwitchPoint(slot, false);
 					}
 					return c;
 				} catch (ClassNotFoundException ignored) {
@@ -4458,6 +4463,7 @@ public class JSContext {
 			if (slot >= 0) {
 				ensureGlobalSlotCapacity(slot);
 				globalSlots[slot] = c;
+				invalidateSlotSwitchPoint(slot, false);
 			}
 			return c;
 		} catch (ClassNotFoundException ignored) {
@@ -4473,7 +4479,40 @@ public class JSContext {
 
 	private synchronized void ensureGlobalSlotCapacity(int slot) {
 		if (slot >= globalSlots.length) {
-			globalSlots = Arrays.copyOf(globalSlots, Math.max(globalSlots.length * 2, slot + 1));
+			int newLen = Math.max(globalSlots.length * 2, slot + 1);
+			globalSlots = Arrays.copyOf(globalSlots, newLen);
+			globalSlotSwitchPoints = Arrays.copyOf(globalSlotSwitchPoints, newLen);
+			globalSlotMutable = Arrays.copyOf(globalSlotMutable, newLen);
+		}
+	}
+
+	public boolean isSlotMutable(int slot) {
+		boolean[] m = this.globalSlotMutable;
+		return slot >= 0 && slot < m.length && m[slot];
+	}
+
+	public synchronized SwitchPoint getStableSlotSwitchPoint(int slot) {
+		if (slot < 0 || slot >= globalSlots.length || globalSlots[slot] == null || globalSlotMutable[slot]) {
+			return null;
+		}
+		SwitchPoint sp = globalSlotSwitchPoints[slot];
+		if (sp == null || sp.hasBeenInvalidated()) {
+			sp = new SwitchPoint();
+			globalSlotSwitchPoints[slot] = sp;
+		}
+		return sp;
+	}
+
+	private synchronized void invalidateSlotSwitchPoint(int slot, boolean markMutableIfObserved) {
+		if (slot >= 0 && slot < globalSlotSwitchPoints.length) {
+			SwitchPoint sp = globalSlotSwitchPoints[slot];
+			if (sp != null && !sp.hasBeenInvalidated()) {
+				if (markMutableIfObserved) {
+					globalSlotMutable[slot] = true;
+				}
+				globalSlotSwitchPoints[slot] = null;
+				SwitchPoint.invalidateAll(new SwitchPoint[]{ sp });
+			}
 		}
 	}
 
@@ -4485,6 +4524,10 @@ public class JSContext {
 		int slot = getGlobalSlot(name);
 		ensureGlobalSlotCapacity(slot);
 		globalSlots[slot] = value == null ? NULL_VALUE : value;
+		invalidateSlotSwitchPoint(slot, true);
+		if (BuiltinProtector.isProtectedGlobalSlot(slot)) {
+			BuiltinProtector.invalidateGlobalSlot(slot);
+		}
 	}
 
 	public Object get(String name) {
@@ -4504,6 +4547,7 @@ public class JSContext {
 			if (slot >= 0) {
 				ensureGlobalSlotCapacity(slot);
 				globalSlots[slot] = val;
+				invalidateSlotSwitchPoint(slot, false);
 			}
 			return val;
 		}
@@ -4546,6 +4590,7 @@ public class JSContext {
 	public synchronized final void setSlot(int slot, Object value) {
 		ensureGlobalSlotCapacity(slot);
 		globalSlots[slot] = value == null ? NULL_VALUE : value;
+		invalidateSlotSwitchPoint(slot, true);
 		if (BuiltinProtector.isProtectedGlobalSlot(slot)) {
 			BuiltinProtector.invalidateGlobalSlot(slot);
 		}

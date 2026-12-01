@@ -146,6 +146,10 @@ public class JSIndexOps {
 
 	public static Object getIndex(Object target, int index) {
 		if (target instanceof JSArray jsArr) return jsArr.getElement(index);
+		return getIndexIntSlow(target, index);
+	}
+
+	private static Object getIndexIntSlow(Object target, int index) {
 		if (target instanceof Object[] a) {
 			return (index >= 0 && index < a.length) ? a[index] : JSUndefined.INSTANCE;
 		}
@@ -177,6 +181,10 @@ public class JSIndexOps {
 			jsArr.setElement(index, value);
 			return;
 		}
+		setIndexIntSlow(target, index, value);
+	}
+
+	private static void setIndexIntSlow(Object target, int index, Object value) {
 		if (target instanceof Object[] a) {
 			if (index >= 0 && index < a.length) a[index] = value;
 			return;
@@ -207,6 +215,19 @@ public class JSIndexOps {
 
 	public static Object getIndex(Object target, Object index) {
 		if (target == null || target == JSUndefined.INSTANCE) return JSUndefined.INSTANCE;
+		if (target instanceof JSArray jsArr) {
+			if (index instanceof Integer i) return jsArr.getElement(i.intValue());
+			if (index instanceof Double d) {
+				double val = d;
+				if (val >= 0 && val <= Integer.MAX_VALUE && val == (int) val) {
+					return jsArr.getElement((int) val);
+				}
+			}
+		}
+		return getIndexSlow(target, index);
+	}
+
+	private static Object getIndexSlow(Object target, Object index) {
 		if (index instanceof Integer i) {
 			return getIndex(target, i.intValue());
 		}
@@ -265,6 +286,23 @@ public class JSIndexOps {
 
 	public static void setIndex(Object target, Object index, Object value) {
 		if (target == null || target == JSUndefined.INSTANCE) return;
+		if (target instanceof JSArray jsArr) {
+			if (index instanceof Integer i) {
+				jsArr.setElement(i.intValue(), value);
+				return;
+			}
+			if (index instanceof Double d) {
+				double val = d;
+				if (val >= 0 && val <= Integer.MAX_VALUE && val == (int) val) {
+					jsArr.setElement((int) val, value);
+					return;
+				}
+			}
+		}
+		setIndexSlow(target, index, value);
+	}
+
+	private static void setIndexSlow(Object target, Object index, Object value) {
 		if (index instanceof Integer i) {
 			setIndex(target, i.intValue(), value);
 			return;
@@ -344,6 +382,65 @@ public class JSIndexOps {
 			return jsArr.get(sym);
 		}
 		return jsArr.get(toPropertyKey(index));
+	}
+
+	/**
+	 * 无装箱 double 键读取 JSArray 元素；非 JSArray 时回退通用 getIndex。
+	 */
+	public static Object getIndexWithDoubleKey(Object target, double val) {
+		if (target instanceof JSArray jsArr) {
+			if (val >= 0 && val <= Integer.MAX_VALUE && val == (int) val) {
+				int idx = (int) val;
+				return (idx < jsArr.length()) ? jsArr.getElement(idx) : jsArr.get(fastIntToString(idx));
+			}
+			if (val >= 0 && val <= JSArray.MAX_ARRAY_INDEX && val == Math.floor(val)) {
+				return jsArr.getElement((long) val);
+			}
+			return jsArr.get(toPropertyKey(Double.valueOf(val)));
+		}
+		return JSLinker.getIndex(target, Double.valueOf(val));
+	}
+
+	/**
+	 * 无装箱 double 值写入集合/数组元素；不满足 fast-path 时回退通用 setIndex。
+	 */
+	public static void setIndexWithDoubleValue(Object target, Object index, double value) {
+		if (target instanceof JSArray jsArr) {
+			if (index instanceof Integer i) {
+				jsArr.setElementDouble(i.intValue(), value);
+				return;
+			}
+			if (index instanceof Double d) {
+				double val = d.doubleValue();
+				if (val >= 0 && val <= Integer.MAX_VALUE && val == (int) val) {
+					jsArr.setElementDouble((int) val, value);
+					return;
+				}
+			}
+		}
+		JSLinker.setIndex(target, index, Double.valueOf(value));
+	}
+
+	/**
+	 * 已知 int 下标的无装箱 double 值写入。
+	 */
+	public static void setIndexIntWithDoubleValue(Object target, int idx, double value) {
+		if (target instanceof JSArray jsArr) {
+			jsArr.setElementDouble(idx, value);
+			return;
+		}
+		JSLinker.setIndex(target, idx, Double.valueOf(value));
+	}
+
+	/**
+	 * double 类型下标 + double 类型值的无装箱写入。
+	 */
+	public static void setIndexDoubleKeyDoubleVal(Object target, double key, double value) {
+		if (target instanceof JSArray jsArr && key >= 0 && key <= Integer.MAX_VALUE && key == (int) key) {
+			jsArr.setElementDouble((int) key, value);
+			return;
+		}
+		JSLinker.setIndex(target, Double.valueOf(key), Double.valueOf(value));
 	}
 
 	public static Object getIndexList(Object target, Object index) {

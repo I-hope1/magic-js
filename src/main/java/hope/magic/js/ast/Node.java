@@ -73,11 +73,19 @@ public abstract class Node {
 	}
 
 	public static class VarDecl extends Node {
+		public enum VarKind { VAR, LET, CONST }
+
+		public final VarKind kind;
 		public final String name;
 		public final Node init; // can be null
 
 		public VarDecl(String name, Node init, int line, int column) {
+			this(VarKind.VAR, name, init, line, column);
+		}
+
+		public VarDecl(VarKind kind, String name, Node init, int line, int column) {
 			super(line, column);
+			this.kind = kind != null ? kind : VarKind.VAR;
 			this.name = name;
 			this.init = init;
 		}
@@ -90,10 +98,16 @@ public abstract class Node {
 
 	public static class BlockStmt extends Node {
 		public final List<Node> statements;
+		public final boolean isLexicalScope;
 
 		public BlockStmt(List<Node> statements, int line, int column) {
+			this(statements, true, line, column);
+		}
+
+		public BlockStmt(List<Node> statements, boolean isLexicalScope, int line, int column) {
 			super(line, column);
 			this.statements = statements;
+			this.isLexicalScope = isLexicalScope;
 		}
 
 		@Override
@@ -159,13 +173,19 @@ public abstract class Node {
 	public static class ForOfStmt extends Node {
 		public final String varName;
 		public final boolean isDeclaration;
+		public final VarDecl.VarKind declKind;
 		public final Node iterable;
 		public final Node body;
 
 		public ForOfStmt(String varName, boolean isDeclaration, Node iterable, Node body, int line, int column) {
+			this(varName, isDeclaration, isDeclaration ? VarDecl.VarKind.VAR : null, iterable, body, line, column);
+		}
+
+		public ForOfStmt(String varName, boolean isDeclaration, VarDecl.VarKind declKind, Node iterable, Node body, int line, int column) {
 			super(line, column);
 			this.varName = varName;
 			this.isDeclaration = isDeclaration;
+			this.declKind = isDeclaration ? (declKind != null ? declKind : VarDecl.VarKind.VAR) : null;
 			this.iterable = iterable;
 			this.body = body;
 		}
@@ -179,13 +199,19 @@ public abstract class Node {
 	public static class ForInStmt extends Node {
 		public final String varName;
 		public final boolean isDeclaration;
+		public final VarDecl.VarKind declKind;
 		public final Node object;
 		public final Node body;
 
 		public ForInStmt(String varName, boolean isDeclaration, Node object, Node body, int line, int column) {
+			this(varName, isDeclaration, isDeclaration ? VarDecl.VarKind.VAR : null, object, body, line, column);
+		}
+
+		public ForInStmt(String varName, boolean isDeclaration, VarDecl.VarKind declKind, Node object, Node body, int line, int column) {
 			super(line, column);
 			this.varName = varName;
 			this.isDeclaration = isDeclaration;
+			this.declKind = isDeclaration ? (declKind != null ? declKind : VarDecl.VarKind.VAR) : null;
 			this.object = object;
 			this.body = body;
 		}

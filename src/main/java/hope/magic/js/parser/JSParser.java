@@ -108,7 +108,7 @@ public class JSParser {
 					match(TokenType.SEMICOLON);
 					List<Node> stmts = new ArrayList<>();
 					pattern.desugar(right, false, stmts, t.line, t.column);
-					return new Node.BlockStmt(stmts, t.line, t.column);
+					return new Node.BlockStmt(stmts, false, t.line, t.column);
 				}
 			} catch (Exception ignored) {
 			}
@@ -126,7 +126,7 @@ public class JSParser {
 					match(TokenType.SEMICOLON);
 					List<Node> stmts = new ArrayList<>();
 					pattern.desugar(right, false, stmts, t.line, t.column);
-					return new Node.BlockStmt(stmts, t.line, t.column);
+					return new Node.BlockStmt(stmts, false, t.line, t.column);
 				}
 			} catch (Exception ignored) {
 			}
@@ -141,6 +141,8 @@ public class JSParser {
 
 	private Node parseVarDecl() {
 		Token kw = advance();
+		Node.VarDecl.VarKind varKind = kw.type == TokenType.LET ? Node.VarDecl.VarKind.LET
+		 : (kw.type == TokenType.CONST ? Node.VarDecl.VarKind.CONST : Node.VarDecl.VarKind.VAR);
 		List<Node> stmts = new ArrayList<>();
 
 		do {
@@ -148,19 +150,27 @@ public class JSParser {
 				ObjectPattern pattern = parseObjectPattern();
 				consume(TokenType.ASSIGN, "Expected '=' in destructuring declaration");
 				Node init = parseExpression();
+				int startIdx = stmts.size();
 				pattern.desugar(init, true, stmts, kw.line, kw.column);
+				if (varKind != Node.VarDecl.VarKind.VAR) {
+					applyVarKind(stmts, startIdx, varKind);
+				}
 			} else if (check(TokenType.LBRACKET)) {
 				ArrayPattern pattern = parseArrayPattern();
 				consume(TokenType.ASSIGN, "Expected '=' in destructuring declaration");
 				Node init = parseExpression();
+				int startIdx = stmts.size();
 				pattern.desugar(init, true, stmts, kw.line, kw.column);
+				if (varKind != Node.VarDecl.VarKind.VAR) {
+					applyVarKind(stmts, startIdx, varKind);
+				}
 			} else {
 				Token id = consume(TokenType.IDENTIFIER, "Expected identifier after " + kw.text);
 				Node init = null;
 				if (match(TokenType.ASSIGN)) {
 					init = parseExpression();
 				}
-				stmts.add(new Node.VarDecl(id.text, init, kw.line, kw.column));
+				stmts.add(new Node.VarDecl(varKind, id.text, init, kw.line, kw.column));
 			}
 		} while (match(TokenType.COMMA));
 
@@ -168,7 +178,16 @@ public class JSParser {
 		if (stmts.size() == 1) {
 			return stmts.get(0);
 		}
-		return new Node.BlockStmt(stmts, kw.line, kw.column);
+		return new Node.BlockStmt(stmts, false, kw.line, kw.column);
+	}
+
+	private static void applyVarKind(List<Node> stmts, int startIdx, Node.VarDecl.VarKind kind) {
+		for (int i = startIdx; i < stmts.size(); i++) {
+			if (stmts.get(i) instanceof Node.VarDecl vd) {
+				Node.VarDecl.VarKind effective = vd.name.startsWith("$d_tmp_") ? Node.VarDecl.VarKind.LET : kind;
+				stmts.set(i, new Node.VarDecl(effective, vd.name, vd.init, vd.line, vd.column));
+			}
+		}
 	}
 
 	private Node parseFunctionDecl(boolean isAsync) {
@@ -460,19 +479,27 @@ public class JSParser {
 
 		// Check for "for (var/let/const x of/in iterable/object)" or "for (x of/in iterable/object)"
 		int saveCursor = cursor;
-		boolean isDecl = match(TokenType.VAR) || match(TokenType.LET) || match(TokenType.CONST);
+		Node.VarDecl.VarKind declKind = null;
+		if (match(TokenType.VAR)) {
+			declKind = Node.VarDecl.VarKind.VAR;
+		} else if (match(TokenType.LET)) {
+			declKind = Node.VarDecl.VarKind.LET;
+		} else if (match(TokenType.CONST)) {
+			declKind = Node.VarDecl.VarKind.CONST;
+		}
+		boolean isDecl = (declKind != null);
 		if (check(TokenType.IDENTIFIER)) {
 			Token varId = advance();
 			if (match(TokenType.OF)) {
 				Node iterable = parseExpression();
 				consume(TokenType.RPAREN, "Expected ')' after for-of expression");
 				Node body = parseStatement();
-				return new Node.ForOfStmt(varId.text, isDecl, iterable, body, kw.line, kw.column);
+				return new Node.ForOfStmt(varId.text, isDecl, declKind, iterable, body, kw.line, kw.column);
 			} else if (match(TokenType.IN)) {
 				Node object = parseExpression();
 				consume(TokenType.RPAREN, "Expected ')' after for-in expression");
 				Node body = parseStatement();
-				return new Node.ForInStmt(varId.text, isDecl, object, body, kw.line, kw.column);
+				return new Node.ForInStmt(varId.text, isDecl, declKind, object, body, kw.line, kw.column);
 			}
 		} else if (check(TokenType.LBRACKET) || check(TokenType.LBRACE)) {
 			DestructuringPattern pattern = check(TokenType.LBRACKET) ? parseArrayPattern() : parseObjectPattern();
@@ -483,14 +510,17 @@ public class JSParser {
 				String loopVar = "$d_forof_" + TEMP_VAR_GEN.getAndIncrement();
 				List<Node> unpackStmts = new ArrayList<>();
 				pattern.desugar(new Node.IdentifierExpr(loopVar, kw.line, kw.column), isDecl, unpackStmts, kw.line, kw.column);
+				if (declKind != null && declKind != Node.VarDecl.VarKind.VAR) {
+					applyVarKind(unpackStmts, 0, declKind);
+				}
 				List<Node> fullBodyStmts = new ArrayList<>(unpackStmts);
 				if (body instanceof Node.BlockStmt bs) {
 					fullBodyStmts.addAll(bs.statements);
 				} else {
 					fullBodyStmts.add(body);
 				}
-				Node newBody = new Node.BlockStmt(fullBodyStmts, body.line, body.column);
-				return new Node.ForOfStmt(loopVar, true, iterable, newBody, kw.line, kw.column);
+				Node newBody = new Node.BlockStmt(fullBodyStmts, declKind != null && declKind != Node.VarDecl.VarKind.VAR, body.line, body.column);
+				return new Node.ForOfStmt(loopVar, true, declKind, iterable, newBody, kw.line, kw.column);
 			} else if (match(TokenType.IN)) {
 				Node object = parseExpression();
 				consume(TokenType.RPAREN, "Expected ')' after for-in expression");
@@ -498,14 +528,17 @@ public class JSParser {
 				String loopVar = "$d_forin_" + TEMP_VAR_GEN.getAndIncrement();
 				List<Node> unpackStmts = new ArrayList<>();
 				pattern.desugar(new Node.IdentifierExpr(loopVar, kw.line, kw.column), isDecl, unpackStmts, kw.line, kw.column);
+				if (declKind != null && declKind != Node.VarDecl.VarKind.VAR) {
+					applyVarKind(unpackStmts, 0, declKind);
+				}
 				List<Node> fullBodyStmts = new ArrayList<>(unpackStmts);
 				if (body instanceof Node.BlockStmt bs) {
 					fullBodyStmts.addAll(bs.statements);
 				} else {
 					fullBodyStmts.add(body);
 				}
-				Node newBody = new Node.BlockStmt(fullBodyStmts, body.line, body.column);
-				return new Node.ForInStmt(loopVar, true, object, newBody, kw.line, kw.column);
+				Node newBody = new Node.BlockStmt(fullBodyStmts, declKind != null && declKind != Node.VarDecl.VarKind.VAR, body.line, body.column);
+				return new Node.ForInStmt(loopVar, true, declKind, object, newBody, kw.line, kw.column);
 			}
 		}
 		cursor = saveCursor;

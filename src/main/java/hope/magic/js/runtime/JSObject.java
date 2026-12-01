@@ -3,7 +3,7 @@ package hope.magic.js.runtime;
 import hope.magic.runtime.BootStableHolder;
 import hope.magic.runtime.LinkerHelper;
 import hope.magic.runtime.Magic;
-import sun.misc.Unsafe;
+import jdk.internal.misc.Unsafe;
 
 import java.lang.invoke.SwitchPoint;
 import java.util.*;
@@ -14,7 +14,7 @@ public class JSObject {
 	public static final int IN_OBJECT_SLOTS           = IN_OBJECT_FIELD_COUNT;
 	public static final int OVERFLOW_INITIAL_CAPACITY = 4;
 
-	private static final Unsafe UNSAFE = Magic.unsafe;
+	private static final Unsafe UNSAFE = Unsafe.getUnsafe();
 
 	static {
 		if (IN_OBJECT_FIELD_COUNT <= 0 || (IN_OBJECT_FIELD_COUNT & (IN_OBJECT_FIELD_COUNT - 1)) != 0) {
@@ -260,6 +260,13 @@ public class JSObject {
 		return getOverflowDouble(offset - IN_OBJECT_FIELD_COUNT);
 	}
 
+	/**
+	 * 无装箱直拷前 8 个 In-Object 槽位的 64-bit 原始双精度位模式（要求两端均为 TYPE_DOUBLE 槽位）。
+	 */
+	public static void copyDoubleInObjectSlot(JSObject dst, int dstOff, JSObject src, int srcOff) {
+		UNSAFE.putLong(dst, BootStableHolder.JS_PRIM_OFFSETS[dstOff], UNSAFE.getLong(src, BootStableHolder.JS_PRIM_OFFSETS[srcOff]));
+	}
+
 	private double getOverflowDouble(int idx) {
 		return (overflowPrim != null && idx >= 0 && idx < overflowPrim.length)
 		 ? Double.longBitsToDouble(overflowPrim[idx])
@@ -270,7 +277,7 @@ public class JSObject {
 		if ((offset & -IN_OBJECT_FIELD_COUNT) == 0) {
 			setDoubleMask64Bit(offset);
 			UNSAFE.putDouble(this, BootStableHolder.JS_PRIM_OFFSETS[offset], value);
-			UNSAFE.putObject(this, BootStableHolder.JS_OBJ_OFFSETS[offset], null);
+			UNSAFE.putReference(this, BootStableHolder.JS_OBJ_OFFSETS[offset], null);
 		} else {
 			setDoubleSlotSlow(offset, value);
 		}
@@ -297,7 +304,7 @@ public class JSObject {
 
 	public Object getRawObjectSlot(int offset) {
 		if ((offset & -IN_OBJECT_FIELD_COUNT) == 0) {
-			return UNSAFE.getObject(this, BootStableHolder.JS_OBJ_OFFSETS[offset]);
+			return UNSAFE.getReference(this, BootStableHolder.JS_OBJ_OFFSETS[offset]);
 		}
 		return getOverflowObject(offset - IN_OBJECT_FIELD_COUNT);
 	}
@@ -325,7 +332,7 @@ public class JSObject {
 				clearDoubleMask64Bit(offset);
 				UNSAFE.putLong(this, BootStableHolder.JS_PRIM_OFFSETS[offset], 0L);
 			}
-			UNSAFE.putObject(this, BootStableHolder.JS_OBJ_OFFSETS[offset], value);
+			UNSAFE.putReference(this, BootStableHolder.JS_OBJ_OFFSETS[offset], value);
 		} else {
 			setSlotSlow(offset, value);
 		}
@@ -510,8 +517,8 @@ public class JSObject {
 			if ((slotType & JSShape.FLAG_NOT_WRITABLE) != 0) {
 				return;
 			}
-			if (shape.getBaseType(offset) != JSShape.TYPE_DOUBLE) {
-				shape = shape.updatePropertyType(offset, JSShape.TYPE_DOUBLE);
+			if ((slotType & JSShape.TYPE_MASK) != JSShape.TYPE_DOUBLE) {
+				shape = shape.updatePropertyType(offset, (byte) ((slotType & ~JSShape.TYPE_MASK) | JSShape.TYPE_DOUBLE));
 			}
 			setDoubleSlot(offset, value);
 			onStructuralOrPropertyChange();
@@ -628,8 +635,8 @@ public class JSObject {
 			if ((slotType & JSShape.FLAG_NOT_WRITABLE) != 0) {
 				return; // 只读属性，写入静默忽略
 			}
-			if (shape.getBaseType(offset) != JSShape.TYPE_OBJECT) {
-				shape = shape.updatePropertyType(offset, JSShape.TYPE_OBJECT);
+			if ((slotType & JSShape.TYPE_MASK) != JSShape.TYPE_OBJECT) {
+				shape = shape.updatePropertyType(offset, (byte) ((slotType & ~JSShape.TYPE_MASK) | JSShape.TYPE_OBJECT));
 			}
 			setSlot(offset, value);
 			onStructuralOrPropertyChange();
@@ -772,7 +779,7 @@ public class JSObject {
 		if ((idx & -IN_OBJECT_FIELD_COUNT) == 0) {
 			clearDoubleMask64Bit(idx);
 			UNSAFE.putLong(this, BootStableHolder.JS_PRIM_OFFSETS[idx], 0L);
-			UNSAFE.putObject(this, BootStableHolder.JS_OBJ_OFFSETS[idx], null);
+			UNSAFE.putReference(this, BootStableHolder.JS_OBJ_OFFSETS[idx], null);
 		} else {
 			clearSlotSlow(idx);
 		}

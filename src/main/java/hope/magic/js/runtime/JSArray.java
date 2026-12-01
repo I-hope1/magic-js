@@ -252,6 +252,51 @@ public class JSArray extends JSObject implements Iterable<Object> {
 		return JSOps.toDouble(getElementSlow(index));
 	}
 
+	/**
+	 * 若 target 为具备稠密 double 后备数组的 JSArray，且 index 为有效非空洞下标，则返回非负整型下标；否则返回 -1。
+	 */
+	public static int tryGetDenseDoubleIndex(Object target, Object index) {
+		if (!(target instanceof JSArray arr) || arr.doubleElements == null) return -1;
+		int idx;
+		if (index instanceof Integer i) {
+			idx = i.intValue();
+		} else if (index instanceof Double d) {
+			double v = d.doubleValue();
+			if (v >= 0 && v < arr.denseSize && v == (int) v) {
+				idx = (int) v;
+			} else {
+				return -1;
+			}
+		} else {
+			return -1;
+		}
+		return (idx >= 0 && idx < arr.denseSize
+		        && Double.doubleToRawLongBits(arr.doubleElements[idx]) != HOLE_DOUBLE_BITS) ? idx : -1;
+	}
+
+	/**
+	 * 原始 double 下标版本的稠密 double 数组下标解析快路径，避免 Double 装箱。
+	 */
+	public static int tryGetDenseDoubleIndex(Object target, double v) {
+		if (!(target instanceof JSArray arr) || arr.doubleElements == null) return -1;
+		if (v >= 0 && v < arr.denseSize) {
+			int idx = (int) v;
+			if (idx == v && Double.doubleToRawLongBits(arr.doubleElements[idx]) != HOLE_DOUBLE_BITS) {
+				return idx;
+			}
+		}
+		return -1;
+	}
+
+	/**
+	 * 判断 target 是否为稠密 double 后备数组且指定 int 下标存在非空洞值。
+	 */
+	public static boolean isDenseDoubleIndex(Object target, int idx) {
+		if (!(target instanceof JSArray arr) || arr.doubleElements == null) return false;
+		return idx >= 0 && idx < arr.denseSize
+		       && Double.doubleToRawLongBits(arr.doubleElements[idx]) != HOLE_DOUBLE_BITS;
+	}
+
 	public Object getElementOwn(long index) {
 		if (index >= 0 && index < denseSize) {
 			return getElement(index);

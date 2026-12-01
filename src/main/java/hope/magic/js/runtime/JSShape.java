@@ -1,7 +1,7 @@
 package hope.magic.js.runtime;
 
 import hope.magic.runtime.*;
-import sun.misc.Unsafe;
+import jdk.internal.misc.Unsafe;
 
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -43,9 +43,12 @@ public final class JSShape {
 	@Deprecated
 	public static final int  BITMASK_MAX_SHAPES          = 64;
 	public static final int  PRECOMPUTED_SHAPES_CAPACITY = 65536;
-	public static final int  INLINE_PROPERTY_CAPACITY    = 4;
+	public static final int  INLINE_PROPERTY_CAPACITY    = 8;
 	public static final int  TRANSITION_TYPE_SHIFT       = 6;
 	public static final int  TRANSITION_TYPE_MASK        = 0x3F;
+
+	public static final long[] SHAPE_KEY_OFFSETS  = new long[INLINE_PROPERTY_CAPACITY];
+	public static final long[] SHAPE_TYPE_OFFSETS = new long[INLINE_PROPERTY_CAPACITY];
 
 	public static final byte TYPE_UNKNOWN = 0;
 	public static final byte TYPE_DOUBLE  = 1;
@@ -73,7 +76,7 @@ public final class JSShape {
 		return id;
 	}
 
-	private static final Unsafe UNSAFE = Magic.unsafe;
+	private static final Unsafe UNSAFE = Unsafe.getUnsafe();
 
 	static {
 		if (INLINE_PROPERTY_CAPACITY <= 0 || (INLINE_PROPERTY_CAPACITY & (INLINE_PROPERTY_CAPACITY - 1)) != 0) {
@@ -82,8 +85,14 @@ public final class JSShape {
 		try {
 			if (!Magic.isInstalled()) Magic.install();
 			for (int i = 0; i < INLINE_PROPERTY_CAPACITY; i++) {
-				BootStableHolder.SHAPE_KEY_OFFSETS[i] = LinkerHelper.getFieldOffset(JSShape.class, "k" + i);
-				BootStableHolder.SHAPE_TYPE_OFFSETS[i] = LinkerHelper.getFieldOffset(JSShape.class, "t" + i);
+				long kOff = LinkerHelper.getFieldOffset(JSShape.class, "k" + i);
+				long tOff = LinkerHelper.getFieldOffset(JSShape.class, "t" + i);
+				SHAPE_KEY_OFFSETS[i] = kOff;
+				SHAPE_TYPE_OFFSETS[i] = tOff;
+				if (i < 4) {
+					BootStableHolder.SHAPE_KEY_OFFSETS[i] = kOff;
+					BootStableHolder.SHAPE_TYPE_OFFSETS[i] = tOff;
+				}
 			}
 		} catch (Throwable t) {
 			throw new ExceptionInInitializerError(t);
@@ -105,6 +114,7 @@ public final class JSShape {
 	public final  boolean hasAccessors;
 	public final  int     propertyCount;
 	public final  JSShape parent;
+	public final  JSShape rootShape;
 
 	public boolean isBuiltin() {
 		return id < 0;
@@ -119,11 +129,11 @@ public final class JSShape {
 		return (id >= 0 && id < BITMASK_MAX_SHAPES) ? (1L << id) : 0L;
 	}
 
-	// In-Shape 内联 0~3 键 (涵盖 90%+ 的小对象，0 额外数组堆分配)
-	public final int k0, k1, k2, k3;
-	public final byte t0, t1, t2, t3;
+	// In-Shape 内联 0~7 键 (与对象前 8 个 in-object 槽位对齐，消除高频对象/Prototype 的 overflowKeys 溢出分配)
+	public final int k0, k1, k2, k3, k4, k5, k6, k7;
+	public final byte t0, t1, t2, t3, t4, t5, t6, t7;
 
-	// 仅当属性 > 4 时才降级分配的溢出数组
+	// 仅当属性 > 8 时才降级分配的溢出数组
 	public final int[]  overflowKeys;
 	public final byte[] overflowTypes;
 
@@ -138,6 +148,7 @@ public final class JSShape {
 
 	private JSShape(JSShape parent, int propId, byte propType, boolean isBuiltin) {
 		this.parent = parent;
+		this.rootShape = (parent == null) ? this : parent.rootShape;
 		this.hasAccessors = (parent != null && parent.hasAccessors) || ((propType & FLAG_ACCESSOR) != 0);
 		this.id = isBuiltin ? BUILTIN_ID_GEN.getAndDecrement() : USER_ID_GEN.getAndIncrement();
 		int count = (parent == null ? 0 : parent.propertyCount) + (propId >= 0 ? 1 : 0);
@@ -152,6 +163,14 @@ public final class JSShape {
 			this.t2 = 0;
 			this.k3 = -1;
 			this.t3 = 0;
+			this.k4 = -1;
+			this.t4 = 0;
+			this.k5 = -1;
+			this.t5 = 0;
+			this.k6 = -1;
+			this.t6 = 0;
+			this.k7 = -1;
+			this.t7 = 0;
 			this.overflowKeys = null;
 			this.overflowTypes = null;
 		} else {
@@ -161,8 +180,16 @@ public final class JSShape {
 			this.t1 = (count == 2) ? propType : parent.t1;
 			this.k2 = (count == 3) ? propId : parent.k2;
 			this.t2 = (count == 3) ? propType : parent.t2;
-			this.k3 = (count == INLINE_PROPERTY_CAPACITY) ? propId : parent.k3;
-			this.t3 = (count == INLINE_PROPERTY_CAPACITY) ? propType : parent.t3;
+			this.k3 = (count == 4) ? propId : parent.k3;
+			this.t3 = (count == 4) ? propType : parent.t3;
+			this.k4 = (count == 5) ? propId : parent.k4;
+			this.t4 = (count == 5) ? propType : parent.t4;
+			this.k5 = (count == 6) ? propId : parent.k5;
+			this.t5 = (count == 6) ? propType : parent.t5;
+			this.k6 = (count == 7) ? propId : parent.k6;
+			this.t6 = (count == 7) ? propType : parent.t6;
+			this.k7 = (count == INLINE_PROPERTY_CAPACITY) ? propId : parent.k7;
+			this.t7 = (count == INLINE_PROPERTY_CAPACITY) ? propType : parent.t7;
 
 			if (count <= INLINE_PROPERTY_CAPACITY) {
 				this.overflowKeys = null;
@@ -216,6 +243,7 @@ public final class JSShape {
 
 	private JSShape(int[] propIds, byte[] types, boolean isBuiltin) {
 		this.parent = null;
+		this.rootShape = this;
 		boolean hasAcc = false;
 		for (byte t : types) {
 			if ((t & FLAG_ACCESSOR) != 0) {
@@ -236,6 +264,14 @@ public final class JSShape {
 		this.t2 = count > 2 ? types[2] : 0;
 		this.k3 = count > 3 ? propIds[3] : -1;
 		this.t3 = count > 3 ? types[3] : 0;
+		this.k4 = count > 4 ? propIds[4] : -1;
+		this.t4 = count > 4 ? types[4] : 0;
+		this.k5 = count > 5 ? propIds[5] : -1;
+		this.t5 = count > 5 ? types[5] : 0;
+		this.k6 = count > 6 ? propIds[6] : -1;
+		this.t6 = count > 6 ? types[6] : 0;
+		this.k7 = count > 7 ? propIds[7] : -1;
+		this.t7 = count > 7 ? types[7] : 0;
 
 		if (count <= INLINE_PROPERTY_CAPACITY) {
 			this.overflowKeys = null;
@@ -253,11 +289,21 @@ public final class JSShape {
 
 	// 快速查找路径 (Flat Fast Path: 4 路平直展开，消灭二次跳跃与方法栈层级)
 
+	/**
+	 * 根据符号 ID 查找属性偏移。
+	 * 调用方前置契约：{@code propId} 必须 {@code >= 0}（不可直接传入 {@link SymbolTable#NO_SYMBOL}），
+	 * 因空内联槽位 {@code k0..k3} 默认值亦为 {@code -1}，热路径不做负数校验。
+	 */
 	public int getOffset(int propId) {
 		if (k0 == propId) return 0;
 		if (k1 == propId) return 1;
 		if (k2 == propId) return 2;
 		if (k3 == propId) return 3;
+		if (propertyCount <= 4) return -1;
+		if (k4 == propId) return 4;
+		if (k5 == propId) return 5;
+		if (k6 == propId) return 6;
+		if (k7 == propId) return 7;
 		return getOverflowOffset(propId);
 	}
 
@@ -268,7 +314,7 @@ public final class JSShape {
 	}
 
 	private static int scanOverflow(int[] of, int propId) {
-		for (int i = of.length - 1; i >= 0; i--) {
+		for (int i = 0; i < of.length; i++) {
 			if (of[i] == propId) return i + INLINE_PROPERTY_CAPACITY;
 		}
 		return -1;
@@ -292,7 +338,7 @@ public final class JSShape {
 	 */
 	public byte getSlotType(int offset) {
 		if ((offset & -INLINE_PROPERTY_CAPACITY) == 0) {
-			return UNSAFE.getByte(this, BootStableHolder.SHAPE_TYPE_OFFSETS[offset]);
+			return UNSAFE.getByte(this, SHAPE_TYPE_OFFSETS[offset]);
 		}
 		return getOverflowSlotType(offset);
 	}
@@ -305,12 +351,12 @@ public final class JSShape {
 
 	/**
 	 * 【性能极致优化】:
-	 * 基于 JVM 内部真实字段偏移 {@link BootStableHolder#SHAPE_KEY_OFFSETS} 结合 {@link Unsafe#getInt(Object, long)} 进行平直读取。
+	 * 基于 JVM 内部真实字段偏移 {@link JSShape#SHAPE_KEY_OFFSETS} 结合 {@link Unsafe#getInt(Object, long)} 进行平直读取。
 	 * 方法体精确压缩至 26 字节（远低于 MaxInlineSize=35），彻底消除阶梯 if 与深层 Rest 方法调用开销。
 	 */
 	public int getPropertyId(int offset) {
 		if ((offset & -INLINE_PROPERTY_CAPACITY) == 0) {
-			return UNSAFE.getInt(this, BootStableHolder.SHAPE_KEY_OFFSETS[offset]);
+			return UNSAFE.getInt(this, SHAPE_KEY_OFFSETS[offset]);
 		}
 		return getOverflowPropertyId(offset);
 	}
@@ -423,13 +469,36 @@ public final class JSShape {
 	}
 
 	private JSShape createUpdatedShape(int offset, byte newType) {
-		int    n     = propertyCount;
-		int[]  keys  = getKeyIds();
-		byte[] types = new byte[n];
-		for (int i = 0; i < n; i++) {
-			types[i] = (i == offset) ? newType : getSlotType(i);
+		int     n    = propertyCount;
+		JSShape base = this.rootShape;
+		if (base.propertyCount == 0) {
+			JSShape cur = base;
+			for (int i = 0; i < n; i++) {
+				byte t = (i == offset) ? newType : getSlotType(i);
+				cur = cur.addProperty(getKeyId(i), t);
+			}
+			return cur;
 		}
-		return new JSShape(keys, types, this.isBuiltin());
+		int baseCount = base.propertyCount;
+		if (offset >= baseCount) {
+			JSShape cur = base;
+			for (int i = baseCount; i < n; i++) {
+				byte t = (i == offset) ? newType : getSlotType(i);
+				cur = cur.addProperty(getKeyId(i), t);
+			}
+			return cur;
+		}
+		int[]  baseKeys  = new int[baseCount];
+		byte[] baseTypes = new byte[baseCount];
+		for (int i = 0; i < baseCount; i++) {
+			baseKeys[i] = getKeyId(i);
+			baseTypes[i] = (i == offset) ? newType : getSlotType(i);
+		}
+		JSShape cur = new JSShape(baseKeys, baseTypes, this.isBuiltin());
+		for (int i = baseCount; i < n; i++) {
+			cur = cur.addProperty(getKeyId(i), getSlotType(i));
+		}
+		return cur;
 	}
 
 	// 迁移树构建 (三级阶梯架构，一级快路径 == 35 字节，完美契合 HotSpot MaxInlineSize=35 平价内联上限)
@@ -456,6 +525,10 @@ public final class JSShape {
 	}
 
 	private synchronized JSShape addPropertySync(int encoded, int propId, byte type) {
+		int existingOffset = getOffset(propId);
+		if (existingOffset >= 0) {
+			return updatePropertyTypeSync(encodeUpdateKey(existingOffset, type), existingOffset, type);
+		}
 		// DCL 双重检查：防止并发等待线程重复创建
 		if (this.singleKey == encoded && this.singleTransition != null) {
 			return this.singleTransition;
@@ -536,6 +609,10 @@ public final class JSShape {
 		if (n > 1) all[1] = k1;
 		if (n > 2) all[2] = k2;
 		if (n > 3) all[3] = k3;
+		if (n > 4) all[4] = k4;
+		if (n > 5) all[5] = k5;
+		if (n > 6) all[6] = k6;
+		if (n > 7) all[7] = k7;
 		if (n > INLINE_PROPERTY_CAPACITY && overflowKeys != null) {
 			System.arraycopy(overflowKeys, 0, all, INLINE_PROPERTY_CAPACITY, n - INLINE_PROPERTY_CAPACITY);
 		}
@@ -565,15 +642,42 @@ public final class JSShape {
 		if (offset < 0 || offset >= n) {
 			return this;
 		}
-		if (n == 1) {
-			return ROOT;
+		JSShape base = this.rootShape;
+		if (n == 1 && base.propertyCount == 0) {
+			return base;
 		}
 		if (offset == n - 1 && this.parent != null) {
 			return this.parent;
 		}
-		JSShape next = ROOT;
-		for (int i = 0; i < n; i++) {
+		if (base.propertyCount == 0) {
+			JSShape next = base;
+			for (int i = 0; i < n; i++) {
+				if (i == offset) continue;
+				next = next.addProperty(getKeyId(i), getSlotType(i));
+			}
+			return next;
+		}
+		int baseCount = base.propertyCount;
+		if (offset >= baseCount) {
+			JSShape next = base;
+			for (int i = baseCount; i < n; i++) {
+				if (i == offset) continue;
+				next = next.addProperty(getKeyId(i), getSlotType(i));
+			}
+			return next;
+		}
+		int    newBaseCount = baseCount - 1;
+		int[]  newKeys      = new int[newBaseCount];
+		byte[] newTypes     = new byte[newBaseCount];
+		int    k            = 0;
+		for (int i = 0; i < baseCount; i++) {
 			if (i == offset) continue;
+			newKeys[k] = getKeyId(i);
+			newTypes[k] = getSlotType(i);
+			k++;
+		}
+		JSShape next = new JSShape(newKeys, newTypes, this.isBuiltin());
+		for (int i = baseCount; i < n; i++) {
 			next = next.addProperty(getKeyId(i), getSlotType(i));
 		}
 		return next;

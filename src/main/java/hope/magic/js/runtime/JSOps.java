@@ -44,6 +44,20 @@ public class JSOps {
 		return Math.log(d) / 0.6931471805599453;
 	}
 
+	public static double mathRound(double d) {
+		if (!Double.isFinite(d) || d == 0.0 || Math.abs(d) >= 4503599627370496.0) {
+			return d;
+		}
+		if (d >= -0.5 && d < 0.0) {
+			return -0.0;
+		}
+		return (double) Math.round(d);
+	}
+
+	public static Object throwConstAssignment(Object ignored, String name) {
+		throw new RuntimeException("TypeError: Assignment to constant variable '" + name + "'");
+	}
+
 	public static double add(double a, double b) {
 		return a + b;
 	}
@@ -405,6 +419,7 @@ public class JSOps {
 		if (a instanceof Number) return ((Number) a).doubleValue() == b;
 		if (a instanceof Boolean) return (((Boolean) a) ? 1.0 : 0.0) == b;
 		if (a instanceof String) return stringToDouble((String) a) == b;
+		if (a instanceof JSObject) return isEqDouble(toPrimitive(a, false), b);
 		return false;
 	}
 
@@ -431,40 +446,56 @@ public class JSOps {
 		return strictEq(a, b) == Boolean.TRUE ? Boolean.FALSE : Boolean.TRUE;
 	}
 
-	public static Object lt(Object a, Object b) {
+	public static boolean isLt(Object a, Object b) {
 		if (a instanceof CharSequence sa && b instanceof CharSequence sb) {
-			return sa.toString().compareTo(sb.toString()) < 0 ? Boolean.TRUE : Boolean.FALSE;
+			return sa.toString().compareTo(sb.toString()) < 0;
 		}
 		double da = (a instanceof String sa) ? stringToDouble(sa) : toDouble(a);
 		double db = (b instanceof String sb) ? stringToDouble(sb) : toDouble(b);
-		return da < db ? Boolean.TRUE : Boolean.FALSE;
+		return da < db;
+	}
+
+	public static boolean isLte(Object a, Object b) {
+		if (a instanceof CharSequence sa && b instanceof CharSequence sb) {
+			return sa.toString().compareTo(sb.toString()) <= 0;
+		}
+		double da = (a instanceof String sa) ? stringToDouble(sa) : toDouble(a);
+		double db = (b instanceof String sb) ? stringToDouble(sb) : toDouble(b);
+		return da <= db;
+	}
+
+	public static boolean isGt(Object a, Object b) {
+		if (a instanceof CharSequence sa && b instanceof CharSequence sb) {
+			return sa.toString().compareTo(sb.toString()) > 0;
+		}
+		double da = (a instanceof String sa) ? stringToDouble(sa) : toDouble(a);
+		double db = (b instanceof String sb) ? stringToDouble(sb) : toDouble(b);
+		return da > db;
+	}
+
+	public static boolean isGte(Object a, Object b) {
+		if (a instanceof CharSequence sa && b instanceof CharSequence sb) {
+			return sa.toString().compareTo(sb.toString()) >= 0;
+		}
+		double da = (a instanceof String sa) ? stringToDouble(sa) : toDouble(a);
+		double db = (b instanceof String sb) ? stringToDouble(sb) : toDouble(b);
+		return da >= db;
+	}
+
+	public static Object lt(Object a, Object b) {
+		return isLt(a, b) ? Boolean.TRUE : Boolean.FALSE;
 	}
 
 	public static Object lte(Object a, Object b) {
-		if (a instanceof CharSequence sa && b instanceof CharSequence sb) {
-			return sa.toString().compareTo(sb.toString()) <= 0 ? Boolean.TRUE : Boolean.FALSE;
-		}
-		double da = (a instanceof String sa) ? stringToDouble(sa) : toDouble(a);
-		double db = (b instanceof String sb) ? stringToDouble(sb) : toDouble(b);
-		return da <= db ? Boolean.TRUE : Boolean.FALSE;
+		return isLte(a, b) ? Boolean.TRUE : Boolean.FALSE;
 	}
 
 	public static Object gt(Object a, Object b) {
-		if (a instanceof CharSequence sa && b instanceof CharSequence sb) {
-			return sa.toString().compareTo(sb.toString()) > 0 ? Boolean.TRUE : Boolean.FALSE;
-		}
-		double da = (a instanceof String sa) ? stringToDouble(sa) : toDouble(a);
-		double db = (b instanceof String sb) ? stringToDouble(sb) : toDouble(b);
-		return da > db ? Boolean.TRUE : Boolean.FALSE;
+		return isGt(a, b) ? Boolean.TRUE : Boolean.FALSE;
 	}
 
 	public static Object gte(Object a, Object b) {
-		if (a instanceof CharSequence sa && b instanceof CharSequence sb) {
-			return sa.toString().compareTo(sb.toString()) >= 0 ? Boolean.TRUE : Boolean.FALSE;
-		}
-		double da = (a instanceof String sa) ? stringToDouble(sa) : toDouble(a);
-		double db = (b instanceof String sb) ? stringToDouble(sb) : toDouble(b);
-		return da >= db ? Boolean.TRUE : Boolean.FALSE;
+		return isGte(a, b) ? Boolean.TRUE : Boolean.FALSE;
 	}
 
 	public static boolean instanceOf(Object left, Object right) {
@@ -617,14 +648,14 @@ public class JSOps {
 		return (int) (long) (d % 4294967296.0);
 	}
 	public static int toInt(Object val) {
-		// 覆盖绝大多数整数场景，字节码仅 20 字节，100% 毫无悬念进入任何深度的内联！
-		if (val instanceof Integer) return (int) val;
+		if (val instanceof Double d) return toInt(d.doubleValue());
 		return toIntSlow(val);
 	}
 	public static int toIntSlow(Object val) {
-		if (val instanceof Double) return toInt(((Double) val).doubleValue());
+		if (val instanceof Integer i) return i;
+		if (val instanceof Double d) return toInt(d.doubleValue());
 		if (val == null || val == JSUndefined.INSTANCE) return 0;
-		if (val instanceof Boolean) return (Boolean) val ? 1 : 0;
+		if (val instanceof Boolean b) return b ? 1 : 0;
 		if (val instanceof String s) return toInt(stringToDouble(s));
 		return toInt(toDouble(val));
 	}

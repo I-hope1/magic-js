@@ -2,12 +2,13 @@ package hope.magic.js.runtime;
 
 import hope.magic.js.runtime.JSLinker.PolySnapshot;
 import hope.magic.runtime.Magic;
+import jdk.internal.misc.Unsafe;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.Method;
-import java.util.Arrays;
+import java.util.*;
 
 import static hope.magic.js.runtime.JSLinker.MH_IS_EXACT_SHAPE;
 import static hope.magic.js.runtime.SlotMH.*;
@@ -17,10 +18,12 @@ import static hope.magic.js.runtime.SlotMH.*;
  */
 public final class JSPolyGuards {
 	private static final MethodHandles.Lookup LOOKUP = Magic.lookup;
+	private static final Unsafe               UNSAFE = Unsafe.getUnsafe();
 
 	/** JDK 17+ 是否可用 MethodHandles.tableSwitch（反射探测，类加载时确定）。 */
-	public static final boolean SUPPORTS_TABLE_SWITCH;
-	private static final Method MTH_TABLE_SWITCH;
+	public static final  boolean      SUPPORTS_TABLE_SWITCH;
+	private static final Method       MTH_TABLE_SWITCH;
+	private static final MethodHandle MH_IS_MATCH_PROP_INLINE;
 
 	static {
 		boolean ok = false;
@@ -31,6 +34,15 @@ public final class JSPolyGuards {
 		} catch (NoSuchMethodException ignored) { }
 		SUPPORTS_TABLE_SWITCH = ok;
 		MTH_TABLE_SWITCH = m;
+		try {
+			MH_IS_MATCH_PROP_INLINE = LOOKUP.findStatic(
+			 JSPolyGuards.class,
+			 "isMatchPropAtInline",
+			 MethodType.methodType(boolean.class, int.class, long.class, Object.class)
+			);
+		} catch (Throwable t) {
+			throw new ExceptionInInitializerError(t);
+		}
 	}
 
 	/**
@@ -204,9 +216,12 @@ public final class JSPolyGuards {
 		if (n <= 2) {
 			MethodHandle chain = fallback;
 			for (int i = n - 1; i >= 0; i--) {
-				int          off        = offsets[i];
-				MethodHandle fastGetter = MethodHandles.insertArguments(MH_GET_JS_OBJ_SLOT_INT, 0, off);
-				MethodHandle exactTest  = MH_IS_EXACT_SHAPE.bindTo(shapes[i]);
+				int  off  = offsets[i];
+				byte type = types[i];
+				MethodHandle fastGetter = (off < 8 && (type & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE)
+				 ? MH_GET_SLOT_DOUBLE_AS_INT[off]
+				 : MethodHandles.insertArguments(MH_GET_JS_OBJ_SLOT_INT, 0, off);
+				MethodHandle exactTest = MH_IS_EXACT_SHAPE.bindTo(shapes[i]);
 				chain = MethodHandles.guardWithTest(exactTest, fastGetter.asType(fallback.type()), chain);
 			}
 			return chain;
@@ -237,16 +252,9 @@ public final class JSPolyGuards {
 						int  off  = offsets[i];
 						byte type = types[i];
 
-						MethodHandle fastGetter;
-						if ((type & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE) {
-							fastGetter = (off < 8)
-							 ? MH_GET_SLOT_DOUBLE[off]
-							 : MethodHandles.insertArguments(MH_GET_JS_OBJ_SLOT_DOUBLE, 0, off);
-						} else {
-							fastGetter = (off < 8)
-							 ? MH_GET_SLOT_OBJECT[off]
-							 : MethodHandles.insertArguments(MH_GET_JS_OBJ_SLOT, 0, off);
-						}
+						MethodHandle fastGetter = (off < 8 && (type & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE)
+						 ? MH_GET_SLOT_DOUBLE_AS_INT[off]
+						 : MethodHandles.insertArguments(MH_GET_JS_OBJ_SLOT_INT, 0, off);
 
 						targets[idx] = MethodHandles.dropArguments(fastGetter.asType(fallback.type()), 0, int.class);
 					}
@@ -367,7 +375,7 @@ public final class JSPolyGuards {
 			MethodHandle fastGetter = off < 8
 			 ? MH_GET_SLOT_DOUBLE[off]
 			 : MethodHandles.insertArguments(MH_GET_JS_OBJ_SLOT_DOUBLE, 0, off);
-			MethodHandle test = MethodHandles.insertArguments(MH_IS_MATCH_PROP, 0, propId, off);
+			MethodHandle test = buildMatchPropGuard(propId, off);
 			chain = MethodHandles.guardWithTest(test, fastGetter.asType(fallback.type()), chain);
 		}
 		return chain;
@@ -385,7 +393,7 @@ public final class JSPolyGuards {
 			MethodHandle fastGetter = off < 8
 			 ? MH_GET_SLOT_OBJECT[off]
 			 : MethodHandles.insertArguments(MH_GET_JS_OBJ_SLOT, 0, off);
-			MethodHandle test = MethodHandles.insertArguments(MH_IS_MATCH_PROP, 0, propId, off);
+			MethodHandle test = buildMatchPropGuard(propId, off);
 			chain = MethodHandles.guardWithTest(test, fastGetter.asType(fallback.type()), chain);
 		}
 		return chain;
@@ -401,7 +409,7 @@ public final class JSPolyGuards {
 		for (int i = distinctOffsets.length - 1; i >= 0; i--) {
 			int          off        = distinctOffsets[i];
 			MethodHandle fastGetter = MethodHandles.insertArguments(MH_GET_JS_OBJ_SLOT_INT, 0, off);
-			MethodHandle test       = MethodHandles.insertArguments(MH_IS_MATCH_PROP, 0, propId, off);
+			MethodHandle test       = buildMatchPropGuard(propId, off);
 			chain = MethodHandles.guardWithTest(test, fastGetter.asType(fallback.type()), chain);
 		}
 		return chain;
@@ -417,7 +425,7 @@ public final class JSPolyGuards {
 		for (int i = distinctOffsets.length - 1; i >= 0; i--) {
 			int          off        = distinctOffsets[i];
 			MethodHandle fastGetter = MethodHandles.insertArguments(MH_GET_JS_OBJ_SLOT_LONG, 0, off);
-			MethodHandle test       = MethodHandles.insertArguments(MH_IS_MATCH_PROP, 0, propId, off);
+			MethodHandle test       = buildMatchPropGuard(propId, off);
 			chain = MethodHandles.guardWithTest(test, fastGetter.asType(fallback.type()), chain);
 		}
 		return chain;
@@ -522,6 +530,71 @@ public final class JSPolyGuards {
 		return -1;
 	}
 
+	public static int shapeIndexSelector(JSShape[] shapes, Object target) {
+		if (target instanceof JSObject jsObj) {
+			JSShape s = jsObj.shape;
+			for (int i = 0, n = shapes.length; i < n; i++) {
+				if (s == shapes[i]) return i;
+			}
+		}
+		return -1;
+	}
+
+	private static MethodHandle buildShapeIndexSelector(JSShape[] shapes) {
+		return JSLinker.findStaticMH(JSPolyGuards.class, "shapeIndexSelector", MethodType.methodType(int.class, JSShape[].class, Object.class))
+		 .bindTo(shapes);
+	}
+
+	/**
+	 * 构建多态原型方法调用的扁平 tableSwitch 分发器（消除链式 guardWithTest 导致的 C2 recursive inlining too deep）。
+	 */
+	public static MethodHandle buildFlatPolyInvoke(JSShape[] shapes, MethodHandle[] entryTargets, int n,
+	                                               MethodHandle fallback) {
+		if (n <= 0) return fallback;
+		MethodType siteType = fallback.type();
+		if (SUPPORTS_TABLE_SWITCH) {
+			try {
+				int minId = Integer.MAX_VALUE, maxId = Integer.MIN_VALUE;
+				for (int i = 0; i < n; i++) {
+					int id = shapes[i].id;
+					if (id < minId) minId = id;
+					if (id > maxId) maxId = id;
+				}
+				int          span            = maxId - minId + 1;
+				MethodHandle fallbackWithSel = MethodHandles.dropArguments(fallback, 0, int.class);
+				if (span > 0 && span <= 64) {
+					MethodHandle[] targets = new MethodHandle[span];
+					Arrays.fill(targets, fallbackWithSel);
+					for (int i = 0; i < n; i++) {
+						int idx = shapes[i].id - minId;
+						targets[idx] = MethodHandles.dropArguments(entryTargets[i].asType(siteType), 0, int.class);
+					}
+					MethodHandle ts = invokeTableSwitch(fallbackWithSel, targets);
+					return MethodHandles.foldArguments(ts, buildShapeIdSelector(minId, span));
+				}
+				MethodHandle[] targets = new MethodHandle[n];
+				for (int i = 0; i < n; i++) {
+					targets[i] = MethodHandles.dropArguments(entryTargets[i].asType(siteType), 0, int.class);
+				}
+				MethodHandle ts = invokeTableSwitch(fallbackWithSel, targets);
+				return MethodHandles.foldArguments(ts, buildShapeIndexSelector(Arrays.copyOf(shapes, n)));
+			} catch (Throwable ignored) { }
+		}
+
+		MethodHandle chain = fallback;
+		List<Class<?>> trailing = siteType.parameterCount() > 1
+		 ? siteType.parameterList().subList(1, siteType.parameterCount())
+		 : Collections.emptyList();
+		for (int i = n - 1; i >= 0; i--) {
+			MethodHandle test = MH_IS_EXACT_SHAPE.bindTo(shapes[i]);
+			if (!trailing.isEmpty()) {
+				test = MethodHandles.dropArguments(test, 1, trailing);
+			}
+			chain = MethodHandles.guardWithTest(test, entryTargets[i].asType(siteType), chain);
+		}
+		return chain;
+	}
+
 	public static Object polyGetObject(JSShape[] shapes, int[] offsets, MethodHandle fallback, Object target)
 	 throws Throwable {
 		if (target instanceof JSObject jsObj) {
@@ -549,7 +622,10 @@ public final class JSPolyGuards {
 		if (target instanceof JSObject jsObj) {
 			JSShape s = jsObj.shape;
 			for (int i = 0, n = shapes.length; i < n; i++) {
-				if (s == shapes[i]) return JSOps.toInt(jsObj.getSlot(offsets[i]));
+				if (s == shapes[i]) {
+					int off = offsets[i];
+					return jsObj.isDoubleSlot(off) ? JSOps.toInt(jsObj.getDoubleSlot(off)) : JSOps.toInt(jsObj.getSlot(off));
+				}
 			}
 		}
 		return (int) fallback.invoke(target);
@@ -652,6 +728,17 @@ public final class JSPolyGuards {
 		return target instanceof JSObject jsObj && jsObj.shape.hasPropertyAt(propId, offset);
 	}
 
+	public static boolean isMatchPropAtInline(int propId, long keyFieldOffset, Object target) {
+		return target instanceof JSObject jsObj && UNSAFE.getInt(jsObj.shape, keyFieldOffset) == propId;
+	}
+
+	public static MethodHandle buildMatchPropGuard(int propId, int off) {
+		if (off >= 0 && off < JSShape.INLINE_PROPERTY_CAPACITY) {
+			return MethodHandles.insertArguments(MH_IS_MATCH_PROP_INLINE, 0, propId, JSShape.SHAPE_KEY_OFFSETS[off]);
+		}
+		return MethodHandles.insertArguments(MH_IS_MATCH_PROP, 0, propId, off);
+	}
+
 	public static boolean isShapeN(JSShape[] shapes, Object target) {
 		if (target instanceof JSObject jsObj) {
 			JSShape s = jsObj.shape;
@@ -667,7 +754,7 @@ public final class JSPolyGuards {
 		if (n == 1) return MH_IS_EXACT_SHAPE.bindTo(shapes[0]);
 
 		if (propId >= 0 && commonOff >= 0) {
-			return MethodHandles.insertArguments(MH_IS_MATCH_PROP, 0, propId, commonOff);
+			return buildMatchPropGuard(propId, commonOff);
 		}
 
 		return JSLinker.findStaticMH(JSPolyGuards.class, "isShapeN", MethodType.methodType(boolean.class, JSShape[].class, Object.class)).bindTo(shapes);

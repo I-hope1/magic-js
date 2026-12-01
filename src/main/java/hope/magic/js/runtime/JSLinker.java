@@ -2,19 +2,18 @@ package hope.magic.js.runtime;
 
 import hope.magic.js.module.*;
 import hope.magic.runtime.*;
-import sun.misc.Unsafe;
 
 import java.lang.invoke.*;
 import java.lang.reflect.*;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static hope.magic.js.runtime.SlotMH.*;
 
 @SuppressWarnings({"unused", "unchecked", "rawtypes", "RedundantCast", "UnnecessaryUnboxing"})
 public class JSLinker {
-	private static final Unsafe               UNSAFE = Magic.unsafe;
 	private static final MethodHandles.Lookup LOOKUP = Magic.lookup;
 
 	public enum InvocationStrategy {
@@ -88,6 +87,10 @@ public class JSLinker {
 	public static final MethodHandle MH_CALL_OWN_METHOD3;
 	public static final MethodHandle MH_CALL_OWN_METHOD4;
 	public static final MethodHandle MH_CALL_OWN_METHOD_N;
+	public static final MethodHandle MH_IS_NULL_SCOPE;
+	public static final MethodHandle MH_IS_NULL_SCOPE_AND_CONTEXT;
+	public static final MethodHandle MH_GET_SCOPE_OR_GLOBAL_BOUND;
+	public static final MethodHandle MH_GET_SCOPE_OR_GLOBAL_FALLBACK;
 
 	static {
 		try {
@@ -131,6 +134,10 @@ public class JSLinker {
 			MH_CALL_OWN_METHOD3 = LOOKUP.findStatic(JSLinker.class, "callOwnMethod3", MethodType.methodType(Object.class, int.class, Object.class, Object.class, Object.class, Object.class));
 			MH_CALL_OWN_METHOD4 = LOOKUP.findStatic(JSLinker.class, "callOwnMethod4", MethodType.methodType(Object.class, int.class, Object.class, Object.class, Object.class, Object.class, Object.class));
 			MH_CALL_OWN_METHOD_N = LOOKUP.findStatic(JSLinker.class, "callOwnMethodN", MethodType.methodType(Object.class, int.class, Object.class, Object[].class));
+			MH_IS_NULL_SCOPE = LOOKUP.findStatic(JSLinker.class, "isNullScope", MethodType.methodType(boolean.class, JSObject.class, JSContext.class));
+			MH_IS_NULL_SCOPE_AND_CONTEXT = LOOKUP.findStatic(JSLinker.class, "isNullScopeAndContext", MethodType.methodType(boolean.class, JSContext.class, JSObject.class, JSContext.class));
+			MH_GET_SCOPE_OR_GLOBAL_BOUND = LOOKUP.findStatic(JSLinker.class, "getScopeOrGlobalBound", MethodType.methodType(Object.class, String.class, int.class, JSObject.class, JSContext.class));
+			MH_GET_SCOPE_OR_GLOBAL_FALLBACK = LOOKUP.findStatic(JSLinker.class, "getScopeOrGlobalFallback", MethodType.methodType(Object.class, MutableCallSite.class, String.class, int.class, AtomicInteger.class, JSObject.class, JSContext.class));
 		} catch (Throwable e) {
 			throw new ExceptionInInitializerError(e);
 		}
@@ -438,6 +445,122 @@ public class JSLinker {
 	 MethodType type
 	) {
 		return JSIndexOps.bootstrapSetIndex(caller, name, type);
+	}
+
+	public static CallSite bootstrapPropEq(
+	 MethodHandles.Lookup caller,
+	 String name,
+	 MethodType type,
+	 String propName,
+	 int strictFlag
+	) {
+		String          sym     = SymbolTable.symbol(propName);
+		int             propId  = SymbolTable.id(sym);
+		boolean         strict  = strictFlag != 0;
+		ChainedCallSite site    = new ChainedCallSite(type, null);
+		MethodHandle    mega    = MethodHandles.insertArguments(UnboxedICMH.EQ_PROP_GENERIC, 0, sym, strict).asType(type);
+		site.setMegamorphicTarget(mega);
+		MethodHandle fallback = MethodHandles.insertArguments(UnboxedICMH.EQ_PROP_FALLBACK, 1, propId, sym, strict).bindTo(site).asType(type);
+		site.setInitialFallback(fallback);
+		site.setTarget(fallback);
+		return site;
+	}
+
+	public static CallSite bootstrapPropEqDouble(
+	 MethodHandles.Lookup caller,
+	 String name,
+	 MethodType type,
+	 String propName,
+	 int strictFlag
+	) {
+		String          sym     = SymbolTable.symbol(propName);
+		int             propId  = SymbolTable.id(sym);
+		boolean         strict  = strictFlag != 0;
+		ChainedCallSite site    = new ChainedCallSite(type, null);
+		MethodHandle    mega    = MethodHandles.insertArguments(UnboxedICMH.EQ_PROP_DOUBLE_GENERIC, 0, sym, strict).asType(type);
+		site.setMegamorphicTarget(mega);
+		MethodHandle fallback = MethodHandles.insertArguments(UnboxedICMH.EQ_PROP_DOUBLE_FALLBACK, 1, propId, sym, strict).bindTo(site).asType(type);
+		site.setInitialFallback(fallback);
+		site.setTarget(fallback);
+		return site;
+	}
+
+	public static CallSite bootstrapCopyProp(
+	 MethodHandles.Lookup caller,
+	 String name,
+	 MethodType type,
+	 String dstProp,
+	 String srcProp
+	) {
+		String          dstSym  = SymbolTable.symbol(dstProp);
+		String          srcSym  = SymbolTable.symbol(srcProp);
+		int             dstId   = SymbolTable.id(dstSym);
+		int             srcId   = SymbolTable.id(srcSym);
+		ChainedCallSite site    = new ChainedCallSite(type, null);
+		MethodHandle    mega    = MethodHandles.insertArguments(UnboxedICMH.COPY_PROP_GENERIC, 0, dstSym, srcSym).asType(type);
+		site.setMegamorphicTarget(mega);
+		MethodHandle fallback = MethodHandles.insertArguments(UnboxedICMH.COPY_PROP_FALLBACK, 1, dstId, srcId, dstSym, srcSym).bindTo(site).asType(type);
+		site.setInitialFallback(fallback);
+		site.setTarget(fallback);
+		return site;
+	}
+
+	public static CallSite bootstrapCmpProps(
+	 MethodHandles.Lookup caller,
+	 String name,
+	 MethodType type,
+	 String leftProp,
+	 String rightProp,
+	 int opCode
+	) {
+		String          leftSym  = SymbolTable.symbol(leftProp);
+		String          rightSym = SymbolTable.symbol(rightProp);
+		int             leftId   = SymbolTable.id(leftSym);
+		int             rightId  = SymbolTable.id(rightSym);
+		ChainedCallSite site     = new ChainedCallSite(type, null);
+		MethodHandle    mega     = MethodHandles.insertArguments(UnboxedICMH.CMP_PROPS_GENERIC, 0, leftSym, rightSym, opCode).asType(type);
+		site.setMegamorphicTarget(mega);
+		MethodHandle fallback = MethodHandles.insertArguments(UnboxedICMH.CMP_PROPS_FALLBACK, 1, leftId, rightId, leftSym, rightSym, opCode).bindTo(site).asType(type);
+		site.setInitialFallback(fallback);
+		site.setTarget(fallback);
+		return site;
+	}
+
+	public static CallSite bootstrapGetIndexProp(
+	 MethodHandles.Lookup caller,
+	 String name,
+	 MethodType type,
+	 String propName
+	) {
+		String          sym     = SymbolTable.symbol(propName);
+		int             propId  = SymbolTable.id(sym);
+		ChainedCallSite site    = new ChainedCallSite(type, null);
+		MethodHandle    mega    = MethodHandles.insertArguments(UnboxedICMH.GET_INDEX_PROP_GENERIC, 0, sym).asType(type);
+		site.setMegamorphicTarget(mega);
+		MethodHandle fallback = MethodHandles.insertArguments(UnboxedICMH.GET_INDEX_PROP_FALLBACK, 1, propId, sym).bindTo(site).asType(type);
+		site.setInitialFallback(fallback);
+		site.setTarget(fallback);
+		return site;
+	}
+
+	public static CallSite bootstrapSetIndexFromProp(
+	 MethodHandles.Lookup caller,
+	 String name,
+	 MethodType type,
+	 String propName
+	) {
+		String          sym     = SymbolTable.symbol(propName);
+		int             propId  = SymbolTable.id(sym);
+		boolean         intIdx  = type.parameterType(1) == int.class;
+		ChainedCallSite site    = new ChainedCallSite(type, null);
+		MethodHandle    megaMH  = intIdx ? UnboxedICMH.SET_INDEX_INT_FROM_PROP_GENERIC : UnboxedICMH.SET_INDEX_FROM_PROP_GENERIC;
+		MethodHandle    fbMH    = intIdx ? UnboxedICMH.SET_INDEX_INT_FROM_PROP_FALLBACK : UnboxedICMH.SET_INDEX_FROM_PROP_FALLBACK;
+		MethodHandle    mega    = MethodHandles.insertArguments(megaMH, 0, sym).asType(type);
+		site.setMegamorphicTarget(mega);
+		MethodHandle fallback = MethodHandles.insertArguments(fbMH, 1, propId, sym).bindTo(site).asType(type);
+		site.setInitialFallback(fallback);
+		site.setTarget(fallback);
+		return site;
 	}
 	//endregion
 
@@ -1322,12 +1445,14 @@ public class JSLinker {
 				byte currentBaseType = (byte) (type & JSShape.TYPE_MASK);
 				byte newBaseType     = (value instanceof Number) ? JSShape.TYPE_DOUBLE : JSShape.TYPE_OBJECT;
 				if (currentBaseType != newBaseType) {
-					jsObj.shape = shape.updatePropertyType(offset, newBaseType);
+					byte newSlotType = (byte) ((type & ~JSShape.TYPE_MASK) | newBaseType);
+					jsObj.shape = shape.updatePropertyType(offset, newSlotType);
 					if (newBaseType == JSShape.TYPE_DOUBLE) {
 						jsObj.setDoubleSlot(offset, JSOps.toDouble(value));
 					} else {
 						jsObj.setSlot(offset, value);
 					}
+					jsObj.onStructuralOrPropertyChange();
 					return;
 				}
 
@@ -1586,8 +1711,10 @@ public class JSLinker {
 
 				byte currentBaseType = (byte) (type & JSShape.TYPE_MASK);
 				if (currentBaseType != JSShape.TYPE_DOUBLE) {
-					jsObj.shape = shape.updatePropertyType(offset, JSShape.TYPE_DOUBLE);
+					byte newSlotType = (byte) ((type & ~JSShape.TYPE_MASK) | JSShape.TYPE_DOUBLE);
+					jsObj.shape = shape.updatePropertyType(offset, newSlotType);
 					jsObj.setDoubleSlot(offset, value);
+					jsObj.onStructuralOrPropertyChange();
 					return;
 				}
 
@@ -1931,7 +2058,11 @@ public class JSLinker {
 							}
 							SwitchPoint holderSp = holder.getOrCreateProtoSwitchPoint();
 							allSps.add(holderSp);
-							site.installProtoGuard(holderSp, allSps, test, exactCall);
+							if (jsObj.shape != JSShape.ROOT) {
+								site.installPolyProtoInvoke(jsObj.shape, holderSp, allSps, test, exactCall);
+							} else {
+								site.installProtoGuard(holderSp, allSps, test, exactCall);
+							}
 						} else {
 							site.installGuardOrSwitchMegamorphic(test, exactCall);
 						}
@@ -2139,8 +2270,11 @@ public class JSLinker {
 						// 否则（如 {} 对象 shape = ROOT），多个不同 prototype 共享同一 shape，
 						// 必须保留 proto 比较。
 						boolean hasProtoKeyedShape = (jsObj.shape != JSShape.ROOT);
+						boolean isTwoArgObjSite    = site.type().parameterCount() == 2 && site.type().parameterType(1) == Object.class;
 						if (hasProtoKeyedShape) {
-							test = MH_IS_EXACT_SHAPE.bindTo(jsObj.shape);
+							test = isTwoArgObjSite
+							 ? MH_IS_EXACT_SHAPE_SETTER_OBJECT.bindTo(jsObj.shape)
+							 : MH_IS_EXACT_SHAPE.bindTo(jsObj.shape);
 						} else {
 							test = (proto != null) ? MH_IS_EXACT_SHAPE_AND_PROTO.bindTo(jsObj.shape).bindTo(proto) : null;
 						}
@@ -2148,7 +2282,7 @@ public class JSLinker {
 						test = (site.getChainDepth() == 0) ? MH_IS_SAME_OBJECT.bindTo(jsObj) : MH_IS_EXACT_SHAPE.bindTo(jsObj.shape);
 					}
 					if (test != null) {
-						if (site.type().parameterCount() > 1) {
+						if (test.type().parameterCount() < site.type().parameterCount() && site.type().parameterCount() > 1) {
 							test = MethodHandles.dropArguments(test, 1, site.type().parameterList().subList(1, site.type().parameterCount()));
 						}
 						int          arity         = args.length;
@@ -2192,7 +2326,11 @@ public class JSLinker {
 								}
 								SwitchPoint holderSp = holder.getOrCreateProtoSwitchPoint();
 								allSps.add(holderSp);
-								site.installProtoGuard(holderSp, allSps, test, exactFuncCall);
+								if (jsObj.shape != JSShape.ROOT) {
+									site.installPolyProtoInvoke(jsObj.shape, holderSp, allSps, test, exactFuncCall);
+								} else {
+									site.installProtoGuard(holderSp, allSps, test, exactFuncCall);
+								}
 							} else {
 								site.installGuardOrSwitchMegamorphic(test, exactFuncCall.asType(site.type()));
 							}
@@ -2212,8 +2350,11 @@ public class JSLinker {
 						default -> MethodHandles.insertArguments(MH_CALL_OWN_METHOD_N, 0, ownOffset)
 						 .asCollector(1, Object[].class, arity);
 					};
-					MethodHandle test = MH_IS_EXACT_SHAPE.bindTo(jsObj.shape);
-					if (site.type().parameterCount() > 1) {
+					boolean isTwoArgObjSite = site.type().parameterCount() == 2 && site.type().parameterType(1) == Object.class;
+					MethodHandle test = isTwoArgObjSite
+					 ? MH_IS_EXACT_SHAPE_SETTER_OBJECT.bindTo(jsObj.shape)
+					 : MH_IS_EXACT_SHAPE.bindTo(jsObj.shape);
+					if (!isTwoArgObjSite && site.type().parameterCount() > 1) {
 						test = MethodHandles.dropArguments(test, 1, site.type().parameterList().subList(1, site.type().parameterCount()));
 					}
 					site.installGuardOrSwitchMegamorphic(test, callMh.asType(site.type()));
@@ -2456,6 +2597,68 @@ public class JSLinker {
 	}
 
 	public static Object getScopeOrGlobal(JSObject scope, JSContext cx, String name, int slot) {
+		if (scope == null && cx != null && !BuiltinProtector.isProtectedGlobalSlot(slot)) {
+			return cx.getSlotFast(slot);
+		}
+		return getScopeOrGlobalSlow(scope, cx, name, slot);
+	}
+
+	public static boolean isNullScope(JSObject scope, JSContext cx) {
+		return scope == null;
+	}
+
+	public static boolean isNullScopeAndContext(JSContext expectedCx, JSObject scope, JSContext cx) {
+		return scope == null && cx == expectedCx;
+	}
+
+	public static Object getScopeOrGlobalBound(String name, int slot, JSObject scope, JSContext cx) {
+		return getScopeOrGlobal(scope, cx, name, slot);
+	}
+
+	public static CallSite bootstrapGetScopeOrGlobal(MethodHandles.Lookup lookup, String opName, MethodType type, String name, int slot) {
+		MutableCallSite site = new MutableCallSite(type);
+		AtomicInteger transitions = new AtomicInteger(0);
+		MethodHandle fallback = MethodHandles.insertArguments(MH_GET_SCOPE_OR_GLOBAL_FALLBACK, 0, site, name, slot, transitions);
+		site.setTarget(fallback);
+		return site;
+	}
+
+	private static Object getScopeOrGlobalFallback(MutableCallSite site, String name, int slot, AtomicInteger transitions, JSObject scope, JSContext cx) {
+		Object val = getScopeOrGlobal(scope, cx, name, slot);
+		if (scope == null) {
+			int t = transitions.getAndIncrement();
+			if (t < 2) {
+				MethodHandle selfFallback = MethodHandles.insertArguments(MH_GET_SCOPE_OR_GLOBAL_FALLBACK, 0, site, name, slot, transitions);
+				if (BuiltinProtector.isGlobalSlotValid(slot)) {
+					SwitchPoint sp = BuiltinProtector.getGlobalSlotSwitchPoint(slot);
+					Object      c  = BuiltinProtector.getGlobalConstant(slot);
+					if (sp != null && !sp.hasBeenInvalidated() && c != null) {
+						MethodHandle constTarget = MethodHandles.dropArguments(MethodHandles.constant(Object.class, c), 0, JSObject.class, JSContext.class);
+						MethodHandle guarded     = MethodHandles.guardWithTest(MH_IS_NULL_SCOPE, constTarget, selfFallback);
+						site.setTarget(sp.guardWithTest(guarded, selfFallback));
+						return val;
+					}
+				} else if (cx != null && !BuiltinProtector.isProtectedGlobalSlot(slot)) {
+					SwitchPoint sp = cx.getStableSlotSwitchPoint(slot);
+					if (sp != null && !sp.hasBeenInvalidated()) {
+						MethodHandle constTarget = MethodHandles.dropArguments(MethodHandles.constant(Object.class, val), 0, JSObject.class, JSContext.class);
+						MethodHandle guard       = MH_IS_NULL_SCOPE_AND_CONTEXT.bindTo(cx);
+						MethodHandle guarded     = MethodHandles.guardWithTest(guard, constTarget, selfFallback);
+						site.setTarget(sp.guardWithTest(guarded, selfFallback));
+						return val;
+					}
+				}
+				if (cx != null && !BuiltinProtector.isProtectedGlobalSlot(slot) && cx.isSlotMutable(slot)) {
+					site.setTarget(MethodHandles.insertArguments(MH_GET_SCOPE_OR_GLOBAL_BOUND, 0, name, slot));
+				}
+				return val;
+			}
+		}
+		site.setTarget(MethodHandles.insertArguments(MH_GET_SCOPE_OR_GLOBAL_BOUND, 0, name, slot));
+		return val;
+	}
+
+	private static Object getScopeOrGlobalSlow(JSObject scope, JSContext cx, String name, int slot) {
 		if (scope != null && scope.has(name)) {
 			return scope.get(name);
 		}
@@ -2476,6 +2679,14 @@ public class JSLinker {
 	}
 
 	public static void setScopeOrGlobal(JSObject scope, JSContext cx, String name, int slot, Object value) {
+		if (scope == null && cx != null) {
+			cx.setSlot(slot, value);
+			return;
+		}
+		setScopeOrGlobalSlow(scope, cx, name, slot, value);
+	}
+
+	private static void setScopeOrGlobalSlow(JSObject scope, JSContext cx, String name, int slot, Object value) {
 		if (scope != null && scope.has(name)) {
 			scope.setScopeVar(name, value);
 		} else if (cx != null) {
@@ -3041,18 +3252,32 @@ public class JSLinker {
 			int     offset = (propId >= 0) ? shape.getOffset(propId) : shape.getOffset(propName);
 			if (offset >= 0) {
 				byte type = shape.getSlotType(offset);
+				if ((type & JSShape.FLAG_ACCESSOR) != 0) {
+					MethodHandle test = MH_IS_EXACT_SHAPE.bindTo(shape);
+					MethodHandle getterTarget = MethodHandles.filterReturnValue(
+					 MethodHandles.insertArguments(MH_GET_ACCESSOR_PROP, 0, offset),
+					 MH_TO_INT
+					);
+					site.installGuardOrSwitchMegamorphic(test, getterTarget.asType(site.type()));
+					return JSOps.toInt(getAccessorProp(offset, target));
+				}
 				site.recordShape(shape, offset, type);
+				boolean isDoubleSlot = (type & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
 				if (site.isMegamorphic()) {
-					return (type == JSShape.TYPE_DOUBLE) ? (int) jsObj.getDoubleSlot(offset) : JSOps.toInt(jsObj.getSlot(offset));
+					return isDoubleSlot ? JSOps.toInt(jsObj.getDoubleSlot(offset)) : JSOps.toInt(jsObj.getSlot(offset));
 				}
 
 				if (site.isOffsetEquivalent()) {
-					int          commonOff        = site.getCommonOffset();
-					MethodHandle test             = buildMultiShapeGuard(site.getRecordedShapesArray(), site.getPropId(), commonOff);
-					MethodHandle directSlotGetter = MethodHandles.insertArguments(MH_GET_JS_OBJ_SLOT_INT, 0, commonOff);
-					MethodHandle fallbackTarget   = getAdaptiveFallback(site);
+					int          commonOff      = site.getCommonOffset();
+					byte         commonType     = site.getCommonType();
+					boolean      isCommonDouble = (commonType & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
+					MethodHandle test           = buildMultiShapeGuard(site.getRecordedShapesArray(), site.getPropId(), commonOff);
+					MethodHandle directSlotGetter = (commonOff < 8 && isCommonDouble)
+					 ? MH_GET_SLOT_DOUBLE_AS_INT[commonOff]
+					 : MethodHandles.insertArguments(MH_GET_JS_OBJ_SLOT_INT, 0, commonOff);
+					MethodHandle fallbackTarget = getAdaptiveFallback(site);
 					site.setTarget(MethodHandles.guardWithTest(test, directSlotGetter.asType(site.type()), fallbackTarget.asType(site.type())));
-					return JSOps.toInt(jsObj.getSlot(commonOff));
+					return isCommonDouble ? JSOps.toInt(jsObj.getDoubleSlot(commonOff)) : JSOps.toInt(jsObj.getSlot(commonOff));
 				}
 
 				// 异槽多态：一旦观测到 >= 2 个异槽 Shape，挂载扁平 switch，消除 LambdaForm 嵌套深度
@@ -3060,11 +3285,13 @@ public class JSLinker {
 					MethodHandle fb = getAdaptiveFallback(site);
 					site.installFlatPolyGuard(buildFlatPolySwitchInt(site.snapshotPoly(), fb));
 				} else {
-					MethodHandle test             = MH_IS_EXACT_SHAPE.bindTo(shape);
-					MethodHandle directSlotGetter = MethodHandles.insertArguments(MH_GET_JS_OBJ_SLOT_INT, 0, offset);
+					MethodHandle test = MH_IS_EXACT_SHAPE.bindTo(shape);
+					MethodHandle directSlotGetter = (offset < 8 && isDoubleSlot)
+					 ? MH_GET_SLOT_DOUBLE_AS_INT[offset]
+					 : MethodHandles.insertArguments(MH_GET_JS_OBJ_SLOT_INT, 0, offset);
 					site.installGuardOrSwitchMegamorphic(test, directSlotGetter);
 				}
-				return JSOps.toInt(jsObj.getSlot(offset));
+				return isDoubleSlot ? JSOps.toInt(jsObj.getDoubleSlot(offset)) : JSOps.toInt(jsObj.getSlot(offset));
 			} else {
 				// 原型链属性快速查找与 SwitchPoint 守卫挂载 (Int 专用快速路径)
 				JSObject proto = jsObj.getPrototype();
@@ -3224,6 +3451,15 @@ public class JSLinker {
 			int     offset = (propId >= 0) ? shape.getOffset(propId) : shape.getOffset(propName);
 			if (offset >= 0) {
 				byte type = shape.getSlotType(offset);
+				if ((type & JSShape.FLAG_ACCESSOR) != 0) {
+					MethodHandle test = MH_IS_EXACT_SHAPE.bindTo(shape);
+					MethodHandle getterTarget = MethodHandles.filterReturnValue(
+					 MethodHandles.insertArguments(MH_GET_ACCESSOR_PROP, 0, offset),
+					 MH_TO_DOUBLE
+					);
+					site.installGuardOrSwitchMegamorphic(test, getterTarget.asType(site.type()));
+					return JSOps.toDouble(getAccessorProp(offset, target));
+				}
 				site.recordShape(shape, offset, type);
 				if (site.isMegamorphic()) {
 					return (type == JSShape.TYPE_DOUBLE) ? jsObj.getDoubleSlot(offset) : JSOps.toDouble(jsObj.getSlot(offset));
@@ -3423,6 +3659,15 @@ public class JSLinker {
 			int     offset = (propId >= 0) ? shape.getOffset(propId) : shape.getOffset(propName);
 			if (offset >= 0) {
 				byte type = shape.getSlotType(offset);
+				if ((type & JSShape.FLAG_ACCESSOR) != 0) {
+					MethodHandle test = MH_IS_EXACT_SHAPE.bindTo(shape);
+					MethodHandle getterTarget = MethodHandles.filterReturnValue(
+					 MethodHandles.insertArguments(MH_GET_ACCESSOR_PROP, 0, offset),
+					 MH_TO_LONG
+					);
+					site.installGuardOrSwitchMegamorphic(test, getterTarget.asType(site.type()));
+					return JSOps.toLong(getAccessorProp(offset, target));
+				}
 				site.recordShape(shape, offset, type);
 				if (site.isMegamorphic()) {
 					return (type == JSShape.TYPE_DOUBLE) ? (long) jsObj.getDoubleSlot(offset) : JSOps.toLong(jsObj.getSlot(offset));
@@ -3710,6 +3955,445 @@ public class JSLinker {
 				}
 			}
 		}
+	}
+	//endregion
+
+	//region 无装箱属性比较 / 属性拷贝 / 下标属性读写 IC
+
+	private static boolean isPlainOwnJSObj(Object obj) {
+		return obj instanceof JSObject jsObj
+		       && jsObj.getProtoSwitchPoint() == null
+		       && !jsObj.isArrayPrototype()
+		       && !(obj instanceof JSArray)
+		       && !(obj instanceof JSContext.JSGlobalThis);
+	}
+
+	public static boolean isExactShapeArg1(JSShape expectedShape, Object unused0, Object srcObj) {
+		return srcObj instanceof JSObject s && s.shape == expectedShape;
+	}
+
+	public static boolean isExactShapeArg2(JSShape expectedShape, Object unused0, Object unused1, Object srcObj) {
+		return srcObj instanceof JSObject s && s.shape == expectedShape;
+	}
+
+	public static boolean isExactShapeIntArg2(JSShape expectedShape, Object unused0, int unused1, Object srcObj) {
+		return srcObj instanceof JSObject s && s.shape == expectedShape;
+	}
+
+	public static boolean isExactShapePair(JSShape dstShape, JSShape srcShape, Object dst, Object src) {
+		return dst instanceof JSObject d && d.shape == dstShape
+		       && src instanceof JSObject s && s.shape == srcShape;
+	}
+
+	public static boolean eqPropDoubleFast(int offset, boolean strict, Object target, Object rhs) {
+		double val = ((JSObject) target).getDoubleSlot(offset);
+		return strict ? JSOps.isStrictEqDouble(rhs, val) : JSOps.isEqDouble(rhs, val);
+	}
+
+	public static boolean eqPropObjectFast(int offset, boolean strict, Object target, Object rhs) {
+		Object val = ((JSObject) target).getRawObjectSlot(offset);
+		if (val == JSObject.NOT_FOUND) val = JSUndefined.INSTANCE;
+		return strict ? JSOps.isStrictEq(val, rhs) : JSOps.isEq(val, rhs);
+	}
+
+	public static boolean eqPropGeneric(String propName, boolean strict, Object target, Object rhs) {
+		Object val = getPropGeneric(target, propName);
+		return strict ? JSOps.isStrictEq(val, rhs) : JSOps.isEq(val, rhs);
+	}
+
+	public static boolean eqPropFallback(ChainedCallSite site, int propId, String propName, boolean strict,
+	                                     Object target, Object rhs) {
+		if (isPlainOwnJSObj(target)) {
+			JSObject jsObj  = (JSObject) target;
+			JSShape  shape  = jsObj.shape;
+			int      offset = shape.getOffset(propId);
+			if (offset >= 0) {
+				byte type = shape.getSlotType(offset);
+				if ((type & JSShape.FLAG_ACCESSOR) == 0) {
+					boolean      isDouble = (type & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
+					MethodHandle test     = MH_IS_EXACT_SHAPE_SETTER_OBJECT.bindTo(shape);
+					MethodHandle fastMH   = MethodHandles.insertArguments(
+					 isDouble ? UnboxedICMH.EQ_PROP_DOUBLE_FAST : UnboxedICMH.EQ_PROP_OBJECT_FAST,
+					 0, offset, strict
+					).asType(site.type());
+					site.installGuardOrSwitchMegamorphic(test, fastMH);
+					return isDouble
+					 ? eqPropDoubleFast(offset, strict, target, rhs)
+					 : eqPropObjectFast(offset, strict, target, rhs);
+				}
+			}
+		}
+		return eqPropGeneric(propName, strict, target, rhs);
+	}
+
+	public static boolean eqPropDoubleWithDoubleFast(int offset, Object target, double rhs) {
+		return ((JSObject) target).getDoubleSlot(offset) == rhs;
+	}
+
+	public static boolean eqPropObjectWithDoubleFast(int offset, boolean strict, Object target, double rhs) {
+		Object val = ((JSObject) target).getRawObjectSlot(offset);
+		if (val == JSObject.NOT_FOUND) val = JSUndefined.INSTANCE;
+		return strict ? JSOps.isStrictEqDouble(val, rhs) : JSOps.isEqDouble(val, rhs);
+	}
+
+	public static boolean eqPropDoubleGeneric(String propName, boolean strict, Object target, double rhs) {
+		Object val = getPropGeneric(target, propName);
+		return strict ? JSOps.isStrictEqDouble(val, rhs) : JSOps.isEqDouble(val, rhs);
+	}
+
+	public static boolean eqPropDoubleFallback(ChainedCallSite site, int propId, String propName, boolean strict,
+	                                           Object target, double rhs) {
+		if (isPlainOwnJSObj(target)) {
+			JSObject jsObj  = (JSObject) target;
+			JSShape  shape  = jsObj.shape;
+			int      offset = shape.getOffset(propId);
+			if (offset >= 0) {
+				byte type = shape.getSlotType(offset);
+				if ((type & JSShape.FLAG_ACCESSOR) == 0) {
+					boolean      isDouble = (type & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
+					MethodHandle test     = MH_IS_EXACT_SHAPE_SETTER_DOUBLE.bindTo(shape);
+					MethodHandle fastMH   = isDouble
+					 ? MethodHandles.insertArguments(UnboxedICMH.EQ_PROP_DOUBLE_WITH_DOUBLE_FAST, 0, offset).asType(site.type())
+					 : MethodHandles.insertArguments(UnboxedICMH.EQ_PROP_OBJECT_WITH_DOUBLE_FAST, 0, offset, strict).asType(site.type());
+					site.installGuardOrSwitchMegamorphic(test, fastMH);
+					return isDouble
+					 ? eqPropDoubleWithDoubleFast(offset, target, rhs)
+					 : eqPropObjectWithDoubleFast(offset, strict, target, rhs);
+				}
+			}
+		}
+		return eqPropDoubleGeneric(propName, strict, target, rhs);
+	}
+
+	public static void copyPropDoubleInObjectFast(int dstOff, int srcOff, Object dst, Object src) {
+		JSObject.copyDoubleInObjectSlot((JSObject) dst, dstOff, (JSObject) src, srcOff);
+	}
+
+	public static void copyPropDoubleFast(int dstOff, int srcOff, Object dst, Object src) {
+		((JSObject) dst).setDoubleSlot(dstOff, ((JSObject) src).getDoubleSlot(srcOff));
+	}
+
+	public static void copyPropObjectFast(int dstOff, int srcOff, Object dst, Object src) {
+		Object val = ((JSObject) src).getRawObjectSlot(srcOff);
+		((JSObject) dst).setSlot(dstOff, val == JSObject.NOT_FOUND ? JSUndefined.INSTANCE : val);
+	}
+
+	public static void copyPropGeneric(String dstProp, String srcProp, Object dst, Object src) {
+		setPropGeneric(dst, getPropGeneric(src, srcProp), dstProp);
+	}
+
+	public static void copyPropFallback(ChainedCallSite site, int dstId, int srcId, String dstProp, String srcProp,
+	                                    Object dst, Object src) {
+		if (isPlainOwnJSObj(dst) && isPlainOwnJSObj(src)) {
+			JSObject dstObj   = (JSObject) dst;
+			JSObject srcObj   = (JSObject) src;
+			JSShape  dstShape = dstObj.shape;
+			JSShape  srcShape = srcObj.shape;
+			int      dstOff   = dstShape.getOffset(dstId);
+			int      srcOff   = srcShape.getOffset(srcId);
+			if (srcOff >= 0 && (srcShape.getSlotType(srcOff) & JSShape.FLAG_ACCESSOR) == 0) {
+				boolean srcIsDouble = (srcShape.getSlotType(srcOff) & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
+				if (dstOff >= 0) {
+					byte dstType = dstShape.getSlotType(dstOff);
+					if ((dstType & (JSShape.FLAG_ACCESSOR | JSShape.FLAG_NOT_WRITABLE)) == 0) {
+						boolean dstIsDouble = (dstType & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
+						if (srcIsDouble == dstIsDouble) {
+							MethodHandle test = UnboxedICMH.IS_EXACT_SHAPE_PAIR.bindTo(dstShape).bindTo(srcShape);
+							MethodHandle fastBase = !srcIsDouble
+							 ? UnboxedICMH.COPY_PROP_OBJECT_FAST
+							 : ((dstOff < 8 && srcOff < 8) ? UnboxedICMH.COPY_PROP_DOUBLE_IN_OBJ_FAST : UnboxedICMH.COPY_PROP_DOUBLE_FAST);
+							MethodHandle fastMH = MethodHandles.insertArguments(fastBase, 0, dstOff, srcOff).asType(site.type());
+							site.installGuardOrSwitchMegamorphic(test, fastMH);
+							if (srcIsDouble) {
+								if (dstOff < 8 && srcOff < 8) {
+									copyPropDoubleInObjectFast(dstOff, srcOff, dst, src);
+								} else {
+									copyPropDoubleFast(dstOff, srcOff, dst, src);
+								}
+							} else {
+								copyPropObjectFast(dstOff, srcOff, dst, src);
+							}
+							return;
+						}
+						// 槽位基础类型正在过渡（如 null -> double），直接无装箱更新 Shape 并写入，不在过渡态挂 Guard
+						byte newBase     = srcIsDouble ? JSShape.TYPE_DOUBLE : JSShape.TYPE_OBJECT;
+						byte newSlotType = (byte) ((dstType & ~JSShape.TYPE_MASK) | newBase);
+						dstObj.shape = dstShape.updatePropertyType(dstOff, newSlotType);
+						if (srcIsDouble) {
+							dstObj.setDoubleSlot(dstOff, srcObj.getDoubleSlot(srcOff));
+						} else {
+							Object val = srcObj.getRawObjectSlot(srcOff);
+							dstObj.setSlot(dstOff, val == JSObject.NOT_FOUND ? JSUndefined.INSTANCE : val);
+						}
+						dstObj.onStructuralOrPropertyChange();
+						return;
+					}
+				}
+			}
+		}
+		copyPropGeneric(dstProp, srcProp, dst, src);
+	}
+
+	public static Object getIndexPropDoubleFast(int offset, Object arr, Object srcObj) {
+		return JSIndexOps.getIndexWithDoubleKey(arr, ((JSObject) srcObj).getDoubleSlot(offset));
+	}
+
+	public static Object getIndexPropObjectFast(int offset, Object arr, Object srcObj) {
+		Object key = ((JSObject) srcObj).getRawObjectSlot(offset);
+		return getIndex(arr, key == JSObject.NOT_FOUND ? JSUndefined.INSTANCE : key);
+	}
+
+	public static Object getIndexPropGeneric(String propName, Object arr, Object srcObj) {
+		return getIndex(arr, getPropGeneric(srcObj, propName));
+	}
+
+	public static Object getIndexPropFallback(ChainedCallSite site, int propId, String propName,
+	                                          Object arr, Object srcObj) {
+		if (isPlainOwnJSObj(srcObj)) {
+			JSObject jsObj  = (JSObject) srcObj;
+			JSShape  shape  = jsObj.shape;
+			int      offset = shape.getOffset(propId);
+			if (offset >= 0 && (shape.getSlotType(offset) & JSShape.FLAG_ACCESSOR) == 0) {
+				boolean      isDouble = (shape.getSlotType(offset) & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
+				MethodHandle test     = UnboxedICMH.IS_EXACT_SHAPE_ARG1.bindTo(shape);
+				MethodHandle fastMH = MethodHandles.insertArguments(
+				 isDouble ? UnboxedICMH.GET_INDEX_PROP_DOUBLE_FAST : UnboxedICMH.GET_INDEX_PROP_OBJECT_FAST,
+				 0, offset
+				).asType(site.type());
+				site.installGuardOrSwitchMegamorphic(test, fastMH);
+				return isDouble ? getIndexPropDoubleFast(offset, arr, srcObj) : getIndexPropObjectFast(offset, arr, srcObj);
+			}
+		}
+		return getIndexPropGeneric(propName, arr, srcObj);
+	}
+
+	public static void setIndexFromPropDoubleFast(int offset, Object arr, Object index, Object srcObj) {
+		JSIndexOps.setIndexWithDoubleValue(arr, index, ((JSObject) srcObj).getDoubleSlot(offset));
+	}
+
+	public static void setIndexFromPropObjectFast(int offset, Object arr, Object index, Object srcObj) {
+		Object val = ((JSObject) srcObj).getRawObjectSlot(offset);
+		setIndex(arr, index, val == JSObject.NOT_FOUND ? JSUndefined.INSTANCE : val);
+	}
+
+	public static void setIndexFromPropGeneric(String propName, Object arr, Object index, Object srcObj) {
+		setIndex(arr, index, getPropGeneric(srcObj, propName));
+	}
+
+	public static void setIndexIntFromPropDoubleFast(int offset, Object arr, int index, Object srcObj) {
+		JSIndexOps.setIndexIntWithDoubleValue(arr, index, ((JSObject) srcObj).getDoubleSlot(offset));
+	}
+
+	public static void setIndexIntFromPropObjectFast(int offset, Object arr, int index, Object srcObj) {
+		Object val = ((JSObject) srcObj).getRawObjectSlot(offset);
+		setIndex(arr, index, val == JSObject.NOT_FOUND ? JSUndefined.INSTANCE : val);
+	}
+
+	public static void setIndexIntFromPropGeneric(String propName, Object arr, int index, Object srcObj) {
+		setIndex(arr, index, getPropGeneric(srcObj, propName));
+	}
+
+	public static void setIndexFromPropFallback(ChainedCallSite site, int propId, String propName,
+	                                            Object arr, Object index, Object srcObj) {
+		if (isPlainOwnJSObj(srcObj)) {
+			JSObject jsObj  = (JSObject) srcObj;
+			JSShape  shape  = jsObj.shape;
+			int      offset = shape.getOffset(propId);
+			if (offset >= 0 && (shape.getSlotType(offset) & JSShape.FLAG_ACCESSOR) == 0) {
+				boolean      isDouble = (shape.getSlotType(offset) & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
+				MethodHandle test     = UnboxedICMH.IS_EXACT_SHAPE_ARG2.bindTo(shape);
+				MethodHandle fastMH = MethodHandles.insertArguments(
+				 isDouble ? UnboxedICMH.SET_INDEX_FROM_PROP_DOUBLE_FAST : UnboxedICMH.SET_INDEX_FROM_PROP_OBJECT_FAST,
+				 0, offset
+				).asType(site.type());
+				site.installGuardOrSwitchMegamorphic(test, fastMH);
+				if (isDouble) {
+					setIndexFromPropDoubleFast(offset, arr, index, srcObj);
+				} else {
+					setIndexFromPropObjectFast(offset, arr, index, srcObj);
+				}
+				return;
+			}
+		}
+		setIndexFromPropGeneric(propName, arr, index, srcObj);
+	}
+
+	public static void setIndexIntFromPropFallback(ChainedCallSite site, int propId, String propName,
+	                                               Object arr, int index, Object srcObj) {
+		if (isPlainOwnJSObj(srcObj)) {
+			JSObject jsObj  = (JSObject) srcObj;
+			JSShape  shape  = jsObj.shape;
+			int      offset = shape.getOffset(propId);
+			if (offset >= 0 && (shape.getSlotType(offset) & JSShape.FLAG_ACCESSOR) == 0) {
+				boolean      isDouble = (shape.getSlotType(offset) & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
+				MethodHandle test     = UnboxedICMH.IS_EXACT_SHAPE_INT_ARG2.bindTo(shape);
+				MethodHandle fastMH = MethodHandles.insertArguments(
+				 isDouble ? UnboxedICMH.SET_INDEX_INT_FROM_PROP_DOUBLE_FAST : UnboxedICMH.SET_INDEX_INT_FROM_PROP_OBJECT_FAST,
+				 0, offset
+				).asType(site.type());
+				site.installGuardOrSwitchMegamorphic(test, fastMH);
+				if (isDouble) {
+					setIndexIntFromPropDoubleFast(offset, arr, index, srcObj);
+				} else {
+					setIndexIntFromPropObjectFast(offset, arr, index, srcObj);
+				}
+				return;
+			}
+		}
+		setIndexIntFromPropGeneric(propName, arr, index, srcObj);
+	}
+
+	private static boolean cmpRel(int opCode, Object a, Object b) {
+		return switch (opCode) {
+			case 0 -> JSOps.isLt(a, b);
+			case 1 -> JSOps.isLte(a, b);
+			case 2 -> JSOps.isGt(a, b);
+			case 3 -> JSOps.isGte(a, b);
+			default -> throw new IllegalArgumentException("Invalid opCode: " + opCode);
+		};
+	}
+
+	private static boolean cmpDouble(int opCode, double a, double b) {
+		return switch (opCode) {
+			case 0 -> a < b;
+			case 1 -> a <= b;
+			case 2 -> a > b;
+			case 3 -> a >= b;
+			default -> throw new IllegalArgumentException("Invalid opCode: " + opCode);
+		};
+	}
+
+	public static boolean cmpPropsDoubleLt(int leftOff, int rightOff, Object left, Object right) {
+		return ((JSObject) left).getDoubleSlot(leftOff) < ((JSObject) right).getDoubleSlot(rightOff);
+	}
+
+	public static boolean cmpPropsDoubleLte(int leftOff, int rightOff, Object left, Object right) {
+		return ((JSObject) left).getDoubleSlot(leftOff) <= ((JSObject) right).getDoubleSlot(rightOff);
+	}
+
+	public static boolean cmpPropsDoubleGt(int leftOff, int rightOff, Object left, Object right) {
+		return ((JSObject) left).getDoubleSlot(leftOff) > ((JSObject) right).getDoubleSlot(rightOff);
+	}
+
+	public static boolean cmpPropsDoubleGte(int leftOff, int rightOff, Object left, Object right) {
+		return ((JSObject) left).getDoubleSlot(leftOff) >= ((JSObject) right).getDoubleSlot(rightOff);
+	}
+
+	public static boolean cmpPropsDoubleObjFast(int leftOff, int rightOff, int opCode, Object left, Object right) {
+		double da = ((JSObject) left).getDoubleSlot(leftOff);
+		Object rb = ((JSObject) right).getRawObjectSlot(rightOff);
+		if (rb == JSObject.NOT_FOUND) rb = JSUndefined.INSTANCE;
+		double db = (rb instanceof String s) ? JSOps.stringToDouble(s) : JSOps.toDouble(rb);
+		return cmpDouble(opCode, da, db);
+	}
+
+	public static boolean cmpPropsObjDoubleFast(int leftOff, int rightOff, int opCode, Object left, Object right) {
+		Object la = ((JSObject) left).getRawObjectSlot(leftOff);
+		if (la == JSObject.NOT_FOUND) la = JSUndefined.INSTANCE;
+		double da = (la instanceof String s) ? JSOps.stringToDouble(s) : JSOps.toDouble(la);
+		double db = ((JSObject) right).getDoubleSlot(rightOff);
+		return cmpDouble(opCode, da, db);
+	}
+
+	public static boolean cmpPropsObjObjFast(int leftOff, int rightOff, int opCode, Object left, Object right) {
+		Object la = ((JSObject) left).getRawObjectSlot(leftOff);
+		if (la == JSObject.NOT_FOUND) la = JSUndefined.INSTANCE;
+		Object rb = ((JSObject) right).getRawObjectSlot(rightOff);
+		if (rb == JSObject.NOT_FOUND) rb = JSUndefined.INSTANCE;
+		return cmpRel(opCode, la, rb);
+	}
+
+	public static boolean cmpPropsGeneric(String leftProp, String rightProp, int opCode, Object left, Object right) {
+		Object la = getPropGeneric(left, leftProp);
+		Object rb = getPropGeneric(right, rightProp);
+		return cmpRel(opCode, la, rb);
+	}
+
+	public static boolean cmpPropsFallback(ChainedCallSite site, int leftId, int rightId,
+	                                       String leftProp, String rightProp, int opCode,
+	                                       Object left, Object right) {
+		if (isPlainOwnJSObj(left) && isPlainOwnJSObj(right)) {
+			JSObject leftObj    = (JSObject) left;
+			JSObject rightObj   = (JSObject) right;
+			JSShape  leftShape  = leftObj.shape;
+			JSShape  rightShape = rightObj.shape;
+			int      leftOff    = leftShape.getOffset(leftId);
+			int      rightOff   = rightShape.getOffset(rightId);
+			if (leftOff >= 0 && rightOff >= 0
+			    && (leftShape.getSlotType(leftOff) & JSShape.FLAG_ACCESSOR) == 0
+			    && (rightShape.getSlotType(rightOff) & JSShape.FLAG_ACCESSOR) == 0) {
+				boolean      leftIsDouble  = (leftShape.getSlotType(leftOff) & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
+				boolean      rightIsDouble = (rightShape.getSlotType(rightOff) & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
+				MethodHandle test          = UnboxedICMH.IS_EXACT_SHAPE_PAIR.bindTo(leftShape).bindTo(rightShape);
+				if (leftIsDouble && rightIsDouble) {
+					MethodHandle targetBase = switch (opCode) {
+						case 0 -> UnboxedICMH.CMP_PROPS_DOUBLE_LT;
+						case 1 -> UnboxedICMH.CMP_PROPS_DOUBLE_LTE;
+						case 2 -> UnboxedICMH.CMP_PROPS_DOUBLE_GT;
+						case 3 -> UnboxedICMH.CMP_PROPS_DOUBLE_GTE;
+						default -> throw new IllegalArgumentException("Invalid opCode: " + opCode);
+					};
+					MethodHandle fastMH = MethodHandles.insertArguments(targetBase, 0, leftOff, rightOff).asType(site.type());
+					site.installGuardOrSwitchMegamorphic(test, fastMH);
+					return cmpDouble(opCode, leftObj.getDoubleSlot(leftOff), rightObj.getDoubleSlot(rightOff));
+				} else if (leftIsDouble) {
+					MethodHandle fastMH = MethodHandles.insertArguments(UnboxedICMH.CMP_PROPS_DOUBLE_OBJ_FAST, 0, leftOff, rightOff, opCode).asType(site.type());
+					site.installGuardOrSwitchMegamorphic(test, fastMH);
+					return cmpPropsDoubleObjFast(leftOff, rightOff, opCode, left, right);
+				} else if (rightIsDouble) {
+					MethodHandle fastMH = MethodHandles.insertArguments(UnboxedICMH.CMP_PROPS_OBJ_DOUBLE_FAST, 0, leftOff, rightOff, opCode).asType(site.type());
+					site.installGuardOrSwitchMegamorphic(test, fastMH);
+					return cmpPropsObjDoubleFast(leftOff, rightOff, opCode, left, right);
+				} else {
+					MethodHandle fastMH = MethodHandles.insertArguments(UnboxedICMH.CMP_PROPS_OBJ_OBJ_FAST, 0, leftOff, rightOff, opCode).asType(site.type());
+					site.installGuardOrSwitchMegamorphic(test, fastMH);
+					return cmpPropsObjObjFast(leftOff, rightOff, opCode, left, right);
+				}
+			}
+		}
+		return cmpPropsGeneric(leftProp, rightProp, opCode, left, right);
+	}
+
+	private static final class UnboxedICMH {
+		static final MethodHandle
+		 IS_EXACT_SHAPE_ARG1               = findStaticMH(JSLinker.class, "isExactShapeArg1", MethodType.methodType(boolean.class, JSShape.class, Object.class, Object.class)),
+		 IS_EXACT_SHAPE_ARG2               = findStaticMH(JSLinker.class, "isExactShapeArg2", MethodType.methodType(boolean.class, JSShape.class, Object.class, Object.class, Object.class)),
+		 IS_EXACT_SHAPE_INT_ARG2           = findStaticMH(JSLinker.class, "isExactShapeIntArg2", MethodType.methodType(boolean.class, JSShape.class, Object.class, int.class, Object.class)),
+		 IS_EXACT_SHAPE_PAIR               = findStaticMH(JSLinker.class, "isExactShapePair", MethodType.methodType(boolean.class, JSShape.class, JSShape.class, Object.class, Object.class)),
+		 EQ_PROP_DOUBLE_FAST               = findStaticMH(JSLinker.class, "eqPropDoubleFast", MethodType.methodType(boolean.class, int.class, boolean.class, Object.class, Object.class)),
+		 EQ_PROP_OBJECT_FAST               = findStaticMH(JSLinker.class, "eqPropObjectFast", MethodType.methodType(boolean.class, int.class, boolean.class, Object.class, Object.class)),
+		 EQ_PROP_GENERIC                   = findStaticMH(JSLinker.class, "eqPropGeneric", MethodType.methodType(boolean.class, String.class, boolean.class, Object.class, Object.class)),
+		 EQ_PROP_FALLBACK                  = findStaticMH(JSLinker.class, "eqPropFallback", MethodType.methodType(boolean.class, ChainedCallSite.class, int.class, String.class, boolean.class, Object.class, Object.class)),
+		 EQ_PROP_DOUBLE_WITH_DOUBLE_FAST   = findStaticMH(JSLinker.class, "eqPropDoubleWithDoubleFast", MethodType.methodType(boolean.class, int.class, Object.class, double.class)),
+		 EQ_PROP_OBJECT_WITH_DOUBLE_FAST   = findStaticMH(JSLinker.class, "eqPropObjectWithDoubleFast", MethodType.methodType(boolean.class, int.class, boolean.class, Object.class, double.class)),
+		 EQ_PROP_DOUBLE_GENERIC            = findStaticMH(JSLinker.class, "eqPropDoubleGeneric", MethodType.methodType(boolean.class, String.class, boolean.class, Object.class, double.class)),
+		 EQ_PROP_DOUBLE_FALLBACK           = findStaticMH(JSLinker.class, "eqPropDoubleFallback", MethodType.methodType(boolean.class, ChainedCallSite.class, int.class, String.class, boolean.class, Object.class, double.class)),
+		 COPY_PROP_DOUBLE_IN_OBJ_FAST      = findStaticMH(JSLinker.class, "copyPropDoubleInObjectFast", MethodType.methodType(void.class, int.class, int.class, Object.class, Object.class)),
+		 COPY_PROP_DOUBLE_FAST             = findStaticMH(JSLinker.class, "copyPropDoubleFast", MethodType.methodType(void.class, int.class, int.class, Object.class, Object.class)),
+		 COPY_PROP_OBJECT_FAST             = findStaticMH(JSLinker.class, "copyPropObjectFast", MethodType.methodType(void.class, int.class, int.class, Object.class, Object.class)),
+		 COPY_PROP_GENERIC                 = findStaticMH(JSLinker.class, "copyPropGeneric", MethodType.methodType(void.class, String.class, String.class, Object.class, Object.class)),
+		 COPY_PROP_FALLBACK                = findStaticMH(JSLinker.class, "copyPropFallback", MethodType.methodType(void.class, ChainedCallSite.class, int.class, int.class, String.class, String.class, Object.class, Object.class)),
+		 GET_INDEX_PROP_DOUBLE_FAST        = findStaticMH(JSLinker.class, "getIndexPropDoubleFast", MethodType.methodType(Object.class, int.class, Object.class, Object.class)),
+		 GET_INDEX_PROP_OBJECT_FAST        = findStaticMH(JSLinker.class, "getIndexPropObjectFast", MethodType.methodType(Object.class, int.class, Object.class, Object.class)),
+		 GET_INDEX_PROP_GENERIC            = findStaticMH(JSLinker.class, "getIndexPropGeneric", MethodType.methodType(Object.class, String.class, Object.class, Object.class)),
+		 GET_INDEX_PROP_FALLBACK           = findStaticMH(JSLinker.class, "getIndexPropFallback", MethodType.methodType(Object.class, ChainedCallSite.class, int.class, String.class, Object.class, Object.class)),
+		 SET_INDEX_FROM_PROP_DOUBLE_FAST   = findStaticMH(JSLinker.class, "setIndexFromPropDoubleFast", MethodType.methodType(void.class, int.class, Object.class, Object.class, Object.class)),
+		 SET_INDEX_FROM_PROP_OBJECT_FAST   = findStaticMH(JSLinker.class, "setIndexFromPropObjectFast", MethodType.methodType(void.class, int.class, Object.class, Object.class, Object.class)),
+		 SET_INDEX_FROM_PROP_GENERIC       = findStaticMH(JSLinker.class, "setIndexFromPropGeneric", MethodType.methodType(void.class, String.class, Object.class, Object.class, Object.class)),
+		 SET_INDEX_FROM_PROP_FALLBACK      = findStaticMH(JSLinker.class, "setIndexFromPropFallback", MethodType.methodType(void.class, ChainedCallSite.class, int.class, String.class, Object.class, Object.class, Object.class)),
+		 SET_INDEX_INT_FROM_PROP_DOUBLE_FAST = findStaticMH(JSLinker.class, "setIndexIntFromPropDoubleFast", MethodType.methodType(void.class, int.class, Object.class, int.class, Object.class)),
+		 SET_INDEX_INT_FROM_PROP_OBJECT_FAST = findStaticMH(JSLinker.class, "setIndexIntFromPropObjectFast", MethodType.methodType(void.class, int.class, Object.class, int.class, Object.class)),
+		 SET_INDEX_INT_FROM_PROP_GENERIC   = findStaticMH(JSLinker.class, "setIndexIntFromPropGeneric", MethodType.methodType(void.class, String.class, Object.class, int.class, Object.class)),
+		 SET_INDEX_INT_FROM_PROP_FALLBACK  = findStaticMH(JSLinker.class, "setIndexIntFromPropFallback", MethodType.methodType(void.class, ChainedCallSite.class, int.class, String.class, Object.class, int.class, Object.class)),
+		 CMP_PROPS_DOUBLE_LT               = findStaticMH(JSLinker.class, "cmpPropsDoubleLt", MethodType.methodType(boolean.class, int.class, int.class, Object.class, Object.class)),
+		 CMP_PROPS_DOUBLE_LTE              = findStaticMH(JSLinker.class, "cmpPropsDoubleLte", MethodType.methodType(boolean.class, int.class, int.class, Object.class, Object.class)),
+		 CMP_PROPS_DOUBLE_GT               = findStaticMH(JSLinker.class, "cmpPropsDoubleGt", MethodType.methodType(boolean.class, int.class, int.class, Object.class, Object.class)),
+		 CMP_PROPS_DOUBLE_GTE              = findStaticMH(JSLinker.class, "cmpPropsDoubleGte", MethodType.methodType(boolean.class, int.class, int.class, Object.class, Object.class)),
+		 CMP_PROPS_DOUBLE_OBJ_FAST         = findStaticMH(JSLinker.class, "cmpPropsDoubleObjFast", MethodType.methodType(boolean.class, int.class, int.class, int.class, Object.class, Object.class)),
+		 CMP_PROPS_OBJ_DOUBLE_FAST         = findStaticMH(JSLinker.class, "cmpPropsObjDoubleFast", MethodType.methodType(boolean.class, int.class, int.class, int.class, Object.class, Object.class)),
+		 CMP_PROPS_OBJ_OBJ_FAST            = findStaticMH(JSLinker.class, "cmpPropsObjObjFast", MethodType.methodType(boolean.class, int.class, int.class, int.class, Object.class, Object.class)),
+		 CMP_PROPS_GENERIC                 = findStaticMH(JSLinker.class, "cmpPropsGeneric", MethodType.methodType(boolean.class, String.class, String.class, int.class, Object.class, Object.class)),
+		 CMP_PROPS_FALLBACK                = findStaticMH(JSLinker.class, "cmpPropsFallback", MethodType.methodType(boolean.class, ChainedCallSite.class, int.class, int.class, String.class, String.class, int.class, Object.class, Object.class));
 	}
 	//endregion
 }

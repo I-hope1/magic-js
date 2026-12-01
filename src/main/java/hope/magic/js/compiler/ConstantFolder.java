@@ -20,7 +20,7 @@ public class ConstantFolder {
 
 	private static void flattenNode(Node node, List<Node> list) {
 		if (node == null) return;
-		if (node instanceof Node.BlockStmt block) {
+		if (node instanceof Node.BlockStmt block && !block.isLexicalScope) {
 			for (Node s : block.statements) {
 				flattenNode(s, list);
 			}
@@ -32,10 +32,25 @@ public class ConstantFolder {
 	private static Node unwrapBlock(Node node) {
 		if (node instanceof Node.BlockStmt block) {
 			if (block.statements.size() == 1) {
-				return unwrapBlock(block.statements.get(0));
+				Node single = block.statements.get(0);
+				if (!block.isLexicalScope || !hasDirectLexicalDecl(single)) {
+					return unwrapBlock(single);
+				}
 			}
 		}
 		return node;
+	}
+
+	private static boolean hasDirectLexicalDecl(Node node) {
+		if (node instanceof Node.VarDecl vd) {
+			return vd.kind != Node.VarDecl.VarKind.VAR;
+		}
+		if (node instanceof Node.BlockStmt b && !b.isLexicalScope) {
+			for (Node s : b.statements) {
+				if (hasDirectLexicalDecl(s)) return true;
+			}
+		}
+		return false;
 	}
 
 	public static Node foldNode(Node node) {
@@ -48,7 +63,7 @@ public class ConstantFolder {
 
 		if (node instanceof Node.VarDecl varDecl) {
 			Node foldedInit = varDecl.init != null ? foldNode(varDecl.init) : null;
-			return new Node.VarDecl(varDecl.name, foldedInit, varDecl.line, varDecl.column);
+			return new Node.VarDecl(varDecl.kind, varDecl.name, foldedInit, varDecl.line, varDecl.column);
 		}
 
 		if (node instanceof Node.BlockStmt blockStmt) {
@@ -62,7 +77,7 @@ public class ConstantFolder {
 					newStmts.add(folded);
 				}
 			}
-			return new Node.BlockStmt(newStmts, blockStmt.line, blockStmt.column);
+			return new Node.BlockStmt(newStmts, blockStmt.isLexicalScope, blockStmt.line, blockStmt.column);
 		}
 
 		if (node instanceof Node.IfStmt ifStmt) {
@@ -80,18 +95,18 @@ public class ConstantFolder {
 							List<Node> stmts = new ArrayList<>();
 							stmts.add(retained);
 							stmts.addAll(deadVars);
-							return new Node.BlockStmt(stmts, ifStmt.line, ifStmt.column);
+							return new Node.BlockStmt(stmts, false, ifStmt.line, ifStmt.column);
 						}
 					}
 					return retained;
 				} else {
-					Node retained = unwrapBlock(foldedElse != null ? foldedElse : new Node.BlockStmt(Collections.emptyList(), ifStmt.line, ifStmt.column));
+					Node retained = unwrapBlock(foldedElse != null ? foldedElse : new Node.BlockStmt(Collections.emptyList(), false, ifStmt.line, ifStmt.column));
 					List<Node> deadVars = extractVarDecls(foldedThen);
 					if (!deadVars.isEmpty()) {
 						List<Node> stmts = new ArrayList<>();
 						stmts.addAll(deadVars);
 						stmts.add(retained);
-						return new Node.BlockStmt(stmts, ifStmt.line, ifStmt.column);
+						return new Node.BlockStmt(stmts, false, ifStmt.line, ifStmt.column);
 					}
 					return retained;
 				}
@@ -103,7 +118,7 @@ public class ConstantFolder {
 			Node foldedCond = foldNode(whileStmt.condition);
 			if (foldedCond instanceof Node.LiteralExpr lit && !JSOps.isTruthy(lit.value)) {
 				List<Node> deadVars = extractVarDecls(whileStmt.body);
-				return new Node.BlockStmt(deadVars, whileStmt.line, whileStmt.column);
+				return new Node.BlockStmt(deadVars, false, whileStmt.line, whileStmt.column);
 			}
 			Node foldedBody = foldNode(whileStmt.body);
 			return new Node.WhileStmt(foldedCond, foldedBody, whileStmt.line, whileStmt.column);
@@ -122,12 +137,12 @@ public class ConstantFolder {
 						return foldedInit;
 					}
 					return foldedInit != null ? new Node.ExprStmt(foldedInit, forStmt.line, forStmt.column)
-					 : new Node.BlockStmt(Collections.emptyList(), forStmt.line, forStmt.column);
+					 : new Node.BlockStmt(Collections.emptyList(), false, forStmt.line, forStmt.column);
 				} else {
 					List<Node> stmts = new ArrayList<>();
 					if (foldedInit != null) stmts.add(foldedInit);
 					stmts.addAll(deadVars);
-					return new Node.BlockStmt(stmts, forStmt.line, forStmt.column);
+					return new Node.BlockStmt(stmts, false, forStmt.line, forStmt.column);
 				}
 			}
 			return new Node.ForStmt(foldedInit, foldedCond, foldedUpdate, foldedBody, forStmt.line, forStmt.column);
@@ -136,13 +151,13 @@ public class ConstantFolder {
 		if (node instanceof Node.ForOfStmt forOf) {
 			Node foldedIterable = foldNode(forOf.iterable);
 			Node foldedBody     = foldNode(forOf.body);
-			return new Node.ForOfStmt(forOf.varName, forOf.isDeclaration, foldedIterable, foldedBody, forOf.line, forOf.column);
+			return new Node.ForOfStmt(forOf.varName, forOf.isDeclaration, forOf.declKind, foldedIterable, foldedBody, forOf.line, forOf.column);
 		}
 
 		if (node instanceof Node.ForInStmt forIn) {
 			Node foldedObject = foldNode(forIn.object);
 			Node foldedBody   = foldNode(forIn.body);
-			return new Node.ForInStmt(forIn.varName, forIn.isDeclaration, foldedObject, foldedBody, forIn.line, forIn.column);
+			return new Node.ForInStmt(forIn.varName, forIn.isDeclaration, forIn.declKind, foldedObject, foldedBody, forIn.line, forIn.column);
 		}
 
 		if (node instanceof Node.DoWhileStmt doWhile) {
@@ -543,7 +558,9 @@ public class ConstantFolder {
 			return;
 		}
 		if (node instanceof Node.VarDecl vd) {
-			out.add(new Node.VarDecl(vd.name, null, vd.line, vd.column));
+			if (vd.kind == Node.VarDecl.VarKind.VAR) {
+				out.add(new Node.VarDecl(vd.name, null, vd.line, vd.column));
+			}
 			return;
 		}
 		if (node instanceof Node.Program prog) {

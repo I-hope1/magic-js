@@ -6,6 +6,7 @@ public final class SlotMH {
 	private static final MethodHandles.Lookup LOOKUP = MethodHandles.lookup();
 
 	public static final MethodHandle[] MH_GET_SLOT_DOUBLE        = new MethodHandle[8];
+	public static final MethodHandle[] MH_GET_SLOT_DOUBLE_AS_INT = new MethodHandle[8];
 	public static final MethodHandle[] MH_SET_SLOT_DOUBLE        = new MethodHandle[8];
 	public static final MethodHandle[] MH_GET_SLOT_OBJECT        = new MethodHandle[8];
 	public static final MethodHandle[] MH_SET_SLOT_OBJECT        = new MethodHandle[8];
@@ -38,19 +39,20 @@ public final class SlotMH {
 			MH_SET_JS_OBJ_SLOT_DOUBLE_AS_OBJ = LOOKUP.findStatic(FastAccessor.class, "setJSObjSlotDoubleAsObject", MethodType.methodType(void.class, int.class, Object.class, Object.class));
 			MH_GET_JS_DOUBLE_SLOT_DOUBLE = LOOKUP.findStatic(FastAccessor.class, "getJSDoubleSlotDouble", MethodType.methodType(double.class, int.class, Object.class));
 			for (int i = 0; i < 8; i++) {
-				MH_GET_SLOT_DOUBLE[i] = LOOKUP.findStatic(FastAccessor.class, "getSlot" + i + "Double", MethodType.methodType(double.class, JSObject.class));
-				MH_SET_SLOT_DOUBLE[i] = LOOKUP.findStatic(FastAccessor.class, "setSlot" + i + "Double", MethodType.methodType(void.class, JSObject.class, double.class));
-				MH_GET_SLOT_OBJECT[i] = LOOKUP.findStatic(FastAccessor.class, "getSlot" + i + "Object", MethodType.methodType(Object.class, JSObject.class));
-				MH_SET_SLOT_OBJECT[i] = LOOKUP.findStatic(FastAccessor.class, "setSlot" + i + "Object", MethodType.methodType(void.class, JSObject.class, Object.class));
-				MH_GET_SLOT_PURE_OBJECT[i] = LOOKUP.findStatic(FastAccessor.class, "getSlot" + i + "PureObject", MethodType.methodType(Object.class, JSObject.class));
-				MH_SET_SLOT_PURE_OBJECT[i] = LOOKUP.findStatic(FastAccessor.class, "setSlot" + i + "PureObject", MethodType.methodType(void.class, JSObject.class, Object.class));
-				MH_GET_SLOT_DOUBLE_AS_OBJ[i] = LOOKUP.findStatic(FastAccessor.class, "getSlot" + i + "DoubleAsObject", MethodType.methodType(Object.class, JSObject.class));
-				MH_SET_SLOT_DOUBLE_AS_OBJ[i] = LOOKUP.findStatic(FastAccessor.class, "setSlot" + i + "DoubleAsObject", MethodType.methodType(void.class, JSObject.class, Object.class));
+				MH_GET_SLOT_DOUBLE[i] = LOOKUP.findStatic(FastAccessor.class, "getSlot" + i + "Double", MethodType.methodType(double.class, Object.class));
+				MH_GET_SLOT_DOUBLE_AS_INT[i] = LOOKUP.findStatic(FastAccessor.class, "getSlot" + i + "DoubleAsInt", MethodType.methodType(int.class, Object.class));
+				MH_SET_SLOT_DOUBLE[i] = LOOKUP.findStatic(FastAccessor.class, "setSlot" + i + "Double", MethodType.methodType(void.class, Object.class, double.class));
+				MH_GET_SLOT_OBJECT[i] = LOOKUP.findStatic(FastAccessor.class, "getSlot" + i + "Object", MethodType.methodType(Object.class, Object.class));
+				MH_SET_SLOT_OBJECT[i] = LOOKUP.findStatic(FastAccessor.class, "setSlot" + i + "Object", MethodType.methodType(void.class, Object.class, Object.class));
+				MH_GET_SLOT_PURE_OBJECT[i] = LOOKUP.findStatic(FastAccessor.class, "getSlot" + i + "PureObject", MethodType.methodType(Object.class, Object.class));
+				MH_SET_SLOT_PURE_OBJECT[i] = LOOKUP.findStatic(FastAccessor.class, "setSlot" + i + "PureObject", MethodType.methodType(void.class, Object.class, Object.class));
+				MH_GET_SLOT_DOUBLE_AS_OBJ[i] = LOOKUP.findStatic(FastAccessor.class, "getSlot" + i + "DoubleAsObject", MethodType.methodType(Object.class, Object.class));
+				MH_SET_SLOT_DOUBLE_AS_OBJ[i] = LOOKUP.findStatic(FastAccessor.class, "setSlot" + i + "DoubleAsObject", MethodType.methodType(void.class, Object.class, Object.class));
 			}
 
 			MH_IS_EXACT_SHAPE_SETTER_DOUBLE = LOOKUP.findStatic(JSLinker.class, "isExactShapeSetterDouble", MethodType.methodType(boolean.class, JSShape.class, Object.class, double.class));
 			MH_IS_EXACT_SHAPE_SETTER_OBJECT = LOOKUP.findStatic(JSLinker.class, "isExactShapeSetterObject", MethodType.methodType(boolean.class, JSShape.class, Object.class, Object.class));
-			MH_IS_MATCH_PROP = LOOKUP.findStatic(JSLinker.class, "isMatchPropAt", MethodType.methodType(boolean.class, int.class, int.class, Object.class));
+			MH_IS_MATCH_PROP = LOOKUP.findStatic(JSPolyGuards.class, "isMatchPropAt", MethodType.methodType(boolean.class, int.class, int.class, Object.class));
 		} catch (Throwable e) {
 			throw new ExceptionInInitializerError(e);
 		}
