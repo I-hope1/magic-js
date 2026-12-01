@@ -1642,30 +1642,23 @@ public class JSLinker {
 			if (jsObj.getPrototype() != null && jsObj.getPrototype().handlePrototypePut(propId, target, value)) {
 				return;
 			}
-			JSShape oldShape   = jsObj.shape;
-			byte    valType    = JSShape.valueBaseType(value);
-			JSShape newShape   = oldShape.addPropertyGeneralized(propId, valType);
-			int     newOffset  = newShape.propertyCount - 1;
-			byte    actualType = newShape.getBaseType(newOffset);
+			JSShape oldShape  = jsObj.shape;
+			byte    valType   = JSShape.valueBaseType(value);
+			JSShape newShape  = oldShape.addProperty(propId, valType);
+			int     newOffset = newShape.propertyCount - 1;
 
-			MethodHandle test = (actualType == JSShape.TYPE_INT)
+			MethodHandle test = (valType == JSShape.TYPE_INT)
 			 ? MH_IS_EXACT_SHAPE_AND_INT32_OBJECT.bindTo(oldShape)
-			 : (actualType == JSShape.TYPE_DOUBLE
+			 : (valType == JSShape.TYPE_DOUBLE
 			  ? MH_IS_EXACT_SHAPE_AND_NUMBER_OBJECT.bindTo(oldShape)
 			  : MH_IS_EXACT_SHAPE_AND_NON_NUMBER_OBJECT.bindTo(oldShape));
-			MethodHandle directSetter = JSShape.isNumericType(actualType)
+			MethodHandle directSetter = JSShape.isNumericType(valType)
 			 ? MethodHandles.insertArguments(MH_TRANSITION_SET_OBJECT_DOUBLE, 0, newShape, newOffset)
 			 : MethodHandles.insertArguments(MH_TRANSITION_SET_OBJECT, 0, newShape, newOffset);
-			if (actualType == JSShape.TYPE_INT && oldShape.rootShape != JSShape.ROOT && site.getInitialFallback() != null) {
-				SwitchPoint depSp = newShape.getOrCreateDeprecationSwitchPoint();
-				if (depSp != null) {
-					directSetter = depSp.guardWithTest(directSetter.asType(site.type()), site.getInitialFallback().asType(site.type()));
-				}
-			}
 			site.installGuardOrSwitchMegamorphic(test, directSetter);
 
 			jsObj.shape = newShape;
-			if (JSShape.isNumericType(actualType)) {
+			if (JSShape.isNumericType(valType)) {
 				jsObj.setDoubleSlot(newOffset, JSOps.toDouble(value));
 			} else {
 				jsObj.setSlot(newOffset, value);
@@ -1882,19 +1875,12 @@ public class JSLinker {
 			if (jsObj.getPrototype() != null && jsObj.getPrototype().handlePrototypePut(propId, target, (double) value)) {
 				return;
 			}
-			JSShape oldShape   = jsObj.shape;
-			JSShape newShape   = oldShape.addPropertyGeneralized(propId, JSShape.TYPE_INT);
-			int     newOffset  = newShape.propertyCount - 1;
-			byte    actualType = newShape.getBaseType(newOffset);
+			JSShape oldShape  = jsObj.shape;
+			JSShape newShape  = oldShape.addProperty(propId, JSShape.TYPE_INT);
+			int     newOffset = newShape.propertyCount - 1;
 
 			MethodHandle test         = MH_IS_EXACT_SHAPE_SETTER_INT.bindTo(oldShape);
 			MethodHandle directSetter = MethodHandles.insertArguments(MH_TRANSITION_SET_INT, 0, newShape, newOffset);
-			if (actualType == JSShape.TYPE_INT && oldShape.rootShape != JSShape.ROOT && site.getInitialFallback() != null) {
-				SwitchPoint depSp = newShape.getOrCreateDeprecationSwitchPoint();
-				if (depSp != null) {
-					directSetter = depSp.guardWithTest(directSetter.asType(site.type()), site.getInitialFallback().asType(site.type()));
-				}
-			}
 			site.installGuardOrSwitchMegamorphic(test, directSetter);
 
 			jsObj.shape = newShape;

@@ -106,42 +106,6 @@ public class ChainedCallSite extends MutableCallSite {
 	public synchronized void recordShape(JSShape shape, int offset, byte type) {
 		int shapeId = shape.id;
 
-		// 驱逐已被 TYPE_INT -> TYPE_DOUBLE 泛化废弃的过渡态 Shape，防止污染多态槽位触发误降级
-		int writeIdx = 0;
-		boolean evicted = false;
-		for (int i = 0; i < polyCount; i++) {
-			JSShape rec = recordedShapes[i];
-			if (rec != null && rec.isDeprecated() && rec != shape) {
-				evicted = true;
-				continue;
-			}
-			if (writeIdx != i) {
-				recordedShapes[writeIdx] = rec;
-				recordedEntries[writeIdx] = recordedEntries[i];
-			}
-			writeIdx++;
-		}
-		if (evicted) {
-			for (int i = writeIdx; i < polyCount; i++) {
-				recordedShapes[i] = null;
-				recordedEntries[i] = 0L;
-			}
-			polyCount = writeIdx;
-			commonOffset = -1;
-			commonType = -1;
-			offsetEquivalent = true;
-			for (int i = 0; i < polyCount; i++) {
-				int  o = unpackOffset(recordedEntries[i]);
-				byte t = unpackType(recordedEntries[i]);
-				if (commonOffset == -1) {
-					commonOffset = o;
-					commonType = t;
-				} else if (commonOffset != o || commonType != t) {
-					offsetEquivalent = false;
-				}
-			}
-		}
-
 		// 检查是否已经记录过该 shape
 		for (int i = 0; i < polyCount; i++) {
 			if (unpackShapeId(recordedEntries[i]) == shapeId) {
@@ -332,28 +296,6 @@ public class ChainedCallSite extends MutableCallSite {
 
 		if (shape == JSShape.ROOT || chainDepth != polyInvokeCount) {
 			return installProtoGuard(holderSp, allSps, test, exactCall);
-		}
-
-		// 驱逐已废弃的过渡态 Shape，避免过渡态占满 MAX_CHAIN_DEPTH 导致热多态调用点退化为 Megamorphic
-		if (polyInvokeCount > 0) {
-			int w = 0;
-			for (int i = 0; i < polyInvokeCount; i++) {
-				JSShape s = polyInvokeShapes[i];
-				if (s != null && s.isDeprecated() && s != shape) {
-					continue;
-				}
-				if (w != i) {
-					polyInvokeShapes[w] = s;
-					polyInvokeTargets[w] = polyInvokeTargets[i];
-				}
-				w++;
-			}
-			for (int i = w; i < polyInvokeCount; i++) {
-				polyInvokeShapes[i] = null;
-				polyInvokeTargets[i] = null;
-			}
-			polyInvokeCount = w;
-			chainDepth = w;
 		}
 
 		for (int i = 0; i < polyInvokeCount; i++) {

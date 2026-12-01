@@ -3,7 +3,6 @@ package hope.magic.js.runtime;
 import hope.magic.runtime.*;
 import jdk.internal.misc.Unsafe;
 
-import java.lang.invoke.SwitchPoint;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -142,43 +141,6 @@ public final class JSShape {
 	private volatile int                   singleKey        = -1;
 	private volatile JSShape               singleTransition = null;
 	private volatile IntObjectMap<JSShape> multiTransitions = null;
-
-	// V8 风格 TYPE_INT -> TYPE_DOUBLE 废弃标记与零成本 SwitchPoint 通知（仅对类实例专属 rootShape 生效）
-	private volatile boolean     deprecated;
-	private volatile SwitchPoint deprecationSwitchPoint;
-
-	public boolean isDeprecated() {
-		return deprecated;
-	}
-
-	public SwitchPoint getOrCreateDeprecationSwitchPoint() {
-		if (deprecated) return null;
-		SwitchPoint sp = deprecationSwitchPoint;
-		if (sp == null) {
-			synchronized (this) {
-				if (deprecated) return null;
-				sp = deprecationSwitchPoint;
-				if (sp == null) {
-					deprecationSwitchPoint = sp = new SwitchPoint();
-				}
-			}
-		}
-		return sp;
-	}
-
-	public void markDeprecated() {
-		if (deprecated) return;
-		SwitchPoint sp;
-		synchronized (this) {
-			if (deprecated) return;
-			deprecated = true;
-			sp = deprecationSwitchPoint;
-			deprecationSwitchPoint = null;
-		}
-		if (sp != null) {
-			SwitchPoint.invalidateAll(new SwitchPoint[]{sp});
-		}
-	}
 
 	private JSShape(JSShape parent, int propId, byte propType) {
 		this(parent, propId, propType, parent != null && parent.isBuiltin());
@@ -540,7 +502,6 @@ public final class JSShape {
 			JSShape next = createUpdatedShape(offset, newType);
 			this.singleTransition = next;
 			this.singleKey = encoded;
-			deprecateWidenedIntChain(offset, newType);
 			return next;
 		}
 
@@ -556,31 +517,6 @@ public final class JSShape {
 		JSShape next = createUpdatedShape(offset, newType);
 		map.put(encoded, next);
 		this.multiTransitions = map; // volatile 写，安全发布给所有读线程
-		deprecateWidenedIntChain(offset, newType);
-		return next;
-	}
-
-	/**
-	 * 当类实例（非共享 ROOT）上的 TYPE_INT 槽位拓宽为 TYPE_DOUBLE 时，将包含该 TYPE_INT 定义的尾部 Shape 链标记为废弃，
-	 * 促使后续构造器 IC 直接分配 TYPE_DOUBLE 形态并让多态 IC 驱逐过渡态 Shape。
-	 */
-	private void deprecateWidenedIntChain(int offset, byte newType) {
-		if (this.rootShape == ROOT) return;
-		if (isIntType(getSlotType(offset)) && isDoubleType(newType)) {
-			for (JSShape cur = this; cur != null && cur.propertyCount > offset; cur = cur.parent) {
-				cur.markDeprecated();
-			}
-		}
-	}
-
-	/**
-	 * 带字段表示泛化感知的属性添加：若目标 TYPE_INT Shape 已被拓宽废弃，则直接返回对应的 TYPE_DOUBLE Shape。
-	 */
-	public JSShape addPropertyGeneralized(int propId, byte type) {
-		JSShape next = addProperty(propId, type);
-		if (next.deprecated && (type & TYPE_MASK) == TYPE_INT) {
-			return addProperty(propId, (byte) ((type & ~TYPE_MASK) | TYPE_DOUBLE));
-		}
 		return next;
 	}
 
