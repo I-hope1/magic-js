@@ -907,4 +907,219 @@ public class JSCompilerBugTest {
 		assertEquals(10.0, ((Number) shared.run(cx1)).doubleValue());
 		assertEquals(20.0, ((Number) shared.run(cx2)).doubleValue());
 	}
+
+	@Test
+	void testProtoSiteDirectInvalidationAndMegamorphicFallback() throws Throwable {
+		JSContext cx = new JSContext();
+		assertEquals(1.0, ((Number) cx.eval("""
+			function Grand() {}
+			Grand.prototype.m = function () { return 1; };
+			Grand.prototype.num = function (x) { return x + 10; };
+
+			function Mid() {}
+			Mid.prototype = Object.create(Grand.prototype);
+
+			function LeafA() { this.a = 1; }
+			LeafA.prototype = Object.create(Mid.prototype);
+			function LeafB() { this.b = 2; }
+			LeafB.prototype = Object.create(Mid.prototype);
+			function LeafC() { this.c = 3; }
+			LeafC.prototype = Object.create(Mid.prototype);
+
+			function callM(o) { return o.m(); }
+			function callNum(o, v) { return o.num(v) + 1; }
+
+			var a = new LeafA(), b = new LeafB(), c = new LeafC();
+			var arr = [a, b, c];
+			var s = 0;
+			for (var i = 0; i < 300; i++) {
+				var cur = arr[i % 3];
+				s += callM(cur) + callNum(cur, 2);
+			}
+			if (s !== 300 * 14) return -1;
+
+			// 1. Mutate intermediate prototype (Mid.prototype) -> must invalidate & sync poly proto sites
+			Mid.prototype.m = function () { return 5; };
+			if (callM(a) !== 5 || callM(b) !== 5 || callM(c) !== 5) return -2;
+
+			// 2. Mutate holder prototype (Grand.prototype) for invokeDouble site
+			Grand.prototype.num = function (x) { return x + 20; };
+			if (callNum(a, 2) !== 23 || callNum(b, 2) !== 23) return -3;
+
+			// 3. Shadow method with own property on one instance
+			b.m = function () { return 99; };
+			if (callM(a) !== 5 || callM(b) !== 99 || callM(c) !== 5) return -4;
+
+			// 4. Exceed MAX_RELINKS / polymorphic depth across many distinct prototypes/shapes
+			function Poly(k) { this["p" + k] = k; }
+			Poly.prototype = Object.create(Grand.prototype);
+			Poly.prototype.m = function () { return 7; };
+			var mega = 0;
+			for (var k = 0; k < 20; k++) {
+				var inst = new Poly(k);
+				mega += callM(inst) + callNum(inst, k);
+			}
+			// expected: sum_{k=0..19} (7 + (k + 20 + 1)) = 20*28 + 190 = 750
+			if (mega !== 750) return -5;
+			return 1;
+		""")).doubleValue());
+	}
+
+	@Test
+	void testScriptGlobalConstantFastVariantInvalidationAndEdges() throws Throwable {
+		// 1. Verify top-level constants (including bitwise |, ~, >>>, -0) specialize into callNFast / callNDoubleFast
+		//    and properly invalidate on side effects after call, eval mutation, globalThis write/defineProperty/delete,
+		//    and across getter definitions.
+		JSContext cx1 = new JSContext();
+		JSScript script1 = JSCompiler.compile("""
+			var BASE_A = 1;
+			var BASE_B = 4;
+			var MASK = BASE_A | BASE_B;
+			var NOT_B = ~BASE_B;
+			var UMAX = -1 >>> 0;
+			var NEG_Z = -0;
+
+			function SideMutator() {}
+			SideMutator.prototype.bump = function () { globalThis.BASE_A = 100; return 1; };
+
+			function Worker(mut) { this.mut = mut; }
+			Worker.prototype.readConst = function () { return MASK + NOT_B; }; // 5 + (-5) = 0
+			Worker.prototype.readNegZero = function () { return NEG_Z; };
+			Worker.prototype.readUnsigned = function () { return UMAX; };
+			Worker.prototype.numConst = function (x) { return x + BASE_B; }; // numeric function -> call1DoubleFast
+			Worker.prototype.earlyReturnThenConst = function (flag) {
+				if (flag) return this.readConst();
+				return BASE_A + BASE_B;
+			};
+			Worker.prototype.callThenReadConst = function () {
+				this.mut.bump();
+				return BASE_A; // after non-terminating call -> must NOT fold!
+			};
+
+			// Ordinary object getter must not break semantics or prevent normal execution
+			var plain = { get tag() { return MASK; } };
+			if (plain.tag !== 5) throw new Error("plain.tag");
+
+			var w = new Worker(new SideMutator());
+			var sum = 0;
+			for (var i = 0; i < 300; i++) {
+				sum += w.readConst() + (w.numConst(1) - 1) + w.earlyReturnThenConst(false);
+			}
+			// check call*Fast methods exist & ran correctly: sum = 300 * (0 + 4 + 5) = 2700
+			if (sum !== 2700) throw new Error("sum=" + sum);
+			if (!Object.is(w.readNegZero(), -0)) throw new Error("negZero");
+			if (w.readUnsigned() !== 4294967295) throw new Error("umax=" + w.readUnsigned());
+
+			// After non-terminating call that mutates BASE_A, must observe updated value 100 and invalidate callNFast sites!
+			if (w.callThenReadConst() !== 100) throw new Error("callThenReadConst");
+			if (w.earlyReturnThenConst(false) !== 104) throw new Error("postMutEarlyReturn");
+
+			w;
+		""", "const_fast_edges.js");
+
+		Object resObj = script1.run(cx1);
+		assertTrue(resObj instanceof JSObject);
+		JSObject workerObj = (JSObject) resObj;
+		JSObject workerProto = workerObj.getPrototype();
+		Object readConstFnObj = workerProto.get("readConst");
+		assertTrue(readConstFnObj instanceof JSFunction);
+		JSFunction readConstFn = (JSFunction) readConstFnObj;
+		assertNotNull(readConstFn.getScriptConstState(), "readConst should carry ScriptConstState");
+		assertTrue(readConstFn.getScriptConstState().invalidated, "mutating BASE_A should invalidate ScriptConstState");
+
+		// 2. Test eval("CONST = ...") and Object.defineProperty(globalThis, ...) and globalThis.CONST = ... invalidation
+		JSScript script2 = JSCompiler.compile("""
+			var C1 = 7;
+			var C2 = 11;
+			var C3 = 13;
+			function Box() {}
+			Box.prototype.getC1 = function () { return C1; };
+			Box.prototype.getC2 = function (d) { return d + C2; };
+			Box.prototype.getC3 = function () { return C3; };
+
+			var box = new Box();
+			var acc = 0;
+			for (var i = 0; i < 300; i++) {
+				acc += box.getC1() + (0 + box.getC2(0)) + box.getC3();
+			}
+			if (acc !== 300 * 31) throw new Error("acc=" + acc);
+
+			// Mutate via Object.defineProperty(globalThis, "C1", { value: 50 })
+			Object.defineProperty(globalThis, "C1", { value: 50, writable: true, configurable: true });
+			if (box.getC1() !== 50) throw new Error("defineProperty value C1=" + box.getC1());
+
+			// Redefine numeric constant used by invokeDouble (call1DoubleFast) via defineProperty
+			Object.defineProperty(globalThis, "C2", { value: 200, writable: true, configurable: true });
+			if ((0 + box.getC2(5)) !== 205) throw new Error("defineProperty numeric C2=" + box.getC2(5));
+
+			// Mutate via globalThis assignment
+			globalThis.C3 = 300;
+			if (box.getC3() !== 300) throw new Error("globalThis assign C3=" + box.getC3());
+
+			1;
+		""", "const_fast_defineprop.js");
+		JSContext cxProp = new JSContext();
+		assertEquals(1.0, ((Number) script2.run(cxProp)).doubleValue());
+
+		// 3. Test re-running same compiled JSScript on same & different JSContext, and Object.eval mutation
+		JSScript scriptEval = JSCompiler.compile("""
+			var EV = 9;
+			function Holder() {}
+			Holder.prototype.readEv = function () { return EV; };
+			var h = new Holder();
+			var t = 0;
+			for (var i = 0; i < 200; i++) t += h.readEv();
+			if (t !== 1800) throw new Error("before eval t=" + t);
+			eval("EV = 77;");
+			if (h.readEv() !== 77) throw new Error("after eval EV=" + h.readEv());
+			h;
+		""", "const_eval_skip.js");
+		// Note: presence of direct eval disables folding safely; ensure exact result on repeated runs & across contexts
+		JSContext cxEval1 = new JSContext();
+		assertTrue(scriptEval.run(cxEval1) instanceof JSObject);
+		JSContext cxEval2 = new JSContext();
+		assertTrue(scriptEval.run(cxEval2) instanceof JSObject);
+
+		// 4. Test re-running a fold-eligible JSScript twice on cxA then on cxB, including pre-init check
+		JSScript preInit = JSCompiler.compile("""
+			function earlyObj() { return new PreReader(); }
+			function PreReader() {}
+			PreReader.prototype.readLate = function () { return LATE; };
+			var earlyVal = (function () { return earlyObj().readLate(); })();
+			var LATE = 55;
+			var sumLate = 0;
+			var pr = earlyObj();
+			for (var i = 0; i < 200; i++) sumLate += pr.readLate();
+			if (typeof earlyVal !== "undefined") throw new Error("pre-init leaked constant: " + earlyVal);
+			if (sumLate !== 200 * 55) throw new Error("sumLate=" + sumLate);
+			pr;
+		""", "const_pre_init.js");
+		JSContext cxPre = new JSContext();
+		assertTrue(preInit.run(cxPre) instanceof JSObject);
+
+		JSScript reusable = JSCompiler.compile("""
+			var K = 42;
+			function Reader() {}
+			Reader.prototype.getK = function () { return K; };
+			var r = new Reader();
+			var sum = 0;
+			for (var i = 0; i < 200; i++) sum += r.getK();
+			if (sum !== 8400) throw new Error("sum=" + sum);
+			r;
+		""", "const_reusable.js");
+		JSContext cxA = new JSContext();
+		JSObject r1 = (JSObject) reusable.run(cxA);
+		JSFunction getK1 = (JSFunction) r1.getPrototype().get("getK");
+		assertNotNull(getK1.getScriptConstState());
+		assertTrue(getK1.getScriptConstState().valid);
+		// Re-run on same cxA
+		reusable.run(cxA);
+		// Now mutate K globally on cxA and verify calling r1.getK() sees updated value
+		cxA.set("r1", r1);
+		assertEquals(88.0, ((Number) cxA.eval("K = 88; r1.getK();")).doubleValue());
+		// And run same script on cxB -> must invalidate ScriptConstState across contexts safely
+		JSContext cxB = new JSContext();
+		reusable.run(cxB);
+		assertTrue(getK1.getScriptConstState().invalidated);
+	}
 }

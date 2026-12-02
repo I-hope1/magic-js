@@ -7,7 +7,9 @@ import hope.magic.js.module.JSModuleManager.RequireFunction;
 import hope.magic.js.parser.*;
 import hope.magic.runtime.Magic;
 
+import java.lang.invoke.MutableCallSite;
 import java.lang.invoke.SwitchPoint;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Array;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
@@ -65,6 +67,226 @@ public class JSContext {
 	private final   Map<String, Object> globals            = new HashMap<>();
 	private final   Set<String>         negativeClassCache = new HashSet<>();
 	private final   List<String>        importedPackages   = new CopyOnWriteArrayList<>();
+
+	public static final class ScriptConstState {
+		public volatile boolean                              valid;
+		public volatile boolean                              invalidated;
+		public volatile int                                  epoch;
+		public          JSContext                            ownerCx;
+		public final    int[]                                watchedSlots;
+		private         List<WeakReference<ChainedCallSite>> sites;
+
+		public ScriptConstState(int[] watchedSlots) {
+			this.watchedSlots = watchedSlots;
+		}
+
+		public boolean isValidAtEpoch(int expectedEpoch) {
+			return this.valid && !this.invalidated && this.epoch == expectedEpoch;
+		}
+
+		public int tryRegisterSite(ChainedCallSite site, JSContext cx) {
+			if (site == null || !this.valid || this.invalidated) {
+				return -1;
+			}
+			if (cx == null && multipleContextsCreated) {
+				return -1;
+			}
+			synchronized (this) {
+				if (!this.valid || this.invalidated) {
+					return -1;
+				}
+				if (cx == null) {
+					if (multipleContextsCreated || this.ownerCx == null) {
+						return -1;
+					}
+				} else if (this.ownerCx != cx) {
+					this.invalidated = true;
+					this.valid = false;
+					this.epoch++;
+					return -1;
+				}
+				if (this.sites == null) {
+					this.sites = new ArrayList<>(4);
+				} else if (this.sites.size() > 16) {
+					this.sites.removeIf(r -> r.get() == null);
+				}
+				for (WeakReference<ChainedCallSite> ref : this.sites) {
+					if (ref.get() == site) return this.epoch;
+				}
+				this.sites.add(new WeakReference<>(site));
+				return this.epoch;
+			}
+		}
+
+		public void invalidate() {
+			List<WeakReference<ChainedCallSite>> toReset;
+			synchronized (this) {
+				if (this.invalidated && !this.valid && this.sites == null) return;
+				this.epoch++;
+				this.invalidated = true;
+				this.valid = false;
+				toReset = this.sites;
+				this.sites = null;
+			}
+			if (toReset != null && !toReset.isEmpty()) {
+				List<MutableCallSite> toSync = new ArrayList<>(toReset.size());
+				for (WeakReference<ChainedCallSite> ref : toReset) {
+					ChainedCallSite s = ref.get();
+					if (s != null && s.invalidateFromProto()) {
+						toSync.add(s);
+					}
+				}
+				if (!toSync.isEmpty()) {
+					MutableCallSite.syncAll(toSync.toArray(new MutableCallSite[0]));
+				}
+			}
+		}
+	}
+
+	private static final AtomicInteger                         CONTEXT_COUNT           = new AtomicInteger(0);
+	private static volatile boolean                            multipleContextsCreated = false;
+	private static final List<WeakReference<ScriptConstState>> ACTIVE_CONST_STATES     = new ArrayList<>();
+
+	private volatile boolean                                            hasWatchedScriptConsts    = false;
+	private volatile boolean                                            hasDynamicAccessorOrProxy = false;
+	private final    Map<Integer, List<WeakReference<ScriptConstState>>> watchedScriptConsts       = new HashMap<>();
+	private final    List<WeakReference<ScriptConstState>>               allWatchedScriptConsts    = new ArrayList<>();
+
+	public boolean hasWatchedScriptConsts() {
+		return hasWatchedScriptConsts;
+	}
+
+	private static void registerGlobalActiveConstState(ScriptConstState state) {
+		synchronized (ACTIVE_CONST_STATES) {
+			if (ACTIVE_CONST_STATES.size() > 16) {
+				ACTIVE_CONST_STATES.removeIf(r -> r.get() == null);
+			}
+			ACTIVE_CONST_STATES.add(new WeakReference<>(state));
+		}
+	}
+
+	private static void invalidateAllActiveConstStatesGlobally() {
+		List<ScriptConstState> snapshot = new ArrayList<>();
+		synchronized (ACTIVE_CONST_STATES) {
+			for (WeakReference<ScriptConstState> ref : ACTIVE_CONST_STATES) {
+				ScriptConstState s = ref.get();
+				if (s != null) snapshot.add(s);
+			}
+			ACTIVE_CONST_STATES.clear();
+		}
+		for (ScriptConstState s : snapshot) {
+			s.invalidate();
+		}
+	}
+
+	public static void onDynamicAccessorWithoutCurrentContext() {
+		invalidateAllActiveConstStatesGlobally();
+	}
+
+	public void onScriptBegin(ScriptConstState state) {
+		if (state == null || state.invalidated) return;
+		boolean needInvalidate = false;
+		synchronized (this) {
+			if (state.ownerCx == null) {
+				state.ownerCx = this;
+			} else if (state.ownerCx != this) {
+				needInvalidate = true;
+			}
+			state.valid = false;
+		}
+		if (needInvalidate) {
+			state.invalidate();
+		}
+	}
+
+	public void armScriptConstants(ScriptConstState state) {
+		if (state == null || state.invalidated || hasDynamicAccessorOrProxy) {
+			if (state != null) state.invalidate();
+			return;
+		}
+		synchronized (this) {
+			if (state.invalidated || state.ownerCx != this || hasDynamicAccessorOrProxy) {
+				state.valid = false;
+				return;
+			}
+			for (int slot : state.watchedSlots) {
+				if (isSlotMutable(slot)) {
+					state.invalidate();
+					return;
+				}
+			}
+			if (!hasWatchedScriptConsts) {
+				hasWatchedScriptConsts = true;
+			}
+			WeakReference<ScriptConstState> ref = new WeakReference<>(state);
+			allWatchedScriptConsts.add(ref);
+			for (int slot : state.watchedSlots) {
+				watchedScriptConsts.computeIfAbsent(slot, k -> new ArrayList<>(2)).add(ref);
+			}
+			state.valid = true;
+		}
+		registerGlobalActiveConstState(state);
+	}
+
+	public void onDynamicAccessorOrProxy() {
+		List<ScriptConstState> toInvalidate = null;
+		synchronized (this) {
+			hasDynamicAccessorOrProxy = true;
+			if (!allWatchedScriptConsts.isEmpty()) {
+				toInvalidate = new ArrayList<>(allWatchedScriptConsts.size());
+				for (WeakReference<ScriptConstState> ref : allWatchedScriptConsts) {
+					ScriptConstState s = ref.get();
+					if (s != null) toInvalidate.add(s);
+				}
+				allWatchedScriptConsts.clear();
+				watchedScriptConsts.clear();
+			}
+		}
+		if (toInvalidate != null) {
+			for (ScriptConstState s : toInvalidate) {
+				s.invalidate();
+			}
+		}
+	}
+
+	public synchronized void invalidateWatchedGlobalPropId(int propId) {
+		String name = SymbolTable.name(propId);
+		if (name != null) {
+			int slot = getGlobalSlot(name);
+			ensureGlobalSlotCapacity(slot);
+			globalSlotMutable[slot] = true;
+			invalidateSlotSwitchPoint(slot, true);
+			invalidateWatchedSlot(slot);
+		}
+	}
+
+	private void invalidateWatchedSlot(int slot) {
+		if (!hasWatchedScriptConsts) return;
+		List<ScriptConstState> toInvalidate = null;
+		synchronized (this) {
+			List<WeakReference<ScriptConstState>> refs = watchedScriptConsts.get(slot);
+			if (refs == null || refs.isEmpty()) return;
+			Iterator<WeakReference<ScriptConstState>> it = refs.iterator();
+			while (it.hasNext()) {
+				ScriptConstState s = it.next().get();
+				if (s == null) {
+					it.remove();
+				} else if (s.valid) {
+					if (toInvalidate == null) toInvalidate = new ArrayList<>(2);
+					toInvalidate.add(s);
+					it.remove();
+				}
+			}
+			if (refs.isEmpty()) {
+				watchedScriptConsts.remove(slot);
+			}
+		}
+		if (toInvalidate != null) {
+			for (ScriptConstState s : toInvalidate) {
+				s.invalidate();
+			}
+		}
+	}
 
 	public void addImportedPackage(String packageName) {
 		if (packageName != null && !packageName.isEmpty() && !importedPackages.contains(packageName)) {
@@ -1366,6 +1588,17 @@ public class JSContext {
 
 			if (jsObj instanceof JSGlobalThis globalThis) {
 				globalThis.deletedGlobals.remove(key);
+				JSContext effCxG = (cx != null) ? cx : JSContext.current();
+				if (effCxG != null) {
+					int gSlot = getGlobalSlot(key);
+					synchronized (effCxG) {
+						effCxG.ensureGlobalSlotCapacity(gSlot);
+						effCxG.globalSlotMutable[gSlot] = true;
+					}
+					effCxG.invalidateWatchedSlot(gSlot);
+				} else {
+					onDynamicAccessorWithoutCurrentContext();
+				}
 				if (!exists && globalThis.hasOwnProperty(key)) {
 					Object  curVal    = globalThis.get(key);
 					boolean isBuiltin = globalThis.isBuiltinGlobal(key);
@@ -1523,7 +1756,10 @@ public class JSContext {
 
 			if (jsObj instanceof JSGlobalThis globalThis) {
 				if (hasValue) {
-					cx.set(key, desc.get("value"));
+					JSContext setCx = (cx != null) ? cx : globalThis.cx;
+					if (setCx != null) {
+						setCx.set(key, desc.get("value"));
+					}
 				}
 			}
 
@@ -2873,6 +3109,9 @@ public class JSContext {
 
 	public JSContext() {
 		// 100% 零成本实例化：按需懒加载所有 Built-in 对象，首调 0 类加载突发
+		if (CONTEXT_COUNT.incrementAndGet() > 1 && !multipleContextsCreated) {
+			multipleContextsCreated = true;
+		}
 	}
 
 	public static class LazyBuiltins {
@@ -3036,6 +3275,8 @@ public class JSContext {
 			put("length", 2);
 			put("revocable", makeMethod("revocable", 2, (cx, thisObj, args) -> {
 				if (args.length < 2) throw makeTypeError("Cannot create proxy with less than 2 arguments");
+				JSContext effCx = (cx != null) ? cx : JSContext.current();
+				if (effCx != null) effCx.onDynamicAccessorOrProxy();
 				JSProxy  proxy  = new JSProxy(args[0], args[1]);
 				JSObject result = new JSObject();
 				result.put("proxy", proxy);
@@ -3058,6 +3299,8 @@ public class JSContext {
 		@Override
 		public Object call(JSContext cx, Object thisObj, Object[] args) {
 			if (args.length < 2) throw makeTypeError("Cannot create proxy with less than 2 arguments");
+			JSContext effCx = (cx != null) ? cx : JSContext.current();
+			if (effCx != null) effCx.onDynamicAccessorOrProxy();
 			return new JSProxy(args[0], args[1]);
 		}
 	}
@@ -4526,6 +4769,7 @@ public class JSContext {
 		ensureGlobalSlotCapacity(slot);
 		globalSlots[slot] = value == null ? NULL_VALUE : value;
 		invalidateSlotSwitchPoint(slot, true);
+		invalidateWatchedSlot(slot);
 		if (BuiltinProtector.isProtectedGlobalSlot(slot)) {
 			BuiltinProtector.invalidateGlobalSlot(slot);
 		}
@@ -4592,6 +4836,7 @@ public class JSContext {
 		ensureGlobalSlotCapacity(slot);
 		globalSlots[slot] = value == null ? NULL_VALUE : value;
 		invalidateSlotSwitchPoint(slot, true);
+		invalidateWatchedSlot(slot);
 		if (BuiltinProtector.isProtectedGlobalSlot(slot)) {
 			BuiltinProtector.invalidateGlobalSlot(slot);
 		}

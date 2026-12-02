@@ -1189,44 +1189,19 @@ public class JSLinker {
 			// 原型链属性快速查找与 SwitchPoint 守卫挂载
 			JSObject proto = jsObj.getPrototype();
 			if (proto != null) {
-				JSObject       current      = proto;
-				JSObject       holder       = null;
-				int            holderOffset = -1;
-				List<JSObject> chain        = null;
-
-				while (current != null) {
-					int pOff = (propId >= 0) ? current.shape.getOffset(propId) : current.shape.getOffset(propName);
-					if (pOff >= 0 && (current.isDoubleSlot(pOff) || current.getRawObjectSlot(pOff) != JSObject.NOT_FOUND)) {
-						holder = current;
-						holderOffset = pOff;
-						break;
-					}
-					if (chain == null) chain = new ArrayList<>(2);
-					chain.add(current);
-					current = current.getPrototype();
-				}
+				ProtoLookupTrace trace        = traceProtoLookup(proto, propId, propName);
+				JSObject         holder       = trace.holder();
+				int              holderOffset = trace.holderOffset();
 
 				if (holder != null) {
 					byte         slotType = holder.shape.getSlotType(holderOffset);
 					MethodHandle test     = MH_IS_EXACT_SHAPE_AND_PROTO.bindTo(shape).bindTo(proto);
-					MethodHandle fb       = site.getInitialFallback();
-					MethodHandle fbTyped  = (fb != null) ? fb.asType(site.type()) : null;
 
 					if ((slotType & JSShape.FLAG_ACCESSOR) != 0) {
 						Object raw = holder.getRawObjectSlot(holderOffset);
 						if (raw instanceof PropertyAccessor acc) {
-							MethodHandle      getterTarget = MethodHandles.insertArguments(MH_GET_PROTO_ACCESSOR_PROP, 0, acc).asType(site.type());
-							List<SwitchPoint> allSps       = new ArrayList<>(chain != null ? chain.size() + 1 : 1);
-							if (chain != null && fbTyped != null) {
-								for (JSObject p : chain) {
-									SwitchPoint pSp = p.getOrCreateProtoSwitchPoint();
-									getterTarget = pSp.guardWithTest(getterTarget, fbTyped);
-									allSps.add(pSp);
-								}
-							}
-							SwitchPoint holderSp = holder.getOrCreateProtoSwitchPoint();
-							allSps.add(holderSp);
-							site.installProtoGuard(holderSp, allSps, test, getterTarget);
+							MethodHandle getterTarget = MethodHandles.insertArguments(MH_GET_PROTO_ACCESSOR_PROP, 0, acc).asType(site.type());
+							site.installProtoSiteGuard(trace.watched(), trace.epochs(), test, getterTarget);
 							return acc.callGetter(null, target);
 						}
 					} else {
@@ -1235,17 +1210,7 @@ public class JSLinker {
 						MethodHandle constTarget = MethodHandles.dropArguments(
 						 MethodHandles.constant(Object.class, val), 0, site.type().parameterList()
 						).asType(site.type());
-						List<SwitchPoint> allSps = new ArrayList<>(chain != null ? chain.size() + 1 : 1);
-						if (chain != null && fbTyped != null) {
-							for (JSObject p : chain) {
-								SwitchPoint pSp = p.getOrCreateProtoSwitchPoint();
-								constTarget = pSp.guardWithTest(constTarget, fbTyped);
-								allSps.add(pSp);
-							}
-						}
-						SwitchPoint holderSp = holder.getOrCreateProtoSwitchPoint();
-						allSps.add(holderSp);
-						site.installProtoGuard(holderSp, allSps, test, constTarget);
+						site.installProtoSiteGuard(trace.watched(), trace.epochs(), test, constTarget);
 						return val;
 					}
 				}
@@ -2009,7 +1974,8 @@ public class JSLinker {
 		}
 
 		if (target instanceof JSObject jsObj) {
-			Object member = jsObj.get(methodName);
+			int    ownEpoch = jsObj.getProtoEpoch();
+			Object member   = jsObj.get(methodName);
 			if (member instanceof JSFunction func) {
 				int      arity     = args.length;
 				int      ownOffset = jsObj.shape.getOffset(methodName);
@@ -2031,49 +1997,16 @@ public class JSLinker {
 						test = MethodHandles.dropArguments(test, 1, site.type().parameterList().subList(1, site.type().parameterCount()));
 					}
 
-					JSContext    cx        = JSContext.current();
-					MethodHandle exactCall = getDirectFuncDoubleMH(func, arity, cx);
+					JSContext                  cx      = JSContext.current();
+					JSContext.ScriptConstState cs      = func.getScriptConstState();
+					int                        csEpoch = (cs != null) ? cs.tryRegisterSite(site, cx) : -1;
+					MethodHandle               exactCall = getDirectFuncDoubleMH(func, arity, cx, csEpoch >= 0);
 
 					// MethodHandles.explicitCastArguments 能够自动处理 Object 到 double 的转换
 					exactCall = MethodHandles.explicitCastArguments(exactCall, site.type());
 
-					// 处理原型链上的 SwitchPoint 保护
-					if (ownOffset < 0 && proto != null) {
-						JSObject       current = proto;
-						JSObject       holder  = null;
-						List<JSObject> chain   = null;
-						while (current != null) {
-							int mOff = current.shape.getOffset(methodName);
-							if (mOff >= 0 && (current.isDoubleSlot(mOff) || current.getRawObjectSlot(mOff) != JSObject.NOT_FOUND)) {
-								holder = current;
-								break;
-							}
-							if (chain == null) chain = new ArrayList<>(2);
-							chain.add(current);
-							current = current.getPrototype();
-						}
-
-						if (holder != null) {
-							List<SwitchPoint> allSps = new ArrayList<>(chain != null ? chain.size() + 1 : 1);
-							if (chain != null) {
-								for (JSObject p : chain) {
-									allSps.add(p.getOrCreateProtoSwitchPoint());
-								}
-							}
-							SwitchPoint holderSp = holder.getOrCreateProtoSwitchPoint();
-							allSps.add(holderSp);
-							if (jsObj.shape != JSShape.ROOT) {
-								site.installPolyProtoInvoke(jsObj.shape, holderSp, allSps, test, exactCall);
-							} else {
-								site.installProtoGuard(holderSp, allSps, test, exactCall);
-							}
-						} else {
-							site.installGuardOrSwitchMegamorphic(test, exactCall);
-						}
-					} else {
-						SwitchPoint sp = jsObj.getOrCreateProtoSwitchPoint();
-						site.installProtoGuard(sp, test, exactCall);
-					}
+					// 直接通过原型链登记 site 失效回调，消除 SwitchPoint.guardWithTest 嵌套与额外 CountingWrapper
+					installProtoInvokeGuard(site, jsObj, proto, ownOffset, ownEpoch, methodName, test, exactCall, cs, csEpoch);
 				}
 
 				// 本次 Fallback 的即时执行
@@ -2093,24 +2026,28 @@ public class JSLinker {
 		return JSOps.toDouble(func.call(cx, thisObj, args));
 	}
 
-	private static MethodHandle getDirectFuncMH(JSFunction func, int arity) {
+	private static MethodHandle getDirectFuncMH(JSFunction func, int arity, boolean useFastConstVariant) {
 		try {
-			Class<?> clazz = func.getClass();
+			Class<?> clazz  = func.getClass();
+			String   suffix = useFastConstVariant ? "Fast" : "";
 			return switch (arity) {
 				case 0 ->
-				 LOOKUP.findVirtual(clazz, "call0", MethodType.methodType(Object.class, JSContext.class, Object.class)).bindTo(func).bindTo(null);
+				 LOOKUP.findVirtual(clazz, "call0" + suffix, MethodType.methodType(Object.class, JSContext.class, Object.class)).bindTo(func).bindTo(null);
 				case 1 ->
-				 LOOKUP.findVirtual(clazz, "call1", MethodType.methodType(Object.class, JSContext.class, Object.class, Object.class)).bindTo(func).bindTo(null);
+				 LOOKUP.findVirtual(clazz, "call1" + suffix, MethodType.methodType(Object.class, JSContext.class, Object.class, Object.class)).bindTo(func).bindTo(null);
 				case 2 ->
-				 LOOKUP.findVirtual(clazz, "call2", MethodType.methodType(Object.class, JSContext.class, Object.class, Object.class, Object.class)).bindTo(func).bindTo(null);
+				 LOOKUP.findVirtual(clazz, "call2" + suffix, MethodType.methodType(Object.class, JSContext.class, Object.class, Object.class, Object.class)).bindTo(func).bindTo(null);
 				case 3 ->
-				 LOOKUP.findVirtual(clazz, "call3", MethodType.methodType(Object.class, JSContext.class, Object.class, Object.class, Object.class, Object.class)).bindTo(func).bindTo(null);
+				 LOOKUP.findVirtual(clazz, "call3" + suffix, MethodType.methodType(Object.class, JSContext.class, Object.class, Object.class, Object.class, Object.class)).bindTo(func).bindTo(null);
 				case 4 ->
-				 LOOKUP.findVirtual(clazz, "call4", MethodType.methodType(Object.class, JSContext.class, Object.class, Object.class, Object.class, Object.class, Object.class)).bindTo(func).bindTo(null);
+				 LOOKUP.findVirtual(clazz, "call4" + suffix, MethodType.methodType(Object.class, JSContext.class, Object.class, Object.class, Object.class, Object.class, Object.class)).bindTo(func).bindTo(null);
 				default ->
-				 LOOKUP.findVirtual(clazz, "call", MethodType.methodType(Object.class, JSContext.class, Object.class, Object[].class)).bindTo(func).bindTo(null).asCollector(1, Object[].class, arity);
+				 LOOKUP.findVirtual(clazz, "call" + suffix, MethodType.methodType(Object.class, JSContext.class, Object.class, Object[].class)).bindTo(func).bindTo(null).asCollector(1, Object[].class, arity);
 			};
 		} catch (Throwable ignored) {
+			if (useFastConstVariant) {
+				return getDirectFuncMH(func, arity, false);
+			}
 			return switch (arity) {
 				case 0 -> JSFuncMH.CALL0_NULL.bindTo(func);
 				case 1 -> JSFuncMH.CALL1_NULL.bindTo(func);
@@ -2122,24 +2059,28 @@ public class JSLinker {
 		}
 	}
 
-	private static MethodHandle getDirectFuncDoubleMH(JSFunction func, int arity, JSContext cx) {
+	private static MethodHandle getDirectFuncDoubleMH(JSFunction func, int arity, JSContext cx, boolean useFastConstVariant) {
 		try {
-			Class<?> clazz = func.getClass();
+			Class<?> clazz  = func.getClass();
+			String   suffix = useFastConstVariant ? "Fast" : "";
 			return switch (arity) {
 				case 0 ->
-				 LOOKUP.findVirtual(clazz, "call0Double", MethodType.methodType(double.class, JSContext.class, Object.class)).bindTo(func).bindTo(cx);
+				 LOOKUP.findVirtual(clazz, "call0Double" + suffix, MethodType.methodType(double.class, JSContext.class, Object.class)).bindTo(func).bindTo(cx);
 				case 1 ->
-				 LOOKUP.findVirtual(clazz, "call1Double", MethodType.methodType(double.class, JSContext.class, Object.class, double.class)).bindTo(func).bindTo(cx);
+				 LOOKUP.findVirtual(clazz, "call1Double" + suffix, MethodType.methodType(double.class, JSContext.class, Object.class, double.class)).bindTo(func).bindTo(cx);
 				case 2 ->
-				 LOOKUP.findVirtual(clazz, "call2Double", MethodType.methodType(double.class, JSContext.class, Object.class, double.class, double.class)).bindTo(func).bindTo(cx);
+				 LOOKUP.findVirtual(clazz, "call2Double" + suffix, MethodType.methodType(double.class, JSContext.class, Object.class, double.class, double.class)).bindTo(func).bindTo(cx);
 				case 3 ->
-				 LOOKUP.findVirtual(clazz, "call3Double", MethodType.methodType(double.class, JSContext.class, Object.class, double.class, double.class, double.class)).bindTo(func).bindTo(cx);
+				 LOOKUP.findVirtual(clazz, "call3Double" + suffix, MethodType.methodType(double.class, JSContext.class, Object.class, double.class, double.class, double.class)).bindTo(func).bindTo(cx);
 				case 4 ->
-				 LOOKUP.findVirtual(clazz, "call4Double", MethodType.methodType(double.class, JSContext.class, Object.class, double.class, double.class, double.class, double.class)).bindTo(func).bindTo(cx);
+				 LOOKUP.findVirtual(clazz, "call4Double" + suffix, MethodType.methodType(double.class, JSContext.class, Object.class, double.class, double.class, double.class, double.class)).bindTo(func).bindTo(cx);
 				default ->
-				 MethodHandles.filterReturnValue(LOOKUP.findVirtual(clazz, "call", MethodType.methodType(Object.class, JSContext.class, Object.class, Object[].class)).bindTo(func).bindTo(cx).asCollector(1, Object[].class, arity), MH_TO_DOUBLE);
+				 MethodHandles.filterReturnValue(LOOKUP.findVirtual(clazz, "call" + suffix, MethodType.methodType(Object.class, JSContext.class, Object.class, Object[].class)).bindTo(func).bindTo(cx).asCollector(1, Object[].class, arity), MH_TO_DOUBLE);
 			};
 		} catch (Throwable ignored) {
+			if (useFastConstVariant) {
+				return getDirectFuncDoubleMH(func, arity, cx, false);
+			}
 			MethodHandle exact = switch (arity) {
 				case 0 -> JSFuncMH.CALL0_DOUBLE.bindTo(func);
 				case 1 -> JSFuncMH.CALL1_DOUBLE.bindTo(func);
@@ -2150,6 +2091,60 @@ public class JSLinker {
 				 MethodHandles.filterReturnValue(JSFuncMH.CALL_NULL.bindTo(func).asCollector(1, Object[].class, arity), MH_TO_DOUBLE);
 			};
 			return exact.bindTo(cx);
+		}
+	}
+
+	private record ProtoLookupTrace(JSObject holder, int holderOffset, List<JSObject> watched, int[] epochs) {}
+
+	/**
+	 * 沿原型链查找属性/方法持有者，同时记录路径上各原型当前的 protoEpoch。
+	 */
+	private static ProtoLookupTrace traceProtoLookup(JSObject proto, int propId, String propName) {
+		JSObject       current    = proto;
+		JSObject       holder     = null;
+		int            holderOff  = -1;
+		List<JSObject> watched    = new ArrayList<>(3);
+		int[]          epochBuf   = new int[8];
+		int            epochCount = 0;
+		while (current != null) {
+			int curEpoch = current.getProtoEpoch();
+			int pOff     = (propId >= 0) ? current.shape.getOffset(propId) : current.shape.getOffset(propName);
+			if (epochCount == epochBuf.length) {
+				epochBuf = Arrays.copyOf(epochBuf, epochBuf.length * 2);
+			}
+			epochBuf[epochCount++] = curEpoch;
+			watched.add(current);
+			if (pOff >= 0 && (current.isDoubleSlot(pOff) || current.getRawObjectSlot(pOff) != JSObject.NOT_FOUND)) {
+				holder = current;
+				holderOff = pOff;
+				break;
+			}
+			current = current.getPrototype();
+		}
+		return new ProtoLookupTrace(holder, holderOff, watched, Arrays.copyOf(epochBuf, epochCount));
+	}
+
+	/**
+	 * 为原型链方法调用挂载直连站点失效守卫，按接收者 Shape 与常量状态选择单态/扁平多态分发。
+	 */
+	private static void installProtoInvokeGuard(ChainedCallSite site, JSObject jsObj, JSObject proto,
+	                                            int ownOffset, int ownEpoch, String methodName,
+	                                            MethodHandle test, MethodHandle typedCall,
+	                                            JSContext.ScriptConstState cs, int csEpoch) {
+		JSContext.ScriptConstState effectiveCs = (csEpoch >= 0) ? cs : null;
+		if (ownOffset < 0 && proto != null) {
+			ProtoLookupTrace trace = traceProtoLookup(proto, -1, methodName);
+			if (trace.holder() != null) {
+				if (jsObj.shape != JSShape.ROOT) {
+					site.installPolyProtoInvokeDirect(jsObj.shape, trace.watched(), trace.epochs(), test, typedCall, effectiveCs, csEpoch);
+				} else {
+					site.installProtoSiteGuard(trace.watched(), trace.epochs(), test, typedCall, effectiveCs, csEpoch);
+				}
+			} else {
+				site.installGuardWithConstState(test, typedCall, effectiveCs, csEpoch);
+			}
+		} else {
+			site.installProtoSiteGuard(Collections.singletonList(jsObj), new int[]{ownEpoch}, test, typedCall, effectiveCs, csEpoch);
 		}
 	}
 
@@ -2252,7 +2247,8 @@ public class JSLinker {
 		}
 
 		if (target instanceof JSObject jsObj) {
-			Object member = jsObj.get(methodName);
+			int    ownEpoch = jsObj.getProtoEpoch();
+			Object member   = jsObj.get(methodName);
 			if (member instanceof JSFunction func) {
 				int ownOffset = jsObj.shape.getOffset(methodName);
 				// 当方法不在自身槽位上（offset < 0，即来自原型链），或为内置单例对象（如 JSObjectConstructor / JSArrayConstructor / Math / console 等）时，函数实例恒定，方可绑定常量
@@ -2304,44 +2300,16 @@ public class JSLinker {
 								exactFuncCall = MH_JS_ARRAY_FAST_POP0;
 							}
 						}
+						JSContext.ScriptConstState cs      = null;
+						int                        csEpoch = -1;
 						if (exactFuncCall == null) {
-							exactFuncCall = getDirectFuncMH(func, arity);
-						}
-						if (ownOffset < 0 && proto != null) {
-							JSObject       current = proto;
-							JSObject       holder  = null;
-							List<JSObject> chain   = null;
-							while (current != null) {
-								int mOff = current.shape.getOffset(methodName);
-								if (mOff >= 0 && (current.isDoubleSlot(mOff) || current.getRawObjectSlot(mOff) != JSObject.NOT_FOUND)) {
-									holder = current;
-									break;
-								}
-								if (chain == null) chain = new ArrayList<>(2);
-								chain.add(current);
-								current = current.getPrototype();
+							cs = func.getScriptConstState();
+							if (cs != null) {
+								csEpoch = cs.tryRegisterSite(site, JSContext.current());
 							}
-							if (holder != null) {
-								List<SwitchPoint> allSps = new ArrayList<>(chain != null ? chain.size() + 1 : 1);
-								if (chain != null) {
-									for (JSObject p : chain) {
-										allSps.add(p.getOrCreateProtoSwitchPoint());
-									}
-								}
-								SwitchPoint holderSp = holder.getOrCreateProtoSwitchPoint();
-								allSps.add(holderSp);
-								if (jsObj.shape != JSShape.ROOT) {
-									site.installPolyProtoInvoke(jsObj.shape, holderSp, allSps, test, exactFuncCall);
-								} else {
-									site.installProtoGuard(holderSp, allSps, test, exactFuncCall);
-								}
-							} else {
-								site.installGuardOrSwitchMegamorphic(test, exactFuncCall.asType(site.type()));
-							}
-						} else {
-							SwitchPoint sp = jsObj.getOrCreateProtoSwitchPoint();
-							site.installProtoGuard(sp, test, exactFuncCall.asType(site.type()));
+							exactFuncCall = getDirectFuncMH(func, arity, csEpoch >= 0);
 						}
+						installProtoInvokeGuard(site, jsObj, proto, ownOffset, ownEpoch, methodName, test, exactFuncCall.asType(site.type()), cs, csEpoch);
 					}
 				} else if (/* ownOffset >= 0 &&  */(jsObj.shape.getSlotType(ownOffset) & JSShape.FLAG_ACCESSOR) == 0 && site.getChainDepth() < 3) {
 					int arity = args.length;

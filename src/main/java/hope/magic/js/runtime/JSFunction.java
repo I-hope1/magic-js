@@ -50,4 +50,8 @@ public interface JSFunction {
 	default double call4Double(JSContext cx, Object thisObj, double a0, double a1, double a2, double a3) throws Throwable {
 		return JSOps.toDouble(call4(cx, thisObj, a0, a1, a2, a3));
 	}
+
+	default JSContext.ScriptConstState getScriptConstState() {
+		return null;
+	}
 }

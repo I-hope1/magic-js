@@ -5,7 +5,9 @@ import hope.magic.runtime.LinkerHelper;
 import hope.magic.runtime.Magic;
 import jdk.internal.misc.Unsafe;
 
+import java.lang.invoke.MutableCallSite;
 import java.lang.invoke.SwitchPoint;
+import java.lang.ref.WeakReference;
 import java.util.*;
 
 @SuppressWarnings("removal")
@@ -135,17 +137,57 @@ public class JSObject {
 		return this.protoSwitchPoint;
 	}
 
+	private volatile int protoEpoch = 0;
+	private List<WeakReference<ChainedCallSite>> protoSites;
+
+	public int getProtoEpoch() {
+		return protoEpoch;
+	}
+
+	public synchronized void registerProtoSite(ChainedCallSite site) {
+		if (site == null) return;
+		if (this.protoSwitchPoint == null) {
+			this.protoSwitchPoint = new SwitchPoint();
+		}
+		if (this.protoSites == null) {
+			this.protoSites = new ArrayList<>(4);
+		}
+		if (this.protoSites.size() > 8) {
+			this.protoSites.removeIf(r -> r.get() == null);
+		}
+		for (WeakReference<ChainedCallSite> ref : this.protoSites) {
+			if (ref.get() == site) return;
+		}
+		this.protoSites.add(new WeakReference<>(site));
+	}
+
 	public void invalidatePrototype() {
-		SwitchPoint sp = this.protoSwitchPoint;
+		SwitchPoint sp;
+		List<WeakReference<ChainedCallSite>> sites;
+		synchronized (this) {
+			this.protoEpoch++;
+			sp = this.protoSwitchPoint;
+			if (sp != null) {
+				this.protoSwitchPoint = null; // 置空，后续访问按需惰性重新创建
+			}
+			sites = this.protoSites;
+			if (sites != null) {
+				this.protoSites = null;
+			}
+		}
 		if (sp != null) {
-			synchronized (this) {
-				sp = this.protoSwitchPoint;
-				if (sp != null) {
-					this.protoSwitchPoint = null; // 置空，后续访问按需惰性重新创建
+			SwitchPoint.invalidateAll(new SwitchPoint[]{sp});
+		}
+		if (sites != null && !sites.isEmpty()) {
+			List<MutableCallSite> toSync = new ArrayList<>(sites.size());
+			for (WeakReference<ChainedCallSite> ref : sites) {
+				ChainedCallSite s = ref.get();
+				if (s != null && s.invalidateFromProto()) {
+					toSync.add(s);
 				}
 			}
-			if (sp != null) {
-				SwitchPoint.invalidateAll(new SwitchPoint[]{sp});
+			if (!toSync.isEmpty()) {
+				MutableCallSite.syncAll(toSync.toArray(new MutableCallSite[0]));
 			}
 		}
 	}
@@ -182,7 +224,7 @@ public class JSObject {
 	}
 
 	public void onStructuralOrPropertyChange() {
-		if (this.protoSwitchPoint != null) {
+		if (this.protoSwitchPoint != null || this.protoSites != null) {
 			invalidatePrototype();
 		}
 		if (this.isArrayPrototype) {
@@ -616,6 +658,14 @@ public class JSObject {
 
 	private void defineAccessor(int propId, JSFunction getter, JSFunction setter, boolean enumerable) {
 		checkProtoNumericKey(propId);
+		if (this instanceof JSContext.JSGlobalThis && propId != SymbolTable.lookupId("stack")) {
+			JSContext curCx = JSContext.current();
+			if (curCx != null) {
+				curCx.invalidateWatchedGlobalPropId(propId);
+			} else {
+				JSContext.onDynamicAccessorWithoutCurrentContext();
+			}
+		}
 		int offset = shape.getOffset(propId);
 		if (offset >= 0) {
 			byte currentType = shape.getSlotType(offset);

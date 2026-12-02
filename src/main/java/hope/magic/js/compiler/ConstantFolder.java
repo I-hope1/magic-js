@@ -224,6 +224,8 @@ public class ConstantFolder {
 				} else if (un.op == TokenType.NOT) {
 					boolean b = !JSOps.isTruthy(val);
 					return new Node.LiteralExpr(b, un.line, un.column);
+				} else if (un.op == TokenType.BIT_NOT) {
+					return new Node.LiteralExpr(~JSOps.toInt(val), un.line, un.column);
 				}
 			}
 			return new Node.UnaryExpr(un.op, inner, un.isPrefix, un.line, un.column);
@@ -440,6 +442,15 @@ public class ConstantFolder {
 						yield createNumberLiteral((double) res, line, column);
 					}
 					case PERCENT -> r != 0 ? new Node.LiteralExpr(l % r, line, column) : null;
+					case BIT_AND -> new Node.LiteralExpr(l & r, line, column);
+					case BIT_OR -> new Node.LiteralExpr(l | r, line, column);
+					case BIT_XOR -> new Node.LiteralExpr(l ^ r, line, column);
+					case SHL -> new Node.LiteralExpr(l << r, line, column);
+					case SHR -> new Node.LiteralExpr(l >> r, line, column);
+					case USHR -> {
+						int u = l >>> r;
+						yield u >= 0 ? new Node.LiteralExpr(u, line, column) : createNumberLiteral((double) ((long) u & 0xFFFFFFFFL), line, column);
+					}
 					case LT -> new Node.LiteralExpr(l < r, line, column);
 					case LTE -> new Node.LiteralExpr(l <= r, line, column);
 					case GT -> new Node.LiteralExpr(l > r, line, column);
@@ -458,6 +469,15 @@ public class ConstantFolder {
 				case STAR -> createNumberLiteral(ld * rd, line, column);
 				case SLASH -> rd != 0.0 ? createNumberLiteral(ld / rd, line, column) : null;
 				case PERCENT -> rd != 0.0 ? createNumberLiteral(ld % rd, line, column) : null;
+				case BIT_AND -> new Node.LiteralExpr(JSOps.toInt(ld) & JSOps.toInt(rd), line, column);
+				case BIT_OR -> new Node.LiteralExpr(JSOps.toInt(ld) | JSOps.toInt(rd), line, column);
+				case BIT_XOR -> new Node.LiteralExpr(JSOps.toInt(ld) ^ JSOps.toInt(rd), line, column);
+				case SHL -> new Node.LiteralExpr(JSOps.toInt(ld) << JSOps.toInt(rd), line, column);
+				case SHR -> new Node.LiteralExpr(JSOps.toInt(ld) >> JSOps.toInt(rd), line, column);
+				case USHR -> {
+					int u = JSOps.toInt(ld) >>> JSOps.toInt(rd);
+					yield u >= 0 ? new Node.LiteralExpr(u, line, column) : createNumberLiteral((double) ((long) u & 0xFFFFFFFFL), line, column);
+				}
 				case LT -> new Node.LiteralExpr(ld < rd, line, column);
 				case LTE -> new Node.LiteralExpr(ld <= rd, line, column);
 				case GT -> new Node.LiteralExpr(ld > rd, line, column);
@@ -590,5 +610,549 @@ public class ConstantFolder {
 				for (Node s : c.consequent) collectDeadVarDecls(s, out);
 			}
 		}
+	}
+
+	public record ScriptGlobalConstInfo(Map<String, Object> values, int lastInitStmtIndex) {
+		public static final ScriptGlobalConstInfo EMPTY = new ScriptGlobalConstInfo(Map.of(), -1);
+	}
+
+	public static ScriptGlobalConstInfo analyzeScriptGlobalConstants(Node.Program program) {
+		if (program == null || program.body == null || program.body.isEmpty()) {
+			return ScriptGlobalConstInfo.EMPTY;
+		}
+		Set<String>          mutated  = new HashSet<>();
+		Map<String, Integer> topDecls = new HashMap<>();
+		boolean[]            unsafe   = {false};
+		scanProgramMutationsAndUnsafe(program, mutated, topDecls, unsafe, true);
+		if (unsafe[0]) {
+			return ScriptGlobalConstInfo.EMPTY;
+		}
+
+		Map<String, Object> env     = new LinkedHashMap<>();
+		int                 lastIdx = -1;
+		for (int i = 0; i < program.body.size(); i++) {
+			Node stmt = program.body.get(i);
+			if (stmt instanceof Node.FunctionDecl || stmt instanceof Node.ClassDecl) {
+				continue;
+			}
+			if (stmt instanceof Node.VarDecl vd) {
+				if (vd.name == null || vd.init == null) {
+					break;
+				}
+				Node.LiteralExpr evaluated = evalPureConst(vd.init, env);
+				if (evaluated == null) {
+					break;
+				}
+				String name = vd.name;
+				if (!isReservedGlobalConstName(name)
+				    && !mutated.contains(name)
+				    && topDecls.getOrDefault(name, 0) == 1
+				    && (evaluated.value instanceof Number || evaluated.value instanceof Boolean)) {
+					env.put(name, evaluated.value);
+					lastIdx = i;
+				}
+				continue;
+			}
+			break;
+		}
+		if (env.isEmpty() || lastIdx < 0) {
+			return ScriptGlobalConstInfo.EMPTY;
+		}
+		return new ScriptGlobalConstInfo(Collections.unmodifiableMap(env), lastIdx);
+	}
+
+	private static boolean isReservedGlobalConstName(String name) {
+		return "arguments".equals(name) || "this".equals(name) || "eval".equals(name)
+		       || "undefined".equals(name) || "NaN".equals(name) || "Infinity".equals(name);
+	}
+
+	private static void scanProgramMutationsAndUnsafe(Node node, Set<String> mutated, Map<String, Integer> topDecls,
+	                                                  boolean[] unsafe, boolean atTopLevel) {
+		if (node == null || unsafe[0]) return;
+		if (node instanceof Node.Program prog) {
+			for (Node s : prog.body) scanProgramMutationsAndUnsafe(s, mutated, topDecls, unsafe, true);
+			return;
+		}
+		if (node instanceof Node.BlockStmt block) {
+			for (Node s : block.statements) scanProgramMutationsAndUnsafe(s, mutated, topDecls, unsafe, false);
+			return;
+		}
+		if (node instanceof Node.VarDecl vd) {
+			if (vd.name != null && atTopLevel) {
+				topDecls.merge(vd.name, 1, Integer::sum);
+			}
+			scanProgramMutationsAndUnsafe(vd.init, mutated, topDecls, unsafe, false);
+			return;
+		}
+		if (node instanceof Node.FunctionDecl fd) {
+			if (fd.name != null && atTopLevel) {
+				topDecls.merge(fd.name, 1, Integer::sum);
+				mutated.add(fd.name);
+			}
+			scanProgramMutationsAndUnsafe(fd.body, mutated, topDecls, unsafe, false);
+			return;
+		}
+		if (node instanceof Node.ClassDecl cd) {
+			if (cd.name != null && atTopLevel) {
+				topDecls.merge(cd.name, 1, Integer::sum);
+				mutated.add(cd.name);
+			}
+			scanProgramMutationsAndUnsafe(cd.superClass, mutated, topDecls, unsafe, false);
+			if (cd.constructor != null) scanProgramMutationsAndUnsafe(cd.constructor.body, mutated, topDecls, unsafe, false);
+			for (Node.FunctionDecl m : cd.methods) scanProgramMutationsAndUnsafe(m.body, mutated, topDecls, unsafe, false);
+			for (Node.FunctionDecl m : cd.staticMethods) scanProgramMutationsAndUnsafe(m.body, mutated, topDecls, unsafe, false);
+			return;
+		}
+		if (node instanceof Node.FunctionExpr fe) {
+			scanProgramMutationsAndUnsafe(fe.body, mutated, topDecls, unsafe, false);
+			return;
+		}
+		if (node instanceof Node.AssignExpr assign) {
+			collectAssignTargetNames(assign.target, mutated);
+			scanProgramMutationsAndUnsafe(assign.target, mutated, topDecls, unsafe, false);
+			scanProgramMutationsAndUnsafe(assign.value, mutated, topDecls, unsafe, false);
+			return;
+		}
+		if (node instanceof Node.UnaryExpr un) {
+			if (un.op == TokenType.PLUS_PLUS || un.op == TokenType.MINUS_MINUS || un.op == TokenType.DELETE) {
+				collectAssignTargetNames(un.expr, mutated);
+			}
+			scanProgramMutationsAndUnsafe(un.expr, mutated, topDecls, unsafe, false);
+			return;
+		}
+		if (node instanceof Node.CallExpr call) {
+			if (call.callee instanceof Node.IdentifierExpr id && "eval".equals(id.name)) {
+				unsafe[0] = true;
+				return;
+			}
+			scanProgramMutationsAndUnsafe(call.callee, mutated, topDecls, unsafe, false);
+			for (Node a : call.arguments) scanProgramMutationsAndUnsafe(a, mutated, topDecls, unsafe, false);
+			return;
+		}
+		if (node instanceof Node.DynamicImportExpr dyn) {
+			scanProgramMutationsAndUnsafe(dyn.specifier, mutated, topDecls, unsafe, false);
+			return;
+		}
+		if (node instanceof Node.ExprStmt es) {
+			scanProgramMutationsAndUnsafe(es.expr, mutated, topDecls, unsafe, false);
+		} else if (node instanceof Node.IfStmt ifS) {
+			scanProgramMutationsAndUnsafe(ifS.condition, mutated, topDecls, unsafe, false);
+			scanProgramMutationsAndUnsafe(ifS.thenBranch, mutated, topDecls, unsafe, false);
+			scanProgramMutationsAndUnsafe(ifS.elseBranch, mutated, topDecls, unsafe, false);
+		} else if (node instanceof Node.WhileStmt ws) {
+			scanProgramMutationsAndUnsafe(ws.condition, mutated, topDecls, unsafe, false);
+			scanProgramMutationsAndUnsafe(ws.body, mutated, topDecls, unsafe, false);
+		} else if (node instanceof Node.DoWhileStmt dws) {
+			scanProgramMutationsAndUnsafe(dws.body, mutated, topDecls, unsafe, false);
+			scanProgramMutationsAndUnsafe(dws.condition, mutated, topDecls, unsafe, false);
+		} else if (node instanceof Node.ForStmt fs) {
+			scanProgramMutationsAndUnsafe(fs.init, mutated, topDecls, unsafe, false);
+			scanProgramMutationsAndUnsafe(fs.condition, mutated, topDecls, unsafe, false);
+			scanProgramMutationsAndUnsafe(fs.update, mutated, topDecls, unsafe, false);
+			scanProgramMutationsAndUnsafe(fs.body, mutated, topDecls, unsafe, false);
+		} else if (node instanceof Node.ForInStmt fis) {
+			if (fis.varName != null) mutated.add(fis.varName);
+			scanProgramMutationsAndUnsafe(fis.object, mutated, topDecls, unsafe, false);
+			scanProgramMutationsAndUnsafe(fis.body, mutated, topDecls, unsafe, false);
+		} else if (node instanceof Node.ForOfStmt fos) {
+			if (fos.varName != null) mutated.add(fos.varName);
+			scanProgramMutationsAndUnsafe(fos.iterable, mutated, topDecls, unsafe, false);
+			scanProgramMutationsAndUnsafe(fos.body, mutated, topDecls, unsafe, false);
+		} else if (node instanceof Node.TryStmt ts) {
+			scanProgramMutationsAndUnsafe(ts.tryBlock, mutated, topDecls, unsafe, false);
+			scanProgramMutationsAndUnsafe(ts.catchBlock, mutated, topDecls, unsafe, false);
+			scanProgramMutationsAndUnsafe(ts.finallyBlock, mutated, topDecls, unsafe, false);
+		} else if (node instanceof Node.SwitchStmt ss) {
+			scanProgramMutationsAndUnsafe(ss.discriminant, mutated, topDecls, unsafe, false);
+			for (Node.CaseClause c : ss.cases) {
+				scanProgramMutationsAndUnsafe(c.test, mutated, topDecls, unsafe, false);
+				for (Node s : c.consequent) scanProgramMutationsAndUnsafe(s, mutated, topDecls, unsafe, false);
+			}
+		} else if (node instanceof Node.ReturnStmt rs) {
+			scanProgramMutationsAndUnsafe(rs.value, mutated, topDecls, unsafe, false);
+		} else if (node instanceof Node.ThrowStmt th) {
+			scanProgramMutationsAndUnsafe(th.expr, mutated, topDecls, unsafe, false);
+		} else if (node instanceof Node.BinaryExpr bin) {
+			scanProgramMutationsAndUnsafe(bin.left, mutated, topDecls, unsafe, false);
+			scanProgramMutationsAndUnsafe(bin.right, mutated, topDecls, unsafe, false);
+		} else if (node instanceof Node.TernaryExpr t) {
+			scanProgramMutationsAndUnsafe(t.condition, mutated, topDecls, unsafe, false);
+			scanProgramMutationsAndUnsafe(t.thenExpr, mutated, topDecls, unsafe, false);
+			scanProgramMutationsAndUnsafe(t.elseExpr, mutated, topDecls, unsafe, false);
+		} else if (node instanceof Node.TypeOfExpr to) {
+			scanProgramMutationsAndUnsafe(to.expr, mutated, topDecls, unsafe, false);
+		} else if (node instanceof Node.VoidExpr ve) {
+			scanProgramMutationsAndUnsafe(ve.expr, mutated, topDecls, unsafe, false);
+		} else if (node instanceof Node.AwaitExpr ae) {
+			scanProgramMutationsAndUnsafe(ae.expr, mutated, topDecls, unsafe, false);
+		} else if (node instanceof Node.MemberAccessExpr ma) {
+			scanProgramMutationsAndUnsafe(ma.target, mutated, topDecls, unsafe, false);
+		} else if (node instanceof Node.IndexAccessExpr ia) {
+			scanProgramMutationsAndUnsafe(ia.target, mutated, topDecls, unsafe, false);
+			scanProgramMutationsAndUnsafe(ia.index, mutated, topDecls, unsafe, false);
+		} else if (node instanceof Node.NewExpr ne) {
+			scanProgramMutationsAndUnsafe(ne.constructor, mutated, topDecls, unsafe, false);
+			for (Node a : ne.arguments) scanProgramMutationsAndUnsafe(a, mutated, topDecls, unsafe, false);
+		} else if (node instanceof Node.ObjectLiteralExpr ol) {
+			for (var e : ol.entries) {
+				if (e.isComputed()) scanProgramMutationsAndUnsafe(e.keyExpr(), mutated, topDecls, unsafe, false);
+				scanProgramMutationsAndUnsafe(e.value(), mutated, topDecls, unsafe, false);
+			}
+		} else if (node instanceof Node.ArrayLiteralExpr al) {
+			for (Node e : al.elements) scanProgramMutationsAndUnsafe(e, mutated, topDecls, unsafe, false);
+		} else if (node instanceof Node.ExportDecl ed) {
+			scanProgramMutationsAndUnsafe(ed.declaration, mutated, topDecls, unsafe, atTopLevel);
+		} else if (!(node instanceof Node.LiteralExpr || node instanceof Node.IdentifierExpr
+		             || node instanceof Node.RegExpLiteral || node instanceof Node.BreakStmt
+		             || node instanceof Node.ContinueStmt || node instanceof Node.SuperExpr
+		             || node instanceof Node.ImportDecl)) {
+			unsafe[0] = true;
+		}
+	}
+
+	private static void collectAssignTargetNames(Node target, Set<String> mutated) {
+		if (target == null) return;
+		if (target instanceof Node.IdentifierExpr id) {
+			mutated.add(id.name);
+		} else if (target instanceof Node.ArrayLiteralExpr arr) {
+			for (Node e : arr.elements) collectAssignTargetNames(e, mutated);
+		} else if (target instanceof Node.ObjectLiteralExpr obj) {
+			for (var e : obj.entries) collectAssignTargetNames(e.value(), mutated);
+		}
+	}
+
+	private static Node.LiteralExpr evalPureConst(Node expr, Map<String, Object> env) {
+		if (expr == null) return null;
+		if (expr instanceof Node.LiteralExpr lit) {
+			if (lit.value instanceof Number || lit.value instanceof Boolean) return lit;
+			return null;
+		}
+		if (expr instanceof Node.IdentifierExpr id) {
+			Object v = env.get(id.name);
+			if (v != null) return new Node.LiteralExpr(v, id.line, id.column);
+			return null;
+		}
+		if (expr instanceof Node.UnaryExpr un) {
+			if (un.op != TokenType.MINUS && un.op != TokenType.PLUS && un.op != TokenType.NOT && un.op != TokenType.BIT_NOT) {
+				return null;
+			}
+			Node.LiteralExpr inner = evalPureConst(un.expr, env);
+			if (inner == null) return null;
+			Node folded = foldNode(new Node.UnaryExpr(un.op, inner, un.isPrefix, un.line, un.column));
+			return (folded instanceof Node.LiteralExpr lit && (lit.value instanceof Number || lit.value instanceof Boolean)) ? lit : null;
+		}
+		if (expr instanceof Node.BinaryExpr bin) {
+			Node.LiteralExpr l = evalPureConst(bin.left, env);
+			Node.LiteralExpr r = evalPureConst(bin.right, env);
+			if (l == null || r == null) return null;
+			Node folded = foldBinaryLiterals(l.value, bin.op, r.value, bin.line, bin.column);
+			return (folded instanceof Node.LiteralExpr lit && (lit.value instanceof Number || lit.value instanceof Boolean)) ? lit : null;
+		}
+		if (expr instanceof Node.TernaryExpr t) {
+			Node.LiteralExpr c = evalPureConst(t.condition, env);
+			if (c == null) return null;
+			return evalPureConst(JSOps.isTruthy(c.value) ? t.thenExpr : t.elseExpr, env);
+		}
+		return null;
+	}
+
+	public static Node.BlockStmt substituteGlobalConstsInFunc(Node.BlockStmt body, Set<String> shadowedInFunc,
+	                                                          Map<String, Object> globalConsts, Set<String> usedConstsOut) {
+		if (body == null || globalConsts == null || globalConsts.isEmpty()) return null;
+		Set<String> allShadowed = new HashSet<>();
+		if (shadowedInFunc != null) allShadowed.addAll(shadowedInFunc);
+		collectDeclaredNamesInFunctionScope(body, allShadowed);
+
+		boolean[] sawCall = {false};
+		boolean[] changed = {false};
+		Node      out     = substNode(body, allShadowed, globalConsts, sawCall, changed, usedConstsOut);
+		if (!changed[0] || !(out instanceof Node.BlockStmt outBlock)) return null;
+		Node folded = foldNode(outBlock);
+		return (folded instanceof Node.BlockStmt fb) ? fb : outBlock;
+	}
+
+	private static void collectDeclaredNamesInFunctionScope(Node node, Set<String> out) {
+		if (node == null) return;
+		if (node instanceof Node.FunctionDecl fd) {
+			if (fd.name != null) out.add(fd.name);
+			return;
+		}
+		if (node instanceof Node.ClassDecl cd) {
+			if (cd.name != null) out.add(cd.name);
+			return;
+		}
+		if (node instanceof Node.FunctionExpr) {
+			return;
+		}
+		if (node instanceof Node.VarDecl vd) {
+			if (vd.name != null) out.add(vd.name);
+			collectDeclaredNamesInFunctionScope(vd.init, out);
+		} else if (node instanceof Node.BlockStmt bs) {
+			for (Node s : bs.statements) collectDeclaredNamesInFunctionScope(s, out);
+		} else if (node instanceof Node.IfStmt is) {
+			collectDeclaredNamesInFunctionScope(is.thenBranch, out);
+			collectDeclaredNamesInFunctionScope(is.elseBranch, out);
+		} else if (node instanceof Node.WhileStmt ws) {
+			collectDeclaredNamesInFunctionScope(ws.body, out);
+		} else if (node instanceof Node.DoWhileStmt dws) {
+			collectDeclaredNamesInFunctionScope(dws.body, out);
+		} else if (node instanceof Node.ForStmt fs) {
+			collectDeclaredNamesInFunctionScope(fs.init, out);
+			collectDeclaredNamesInFunctionScope(fs.body, out);
+		} else if (node instanceof Node.ForInStmt fis) {
+			if (fis.varName != null) out.add(fis.varName);
+			collectDeclaredNamesInFunctionScope(fis.body, out);
+		} else if (node instanceof Node.ForOfStmt fos) {
+			if (fos.varName != null) out.add(fos.varName);
+			collectDeclaredNamesInFunctionScope(fos.body, out);
+		} else if (node instanceof Node.TryStmt ts) {
+			collectDeclaredNamesInFunctionScope(ts.tryBlock, out);
+			if (ts.catchParam != null) out.add(ts.catchParam);
+			collectDeclaredNamesInFunctionScope(ts.catchBlock, out);
+			collectDeclaredNamesInFunctionScope(ts.finallyBlock, out);
+		} else if (node instanceof Node.SwitchStmt ss) {
+			for (Node.CaseClause c : ss.cases) {
+				for (Node s : c.consequent) collectDeclaredNamesInFunctionScope(s, out);
+			}
+		}
+	}
+
+	private static boolean containsCallOrThrow(Node node) {
+		if (node == null) return false;
+		if (node instanceof Node.CallExpr || node instanceof Node.NewExpr || node instanceof Node.AwaitExpr
+		    || node instanceof Node.DynamicImportExpr || node instanceof Node.ThrowStmt) {
+			return true;
+		}
+		if (node instanceof Node.FunctionDecl || node instanceof Node.FunctionExpr || node instanceof Node.ClassDecl) {
+			return false;
+		}
+		if (node instanceof Node.BlockStmt bs) {
+			for (Node s : bs.statements) if (containsCallOrThrow(s)) return true;
+			return false;
+		}
+		if (node instanceof Node.ExprStmt es) return containsCallOrThrow(es.expr);
+		if (node instanceof Node.VarDecl vd) return containsCallOrThrow(vd.init);
+		if (node instanceof Node.ReturnStmt rs) return containsCallOrThrow(rs.value);
+		if (node instanceof Node.IfStmt is) return containsCallOrThrow(is.condition) || containsCallOrThrow(is.thenBranch) || containsCallOrThrow(is.elseBranch);
+		if (node instanceof Node.WhileStmt ws) return containsCallOrThrow(ws.condition) || containsCallOrThrow(ws.body);
+		if (node instanceof Node.DoWhileStmt dws) return containsCallOrThrow(dws.body) || containsCallOrThrow(dws.condition);
+		if (node instanceof Node.ForStmt fs) return containsCallOrThrow(fs.init) || containsCallOrThrow(fs.condition) || containsCallOrThrow(fs.update) || containsCallOrThrow(fs.body);
+		if (node instanceof Node.ForInStmt fis) return containsCallOrThrow(fis.object) || containsCallOrThrow(fis.body);
+		if (node instanceof Node.ForOfStmt fos) return containsCallOrThrow(fos.iterable) || containsCallOrThrow(fos.body);
+		if (node instanceof Node.TryStmt ts) return containsCallOrThrow(ts.tryBlock) || containsCallOrThrow(ts.catchBlock) || containsCallOrThrow(ts.finallyBlock);
+		if (node instanceof Node.SwitchStmt ss) {
+			if (containsCallOrThrow(ss.discriminant)) return true;
+			for (Node.CaseClause c : ss.cases) {
+				if (containsCallOrThrow(c.test)) return true;
+				for (Node s : c.consequent) if (containsCallOrThrow(s)) return true;
+			}
+			return false;
+		}
+		if (node instanceof Node.AssignExpr a) return containsCallOrThrow(a.target) || containsCallOrThrow(a.value);
+		if (node instanceof Node.BinaryExpr b) return containsCallOrThrow(b.left) || containsCallOrThrow(b.right);
+		if (node instanceof Node.UnaryExpr u) return containsCallOrThrow(u.expr);
+		if (node instanceof Node.TypeOfExpr t) return containsCallOrThrow(t.expr);
+		if (node instanceof Node.VoidExpr v) return containsCallOrThrow(v.expr);
+		if (node instanceof Node.TernaryExpr t) return containsCallOrThrow(t.condition) || containsCallOrThrow(t.thenExpr) || containsCallOrThrow(t.elseExpr);
+		if (node instanceof Node.MemberAccessExpr m) return containsCallOrThrow(m.target);
+		if (node instanceof Node.IndexAccessExpr ia) return containsCallOrThrow(ia.target) || containsCallOrThrow(ia.index);
+		if (node instanceof Node.ArrayLiteralExpr al) {
+			for (Node e : al.elements) if (containsCallOrThrow(e)) return true;
+			return false;
+		}
+		if (node instanceof Node.ObjectLiteralExpr ol) {
+			for (var e : ol.entries) {
+				if (e.isComputed() && containsCallOrThrow(e.keyExpr())) return true;
+				if (containsCallOrThrow(e.value())) return true;
+			}
+			return false;
+		}
+		return false;
+	}
+
+	private static boolean alwaysTerminates(Node node) {
+		if (node == null) return false;
+		if (node instanceof Node.ReturnStmt || node instanceof Node.ThrowStmt
+		    || node instanceof Node.BreakStmt || node instanceof Node.ContinueStmt) {
+			return true;
+		}
+		if (node instanceof Node.BlockStmt bs) {
+			for (Node s : bs.statements) {
+				if (alwaysTerminates(s)) return true;
+			}
+			return false;
+		}
+		if (node instanceof Node.IfStmt is) {
+			return is.elseBranch != null && alwaysTerminates(is.thenBranch) && alwaysTerminates(is.elseBranch);
+		}
+		return false;
+	}
+
+	private static Node substNode(Node node, Set<String> shadowed, Map<String, Object> consts,
+	                              boolean[] sawCall, boolean[] changed, Set<String> usedOut) {
+		if (node == null || sawCall[0]) return node;
+		if (node instanceof Node.IdentifierExpr id) {
+			if (!shadowed.contains(id.name)) {
+				Object v = consts.get(id.name);
+				if (v != null) {
+					changed[0] = true;
+					usedOut.add(id.name);
+					return new Node.LiteralExpr(v, id.line, id.column);
+				}
+			}
+			return id;
+		}
+		if (node instanceof Node.BlockStmt bs) {
+			List<Node> out = new ArrayList<>(bs.statements.size());
+			for (Node s : bs.statements) {
+				out.add(substNode(s, shadowed, consts, sawCall, changed, usedOut));
+			}
+			return new Node.BlockStmt(out, bs.isLexicalScope, bs.line, bs.column);
+		}
+		if (node instanceof Node.ExprStmt es) {
+			return new Node.ExprStmt(substNode(es.expr, shadowed, consts, sawCall, changed, usedOut), es.line, es.column);
+		}
+		if (node instanceof Node.VarDecl vd) {
+			Node init = vd.init != null ? substNode(vd.init, shadowed, consts, sawCall, changed, usedOut) : null;
+			return new Node.VarDecl(vd.kind, vd.name, init, vd.line, vd.column);
+		}
+		if (node instanceof Node.ReturnStmt rs) {
+			Node val = rs.value != null ? substNode(rs.value, shadowed, consts, sawCall, changed, usedOut) : null;
+			return new Node.ReturnStmt(val, rs.line, rs.column);
+		}
+		if (node instanceof Node.ThrowStmt th) {
+			Node e = substNode(th.expr, shadowed, consts, sawCall, changed, usedOut);
+			sawCall[0] = true;
+			return new Node.ThrowStmt(e, th.line, th.column);
+		}
+		if (node instanceof Node.IfStmt is) {
+			Node cond = substNode(is.condition, shadowed, consts, sawCall, changed, usedOut);
+			boolean base = sawCall[0];
+			Node thenB = substNode(is.thenBranch, shadowed, consts, sawCall, changed, usedOut);
+			boolean thenSaw = sawCall[0] && !alwaysTerminates(is.thenBranch);
+			sawCall[0] = base;
+			Node elseB = is.elseBranch != null ? substNode(is.elseBranch, shadowed, consts, sawCall, changed, usedOut) : null;
+			boolean elseSaw = (is.elseBranch != null) && sawCall[0] && !alwaysTerminates(is.elseBranch);
+			sawCall[0] = base || thenSaw || elseSaw;
+			return new Node.IfStmt(cond, thenB, elseB, is.line, is.column);
+		}
+		if (node instanceof Node.WhileStmt ws) {
+			if (containsCallOrThrow(ws)) {
+				sawCall[0] = true;
+				return ws;
+			}
+			Node c = substNode(ws.condition, shadowed, consts, sawCall, changed, usedOut);
+			Node b = substNode(ws.body, shadowed, consts, sawCall, changed, usedOut);
+			return new Node.WhileStmt(c, b, ws.line, ws.column);
+		}
+		if (node instanceof Node.DoWhileStmt dws) {
+			if (containsCallOrThrow(dws)) {
+				sawCall[0] = true;
+				return dws;
+			}
+			Node b = substNode(dws.body, shadowed, consts, sawCall, changed, usedOut);
+			Node c = substNode(dws.condition, shadowed, consts, sawCall, changed, usedOut);
+			return new Node.DoWhileStmt(b, c, dws.line, dws.column);
+		}
+		if (node instanceof Node.ForStmt fs) {
+			Node init = fs.init != null ? substNode(fs.init, shadowed, consts, sawCall, changed, usedOut) : null;
+			if (sawCall[0] || containsCallOrThrow(fs.condition) || containsCallOrThrow(fs.update) || containsCallOrThrow(fs.body)) {
+				sawCall[0] = true;
+				return new Node.ForStmt(init, fs.condition, fs.update, fs.body, fs.line, fs.column);
+			}
+			Node cond = fs.condition != null ? substNode(fs.condition, shadowed, consts, sawCall, changed, usedOut) : null;
+			Node upd  = fs.update != null ? substNode(fs.update, shadowed, consts, sawCall, changed, usedOut) : null;
+			Node body = substNode(fs.body, shadowed, consts, sawCall, changed, usedOut);
+			return new Node.ForStmt(init, cond, upd, body, fs.line, fs.column);
+		}
+		if (node instanceof Node.ForInStmt || node instanceof Node.ForOfStmt || node instanceof Node.TryStmt || node instanceof Node.SwitchStmt) {
+			sawCall[0] = true;
+			return node;
+		}
+		if (node instanceof Node.AssignExpr a) {
+			Node target = a.target;
+			if (target instanceof Node.MemberAccessExpr ma) {
+				target = new Node.MemberAccessExpr(substNode(ma.target, shadowed, consts, sawCall, changed, usedOut), ma.property, ma.line, ma.column);
+			} else if (target instanceof Node.IndexAccessExpr ia) {
+				Node t   = substNode(ia.target, shadowed, consts, sawCall, changed, usedOut);
+				Node idx = substNode(ia.index, shadowed, consts, sawCall, changed, usedOut);
+				target = new Node.IndexAccessExpr(t, idx, ia.line, ia.column);
+			}
+			Node val = substNode(a.value, shadowed, consts, sawCall, changed, usedOut);
+			return new Node.AssignExpr(target, a.op, val, a.line, a.column);
+		}
+		if (node instanceof Node.BinaryExpr b) {
+			Node l = substNode(b.left, shadowed, consts, sawCall, changed, usedOut);
+			if (b.op == TokenType.AND || b.op == TokenType.OR) {
+				boolean base = sawCall[0];
+				Node    r    = substNode(b.right, shadowed, consts, sawCall, changed, usedOut);
+				sawCall[0] = base || sawCall[0];
+				return new Node.BinaryExpr(l, b.op, r, b.line, b.column);
+			}
+			Node r = substNode(b.right, shadowed, consts, sawCall, changed, usedOut);
+			return new Node.BinaryExpr(l, b.op, r, b.line, b.column);
+		}
+		if (node instanceof Node.UnaryExpr u) {
+			if (u.op == TokenType.PLUS_PLUS || u.op == TokenType.MINUS_MINUS || u.op == TokenType.DELETE) {
+				return u;
+			}
+			return new Node.UnaryExpr(u.op, substNode(u.expr, shadowed, consts, sawCall, changed, usedOut), u.isPrefix, u.line, u.column);
+		}
+		if (node instanceof Node.TypeOfExpr t) {
+			return new Node.TypeOfExpr(substNode(t.expr, shadowed, consts, sawCall, changed, usedOut), t.line, t.column);
+		}
+		if (node instanceof Node.VoidExpr v) {
+			return new Node.VoidExpr(substNode(v.expr, shadowed, consts, sawCall, changed, usedOut), v.line, v.column);
+		}
+		if (node instanceof Node.TernaryExpr t) {
+			Node cond = substNode(t.condition, shadowed, consts, sawCall, changed, usedOut);
+			boolean base = sawCall[0];
+			Node th = substNode(t.thenExpr, shadowed, consts, sawCall, changed, usedOut);
+			boolean tSaw = sawCall[0];
+			sawCall[0] = base;
+			Node el = substNode(t.elseExpr, shadowed, consts, sawCall, changed, usedOut);
+			sawCall[0] = base || tSaw || sawCall[0];
+			return new Node.TernaryExpr(cond, th, el, t.line, t.column);
+		}
+		if (node instanceof Node.MemberAccessExpr m) {
+			return new Node.MemberAccessExpr(substNode(m.target, shadowed, consts, sawCall, changed, usedOut), m.property, m.line, m.column);
+		}
+		if (node instanceof Node.IndexAccessExpr ia) {
+			Node t   = substNode(ia.target, shadowed, consts, sawCall, changed, usedOut);
+			Node idx = substNode(ia.index, shadowed, consts, sawCall, changed, usedOut);
+			return new Node.IndexAccessExpr(t, idx, ia.line, ia.column);
+		}
+		if (node instanceof Node.CallExpr call) {
+			Node       callee = substNode(call.callee, shadowed, consts, sawCall, changed, usedOut);
+			List<Node> args   = new ArrayList<>(call.arguments.size());
+			for (Node a : call.arguments) args.add(substNode(a, shadowed, consts, sawCall, changed, usedOut));
+			sawCall[0] = true;
+			return new Node.CallExpr(callee, args, call.line, call.column);
+		}
+		if (node instanceof Node.NewExpr ne) {
+			Node       ctor = substNode(ne.constructor, shadowed, consts, sawCall, changed, usedOut);
+			List<Node> args = new ArrayList<>(ne.arguments.size());
+			for (Node a : ne.arguments) args.add(substNode(a, shadowed, consts, sawCall, changed, usedOut));
+			sawCall[0] = true;
+			return new Node.NewExpr(ctor, args, ne.line, ne.column);
+		}
+		if (node instanceof Node.ArrayLiteralExpr al) {
+			List<Node> elems = new ArrayList<>(al.elements.size());
+			for (Node e : al.elements) elems.add(substNode(e, shadowed, consts, sawCall, changed, usedOut));
+			return new Node.ArrayLiteralExpr(elems, al.line, al.column);
+		}
+		if (node instanceof Node.ObjectLiteralExpr ol) {
+			List<Node.ObjectLiteralExpr.Entry> entries = new ArrayList<>(ol.entries.size());
+			for (var e : ol.entries) {
+				Node k = e.isComputed() ? substNode(e.keyExpr(), shadowed, consts, sawCall, changed, usedOut) : null;
+				Node v = substNode(e.value(), shadowed, consts, sawCall, changed, usedOut);
+				entries.add(e.isComputed() ? new Node.ObjectLiteralExpr.Entry(k, v, e.kind()) : new Node.ObjectLiteralExpr.Entry(e.key(), v, e.kind()));
+			}
+			return new Node.ObjectLiteralExpr(entries, ol.line, ol.column);
+		}
+		if (node instanceof Node.AwaitExpr || node instanceof Node.DynamicImportExpr) {
+			sawCall[0] = true;
+		}
+		return node;
 	}
 }

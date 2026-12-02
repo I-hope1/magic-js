@@ -29,9 +29,10 @@ public class JSCompiler {
 	 IN_JSScript    = Type.getInternalName(JSScript.class),
 	 IN_JSUndefined = Type.getInternalName(JSUndefined.class),
 	 IN_JSObject    = Type.getInternalName(JSObject.class),
-	 IN_JSArray     = Type.getInternalName(JSArray.class),
-	 IN_JSIndexOps  = Type.getInternalName(JSIndexOps.class),
-	 IN_JSShape     = Type.getInternalName(JSShape.class);
+	 IN_JSArray          = Type.getInternalName(JSArray.class),
+	 IN_JSIndexOps       = Type.getInternalName(JSIndexOps.class),
+	 IN_JSShape          = Type.getInternalName(JSShape.class),
+	 IN_ScriptConstState = "hope/magic/js/runtime/JSContext$ScriptConstState";
 
 	private static final MethodType
 	 BSM_TYPE_PROP          = MethodType.methodType(CallSite.class, MethodHandles.Lookup.class, String.class, MethodType.class, String.class),
@@ -111,11 +112,14 @@ public class JSCompiler {
 		}
 	}
 
-	private static final ThreadLocal<ClassLoader>       CURRENT_LOADER          = new ThreadLocal<>();
-	private static final ThreadLocal<Map<Node, String>> CURRENT_FUNC_CACHE      = new ThreadLocal<>();
-	private static final ThreadLocal<Set<String>>       CURRENT_NUMERIC_METHODS = new ThreadLocal<>();
-	private static final ThreadLocal<Set<String>>       CURRENT_OUTER_NAMES     = new ThreadLocal<>();
-	private static final ThreadLocal<Set<String>>       CURRENT_CONST_VARS      = new ThreadLocal<>();
+	private record ScriptConstCompileCtx(String scriptClassName, ConstantFolder.ScriptGlobalConstInfo info, Set<String> usedConstNames) {}
+
+	private static final ThreadLocal<ClassLoader>           CURRENT_LOADER          = new ThreadLocal<>();
+	private static final ThreadLocal<Map<Node, String>>     CURRENT_FUNC_CACHE      = new ThreadLocal<>();
+	private static final ThreadLocal<Set<String>>           CURRENT_NUMERIC_METHODS = new ThreadLocal<>();
+	private static final ThreadLocal<Set<String>>           CURRENT_OUTER_NAMES     = new ThreadLocal<>();
+	private static final ThreadLocal<Set<String>>           CURRENT_CONST_VARS      = new ThreadLocal<>();
+	private static final ThreadLocal<ScriptConstCompileCtx> CURRENT_SCRIPT_CONSTS   = new ThreadLocal<>();
 
 	public static byte[] compileToBytes(String code) {
 		return compileToBytes(code, "eval.js");
@@ -246,12 +250,25 @@ public class JSCompiler {
 		Set<String> prevConstVars = CURRENT_CONST_VARS.get();
 		Set<String> scriptConstVars = collectDirectConstVars(program);
 		CURRENT_CONST_VARS.set(scriptConstVars);
+		ScriptConstCompileCtx prevScriptConsts = CURRENT_SCRIPT_CONSTS.get();
+		ConstantFolder.ScriptGlobalConstInfo globalConstInfo = ConstantFolder.analyzeScriptGlobalConstants(program);
+		ScriptConstCompileCtx activeScriptConsts = !globalConstInfo.values().isEmpty()
+		 ? new ScriptConstCompileCtx(className, globalConstInfo, new LinkedHashSet<>())
+		 : null;
+		if (activeScriptConsts != null) {
+			CURRENT_SCRIPT_CONSTS.set(activeScriptConsts);
+		} else {
+			CURRENT_SCRIPT_CONSTS.remove();
+		}
 		try {
 			ClassWriter cw = new FastClassWriter(ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS);
 			String sourceFile = CURRENT_SOURCE_FILE.get();
 			if (sourceFile == null || sourceFile.isEmpty()) sourceFile = "eval.js";
 			cw.visitSource(sourceFile, null);
 			cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL, className, null, IN_JSScript, null);
+			if (activeScriptConsts != null) {
+				cw.visitField(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_FINAL, "__CONST_STATE__", "L" + IN_ScriptConstState + ";", null, null).visitEnd();
+			}
 
 			// 默认构造函数 <init>()
 			// MethodVisitor mv = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
@@ -303,10 +320,31 @@ public class JSCompiler {
 				initGmv.visitEnd();
 			}
 
-			// public Object run(JSContext cx)
-			generateRunMethod(cw, className, program, "run", "(L" + IN_JSContext + ";)Ljava/lang/Object;", VarType.OBJECT, needConstructInitGlobals);
-			// public double runDouble(JSContext cx)
-			generateRunMethod(cw, className, program, "runDouble", "(L" + IN_JSContext + ";)D", VarType.DOUBLE, needConstructInitGlobals);
+			// public Object runImpl(JSContext cx)
+			generateRunMethod(cw, className, program, "runImpl", "(L" + IN_JSContext + ";)Ljava/lang/Object;", VarType.OBJECT, needConstructInitGlobals);
+			// public double runDoubleImpl(JSContext cx)
+			generateRunMethod(cw, className, program, "runDoubleImpl", "(L" + IN_JSContext + ";)D", VarType.DOUBLE, needConstructInitGlobals);
+
+			if (activeScriptConsts != null) {
+				MethodVisitor clinit = cw.visitMethod(Opcodes.ACC_STATIC, "<clinit>", "()V", null, null);
+				clinit.visitCode();
+				clinit.visitTypeInsn(Opcodes.NEW, IN_ScriptConstState);
+				clinit.visitInsn(Opcodes.DUP);
+				pushInt(clinit, activeScriptConsts.usedConstNames().size());
+				clinit.visitIntInsn(Opcodes.NEWARRAY, Opcodes.T_INT);
+				int idx = 0;
+				for (String cname : activeScriptConsts.usedConstNames()) {
+					clinit.visitInsn(Opcodes.DUP);
+					pushInt(clinit, idx++);
+					pushInt(clinit, JSContext.getGlobalSlot(cname));
+					clinit.visitInsn(Opcodes.IASTORE);
+				}
+				clinit.visitMethodInsn(Opcodes.INVOKESPECIAL, IN_ScriptConstState, "<init>", "([I)V", false);
+				clinit.visitFieldInsn(Opcodes.PUTSTATIC, className, "__CONST_STATE__", "L" + IN_ScriptConstState + ";");
+				clinit.visitInsn(Opcodes.RETURN);
+				clinit.visitMaxs(0, 0);
+				clinit.visitEnd();
+			}
 			// public int runInt(JSContext cx)
 			// generateRunMethod(cw, className, program, "runInt", "(L" + IN_JSContext + ";)I", VarType.INT, needConstructInitGlobals);
 			// public long runLong(JSContext cx)
@@ -329,6 +367,11 @@ public class JSCompiler {
 				CURRENT_CONST_VARS.set(prevConstVars);
 			} else {
 				CURRENT_CONST_VARS.remove();
+			}
+			if (prevScriptConsts != null) {
+				CURRENT_SCRIPT_CONSTS.set(prevScriptConsts);
+			} else {
+				CURRENT_SCRIPT_CONSTS.remove();
 			}
 		}
 	}
@@ -353,6 +396,12 @@ public class JSCompiler {
 			mv.visitVarInsn(Opcodes.ALOAD, 0); // this
 			mv.visitVarInsn(Opcodes.ALOAD, 1); // cx
 			mv.visitMethodInsn(Opcodes.INVOKESPECIAL, className, "__initGlobals__", "(L" + IN_JSContext + ";)V", false);
+		}
+		ScriptConstCompileCtx scc = CURRENT_SCRIPT_CONSTS.get();
+		if (scc != null) {
+			mv.visitVarInsn(Opcodes.ALOAD, 1); // cx
+			mv.visitFieldInsn(Opcodes.GETSTATIC, className, "__CONST_STATE__", "L" + IN_ScriptConstState + ";");
+			mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSContext, "onScriptBegin", "(L" + IN_ScriptConstState + ";)V", false);
 		}
 
 		if (returnType == VarType.DOUBLE) {
@@ -432,6 +481,11 @@ public class JSCompiler {
 				hasReturned = true;
 			} else {
 				compileNode(stmt, ctx, false);
+				if (scc != null && i == scc.info().lastInitStmtIndex()) {
+					mv.visitVarInsn(Opcodes.ALOAD, 1); // cx
+					mv.visitFieldInsn(Opcodes.GETSTATIC, className, "__CONST_STATE__", "L" + IN_ScriptConstState + ";");
+					mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSContext, "armScriptConstants", "(L" + IN_ScriptConstState + ";)V", false);
+				}
 			}
 		}
 
@@ -5581,183 +5635,41 @@ public class JSCompiler {
 				boolean isNumFunc = !hasArguments && thisFuncCaptured.isEmpty() && (prevOuterNames == null || !prevOuterNames.contains("Math"))
 				                    && isNumericFunction(body, params, functionName) && paramCount <= 4;
 
+				ScriptConstCompileCtx scc      = CURRENT_SCRIPT_CONSTS.get();
+				Node.BlockStmt        fastBody = null;
+				if (scc != null && body != null) {
+					Set<String> shadowed = new HashSet<>();
+					if (prevOuterNames != null) shadowed.addAll(prevOuterNames);
+					if (params != null) shadowed.addAll(params);
+					if (selfExprName != null) shadowed.add(selfExprName);
+					if (thisFuncCaptured != null) shadowed.addAll(thisFuncCaptured);
+					fastBody = ConstantFolder.substituteGlobalConstsInFunc(body, shadowed, scc.info().values(), scc.usedConstNames());
+				}
+
+				if (fastBody != null) {
+					MethodVisitor csMv = cw.visitMethod(Opcodes.ACC_PUBLIC, "getScriptConstState", "()L" + IN_ScriptConstState + ";", null, null);
+					csMv.visitCode();
+					csMv.visitFieldInsn(Opcodes.GETSTATIC, scc.scriptClassName(), "__CONST_STATE__", "L" + IN_ScriptConstState + ";");
+					csMv.visitInsn(Opcodes.ARETURN);
+					csMv.visitMaxs(0, 0);
+					csMv.visitEnd();
+				}
+
 				if (isNumFunc) {
 					String primMethodName = "call" + paramCount + "Double";
 					String primMethodDesc = getPrimDesc(paramCount);
-					MethodVisitor primMv = cw.visitMethod(
-					 Opcodes.ACC_PUBLIC,
-					 primMethodName,
-					 primMethodDesc,
-					 null,
-					 new String[]{"java/lang/Throwable"}
-					);
-					primMv.visitCode();
-
-					ensureContext(primMv, funcClassName);
-
-					Node.Program   fakeProgPrim = new Node.Program(body.statements, body.line, body.column);
-					CompileContext primCtx      = createCompileContext(primMv, funcClassName, fakeProgPrim, functionName, true);
-					primCtx.isFunction = true;
-					primCtx.paramNames.addAll(params);
-					if (selfExprName != null) {
-						primCtx.selfRefName = selfExprName;
-						primCtx.locals.put(selfExprName, new LocalVar(0, VarType.OBJECT));
+					compileNumericFunctionMethod(cw, primMethodName, primMethodDesc, funcClassName, body, params, paramCount, selfExprName, functionName);
+					emitDoubleToObjectBridge(cw, funcClassName, targetMethodName, targetMethodDesc, primMethodName, primMethodDesc, paramCount);
+					if (fastBody != null) {
+						String fastPrimName = primMethodName + "Fast";
+						compileNumericFunctionMethod(cw, fastPrimName, primMethodDesc, funcClassName, fastBody, params, paramCount, selfExprName, functionName);
+						emitDoubleToObjectBridge(cw, funcClassName, targetMethodName + "Fast", targetMethodDesc, fastPrimName, primMethodDesc, paramCount);
 					}
-
-					primCtx.nextLocalSlot = 3; // this(0), cx(1), thisObj(2)
-					for (int i = 0; i < paramCount; i++) {
-						primCtx.declareLocal(params.get(i), VarType.DOUBLE);
-					}
-
-					// 局部变量预先分配与提升
-					hoistVariables(fakeProgPrim, primCtx);
-					// 嵌套函数局部作用域与提升
-					hoistNestedFunctions(fakeProgPrim, primCtx);
-
-					for (int i = 0; i < body.statements.size(); i++) {
-						compileNode(body.statements.get(i), primCtx, false);
-					}
-
-					primMv.visitInsn(Opcodes.DCONST_0); // 0.0
-					primMv.visitInsn(Opcodes.DRETURN);
-					primMv.visitMaxs(0, 0);
-					primMv.visitEnd();
-
-					// 生成转发到 callXDouble 的快速包装方法 targetMethodName (call0..call3)
-					MethodVisitor callMv = cw.visitMethod(
-					 Opcodes.ACC_PUBLIC,
-					 targetMethodName,
-					 targetMethodDesc,
-					 null,
-					 new String[]{"java/lang/Throwable"}
-					);
-					callMv.visitCode();
-					callMv.visitVarInsn(Opcodes.ALOAD, 0); // this
-					callMv.visitVarInsn(Opcodes.ALOAD, 1); // cx
-					callMv.visitVarInsn(Opcodes.ALOAD, 2); // thisObj
-					for (int i = 0; i < paramCount; i++) {
-						callMv.visitVarInsn(Opcodes.ALOAD, 3 + i); // 跳过3个元素
-						callMv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "toDouble", "(Ljava/lang/Object;)D", false);
-					}
-					callMv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, funcClassName, primMethodName, primMethodDesc, false);
-					boxDouble(callMv);
-					callMv.visitInsn(Opcodes.ARETURN);
-					callMv.visitMaxs(0, 0);
-					callMv.visitEnd();
 				} else {
-					// 主执行方法
-					MethodVisitor callMv = cw.visitMethod(
-					 Opcodes.ACC_PUBLIC,
-					 targetMethodName,
-					 targetMethodDesc,
-					 null,
-					 new String[]{"java/lang/Throwable"}
-					);
-					callMv.visitCode();
-
-					ensureContext(callMv, funcClassName);
-
-					Node.Program   fakeProg = new Node.Program(body.statements, body.line, body.column);
-					CompileContext ctx      = createCompileContext(callMv, funcClassName, fakeProg, functionName, false);
-					ctx.isFunction = true;
-					ctx.paramNames.addAll(params);
-					ctx.locals.put("this", new LocalVar(2, VarType.OBJECT));
-
-					ctx.capturedVars.clear();
-					ctx.capturedVars.addAll(thisFuncCaptured);
-
-					if (!useCallMethod) {
-						ctx.nextLocalSlot = 4 + paramCount;
-						if (!thisFuncCaptured.isEmpty()) {
-							ctx.scopeSlot = ctx.allocTempSlot();
-							callMv.visitVarInsn(Opcodes.ALOAD, 0); // this
-							callMv.visitFieldInsn(Opcodes.GETFIELD, funcClassName, "scope", "L" + IN_JSObject + ";");
-							callMv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSLinker, "createScope", "(L" + IN_JSObject + ";)L" + IN_JSObject + ";", false);
-							callMv.visitVarInsn(Opcodes.ASTORE, ctx.scopeSlot);
-						}
-						if (selfExprName != null) {
-							ctx.selfRefName = selfExprName;
-							if (thisFuncCaptured.contains(selfExprName)) {
-								callMv.visitVarInsn(Opcodes.ALOAD, ctx.scopeSlot);
-								callMv.visitLdcInsn(selfExprName);
-								callMv.visitVarInsn(Opcodes.ALOAD, 0);
-								callMv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSObject, "put", "(Ljava/lang/String;Ljava/lang/Object;)V", false);
-								ctx.hoistedScopeVars.add(selfExprName);
-							} else {
-								ctx.locals.put(selfExprName, new LocalVar(0, VarType.OBJECT));
-							}
-						}
-						for (int i = 0; i < paramCount; i++) {
-							String p = params.get(i);
-							if (thisFuncCaptured.contains(p)) {
-								callMv.visitVarInsn(Opcodes.ALOAD, ctx.scopeSlot);
-								callMv.visitLdcInsn(p);
-								callMv.visitVarInsn(Opcodes.ALOAD, 3 + i);
-								callMv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSObject, "put", "(Ljava/lang/String;Ljava/lang/Object;)V", false);
-								ctx.hoistedScopeVars.add(p);
-							} else {
-								ctx.locals.put(p, new LocalVar(3 + i, VarType.OBJECT));
-							}
-						}
-					} else {
-						ctx.nextLocalSlot = 4; // slot 0=this, 1=cx, 2=thisObj, 3=args
-						if (!thisFuncCaptured.isEmpty()) {
-							ctx.scopeSlot = ctx.allocTempSlot();
-							callMv.visitVarInsn(Opcodes.ALOAD, 0); // this
-							callMv.visitFieldInsn(Opcodes.GETFIELD, funcClassName, "scope", "L" + IN_JSObject + ";");
-							callMv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSLinker, "createScope", "(L" + IN_JSObject + ";)L" + IN_JSObject + ";", false);
-							callMv.visitVarInsn(Opcodes.ASTORE, ctx.scopeSlot);
-						}
-						if (selfExprName != null) {
-							ctx.selfRefName = selfExprName;
-							if (thisFuncCaptured.contains(selfExprName)) {
-								callMv.visitVarInsn(Opcodes.ALOAD, ctx.scopeSlot);
-								callMv.visitLdcInsn(selfExprName);
-								callMv.visitVarInsn(Opcodes.ALOAD, 0);
-								callMv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSObject, "put", "(Ljava/lang/String;Ljava/lang/Object;)V", false);
-								ctx.hoistedScopeVars.add(selfExprName);
-							} else {
-								ctx.locals.put(selfExprName, new LocalVar(0, VarType.OBJECT));
-							}
-						}
-						for (int i = 0; i < params.size(); i++) {
-							String p = params.get(i);
-							if (thisFuncCaptured.contains(p)) {
-								callMv.visitVarInsn(Opcodes.ALOAD, ctx.scopeSlot);
-								callMv.visitLdcInsn(p);
-								loadArgSafe(callMv, 3, i);
-								callMv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSObject, "put", "(Ljava/lang/String;Ljava/lang/Object;)V", false);
-								ctx.hoistedScopeVars.add(p);
-							} else {
-								LocalVar var = ctx.declareLocal(p, VarType.OBJECT);
-								loadArgSafe(callMv, 3, i);
-								callMv.visitVarInsn(Opcodes.ASTORE, var.slot);
-							}
-						}
-						if (hasArguments) {
-							LocalVar argVar = ctx.declareLocal("arguments", VarType.OBJECT);
-							callMv.visitVarInsn(Opcodes.ALOAD, 0); // this
-							callMv.visitVarInsn(Opcodes.ALOAD, 3); // args
-							callMv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSLinker, "createArguments", "(Lhope/magic/js/runtime/JSFunction;[Ljava/lang/Object;)Lhope/magic/js/runtime/JSContext$JSArguments;", false);
-							callMv.visitVarInsn(Opcodes.ASTORE, argVar.slot);
-						}
+					compileNormalFunctionMethod(cw, targetMethodName, targetMethodDesc, funcClassName, body, params, paramCount, thisFuncCaptured, hasArguments, useCallMethod, selfExprName, functionName);
+					if (fastBody != null) {
+						compileNormalFunctionMethod(cw, targetMethodName + "Fast", targetMethodDesc, funcClassName, fastBody, params, paramCount, thisFuncCaptured, hasArguments, useCallMethod, selfExprName, functionName);
 					}
-
-					// 局部变量预先分配与提升
-					hoistVariables(fakeProg, ctx);
-					// 嵌套函数局部作用域与提升 (Nested Function Hoisting)
-					hoistNestedFunctions(fakeProg, ctx);
-
-					// Compile statements
-					for (int i = 0; i < body.statements.size(); i++) {
-						Node stmt = body.statements.get(i);
-						compileNode(stmt, ctx, false);
-					}
-
-					visitUndefined(callMv);
-					callMv.visitInsn(Opcodes.ARETURN);
-					callMv.visitMaxs(0, 0);
-					callMv.visitEnd();
 				}
 
 				if (hasArguments) {
@@ -5923,6 +5835,189 @@ public class JSCompiler {
 		c4Mv.visitInsn(Opcodes.ARETURN);
 		c4Mv.visitMaxs(0, 0);
 		c4Mv.visitEnd();
+	}
+
+	private static void emitDoubleToObjectBridge(ClassWriter cw, String funcClassName, String methodName, String methodDesc,
+	                                             String primMethodName, String primMethodDesc, int paramCount) {
+		MethodVisitor callMv = cw.visitMethod(
+		 Opcodes.ACC_PUBLIC,
+		 methodName,
+		 methodDesc,
+		 null,
+		 new String[]{"java/lang/Throwable"}
+		);
+		callMv.visitCode();
+		callMv.visitVarInsn(Opcodes.ALOAD, 0); // this
+		callMv.visitVarInsn(Opcodes.ALOAD, 1); // cx
+		callMv.visitVarInsn(Opcodes.ALOAD, 2); // thisObj
+		for (int i = 0; i < paramCount; i++) {
+			callMv.visitVarInsn(Opcodes.ALOAD, 3 + i);
+			callMv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "toDouble", "(Ljava/lang/Object;)D", false);
+		}
+		callMv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, funcClassName, primMethodName, primMethodDesc, false);
+		boxDouble(callMv);
+		callMv.visitInsn(Opcodes.ARETURN);
+		callMv.visitMaxs(0, 0);
+		callMv.visitEnd();
+	}
+
+	private static void compileNumericFunctionMethod(ClassWriter cw, String methodName, String methodDesc,
+	                                                 String funcClassName, Node.BlockStmt body, List<String> params, int paramCount,
+	                                                 String selfExprName, String functionName) {
+		MethodVisitor primMv = cw.visitMethod(
+		 Opcodes.ACC_PUBLIC,
+		 methodName,
+		 methodDesc,
+		 null,
+		 new String[]{"java/lang/Throwable"}
+		);
+		primMv.visitCode();
+
+		ensureContext(primMv, funcClassName);
+
+		Node.Program   fakeProgPrim = new Node.Program(body.statements, body.line, body.column);
+		CompileContext primCtx      = createCompileContext(primMv, funcClassName, fakeProgPrim, functionName, true);
+		primCtx.isFunction = true;
+		primCtx.paramNames.addAll(params);
+		if (selfExprName != null) {
+			primCtx.selfRefName = selfExprName;
+			primCtx.locals.put(selfExprName, new LocalVar(0, VarType.OBJECT));
+		}
+
+		primCtx.nextLocalSlot = 3; // this(0), cx(1), thisObj(2)
+		for (int i = 0; i < paramCount; i++) {
+			primCtx.declareLocal(params.get(i), VarType.DOUBLE);
+		}
+
+		hoistVariables(fakeProgPrim, primCtx);
+		hoistNestedFunctions(fakeProgPrim, primCtx);
+
+		for (int i = 0; i < body.statements.size(); i++) {
+			compileNode(body.statements.get(i), primCtx, false);
+		}
+
+		primMv.visitInsn(Opcodes.DCONST_0); // 0.0
+		primMv.visitInsn(Opcodes.DRETURN);
+		primMv.visitMaxs(0, 0);
+		primMv.visitEnd();
+	}
+
+	private static void compileNormalFunctionMethod(ClassWriter cw, String methodName, String methodDesc,
+	                                                String funcClassName, Node.BlockStmt body, List<String> params, int paramCount,
+	                                                Set<String> thisFuncCaptured, boolean hasArguments, boolean useCallMethod,
+	                                                String selfExprName, String functionName) {
+		MethodVisitor callMv = cw.visitMethod(
+		 Opcodes.ACC_PUBLIC,
+		 methodName,
+		 methodDesc,
+		 null,
+		 new String[]{"java/lang/Throwable"}
+		);
+		callMv.visitCode();
+
+		ensureContext(callMv, funcClassName);
+
+		Node.Program   fakeProg = new Node.Program(body.statements, body.line, body.column);
+		CompileContext ctx      = createCompileContext(callMv, funcClassName, fakeProg, functionName, false);
+		ctx.isFunction = true;
+		ctx.paramNames.addAll(params);
+		ctx.locals.put("this", new LocalVar(2, VarType.OBJECT));
+
+		ctx.capturedVars.clear();
+		ctx.capturedVars.addAll(thisFuncCaptured);
+
+		if (!useCallMethod) {
+			ctx.nextLocalSlot = 4 + paramCount;
+			if (!thisFuncCaptured.isEmpty()) {
+				ctx.scopeSlot = ctx.allocTempSlot();
+				callMv.visitVarInsn(Opcodes.ALOAD, 0); // this
+				callMv.visitFieldInsn(Opcodes.GETFIELD, funcClassName, "scope", "L" + IN_JSObject + ";");
+				callMv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSLinker, "createScope", "(L" + IN_JSObject + ";)L" + IN_JSObject + ";", false);
+				callMv.visitVarInsn(Opcodes.ASTORE, ctx.scopeSlot);
+			}
+			if (selfExprName != null) {
+				ctx.selfRefName = selfExprName;
+				if (thisFuncCaptured.contains(selfExprName)) {
+					callMv.visitVarInsn(Opcodes.ALOAD, ctx.scopeSlot);
+					callMv.visitLdcInsn(selfExprName);
+					callMv.visitVarInsn(Opcodes.ALOAD, 0);
+					callMv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSObject, "put", "(Ljava/lang/String;Ljava/lang/Object;)V", false);
+					ctx.hoistedScopeVars.add(selfExprName);
+				} else {
+					ctx.locals.put(selfExprName, new LocalVar(0, VarType.OBJECT));
+				}
+			}
+			for (int i = 0; i < paramCount; i++) {
+				String p = params.get(i);
+				if (thisFuncCaptured.contains(p)) {
+					callMv.visitVarInsn(Opcodes.ALOAD, ctx.scopeSlot);
+					callMv.visitLdcInsn(p);
+					callMv.visitVarInsn(Opcodes.ALOAD, 3 + i);
+					callMv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSObject, "put", "(Ljava/lang/String;Ljava/lang/Object;)V", false);
+					ctx.hoistedScopeVars.add(p);
+				} else {
+					ctx.locals.put(p, new LocalVar(3 + i, VarType.OBJECT));
+				}
+			}
+		} else {
+			ctx.nextLocalSlot = 4; // slot 0=this, 1=cx, 2=thisObj, 3=args
+			if (!thisFuncCaptured.isEmpty()) {
+				ctx.scopeSlot = ctx.allocTempSlot();
+				callMv.visitVarInsn(Opcodes.ALOAD, 0); // this
+				callMv.visitFieldInsn(Opcodes.GETFIELD, funcClassName, "scope", "L" + IN_JSObject + ";");
+				callMv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSLinker, "createScope", "(L" + IN_JSObject + ";)L" + IN_JSObject + ";", false);
+				callMv.visitVarInsn(Opcodes.ASTORE, ctx.scopeSlot);
+			}
+			if (selfExprName != null) {
+				ctx.selfRefName = selfExprName;
+				if (thisFuncCaptured.contains(selfExprName)) {
+					callMv.visitVarInsn(Opcodes.ALOAD, ctx.scopeSlot);
+					callMv.visitLdcInsn(selfExprName);
+					callMv.visitVarInsn(Opcodes.ALOAD, 0);
+					callMv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSObject, "put", "(Ljava/lang/String;Ljava/lang/Object;)V", false);
+					ctx.hoistedScopeVars.add(selfExprName);
+				} else {
+					ctx.locals.put(selfExprName, new LocalVar(0, VarType.OBJECT));
+				}
+			}
+			for (int i = 0; i < params.size(); i++) {
+				String p = params.get(i);
+				if (thisFuncCaptured.contains(p)) {
+					callMv.visitVarInsn(Opcodes.ALOAD, ctx.scopeSlot);
+					callMv.visitLdcInsn(p);
+					loadArgSafe(callMv, 3, i);
+					callMv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSObject, "put", "(Ljava/lang/String;Ljava/lang/Object;)V", false);
+					ctx.hoistedScopeVars.add(p);
+				} else {
+					LocalVar var = ctx.declareLocal(p, VarType.OBJECT);
+					loadArgSafe(callMv, 3, i);
+					callMv.visitVarInsn(Opcodes.ASTORE, var.slot);
+				}
+			}
+			if (hasArguments) {
+				LocalVar argVar = ctx.declareLocal("arguments", VarType.OBJECT);
+				callMv.visitVarInsn(Opcodes.ALOAD, 0); // this
+				callMv.visitVarInsn(Opcodes.ALOAD, 3); // args
+				callMv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSLinker, "createArguments", "(Lhope/magic/js/runtime/JSFunction;[Ljava/lang/Object;)Lhope/magic/js/runtime/JSContext$JSArguments;", false);
+				callMv.visitVarInsn(Opcodes.ASTORE, argVar.slot);
+			}
+		}
+
+		// 局部变量预先分配与提升
+		hoistVariables(fakeProg, ctx);
+		// 嵌套函数局部作用域与提升 (Nested Function Hoisting)
+		hoistNestedFunctions(fakeProg, ctx);
+
+		// Compile statements
+		for (int i = 0; i < body.statements.size(); i++) {
+			Node stmt = body.statements.get(i);
+			compileNode(stmt, ctx, false);
+		}
+
+		visitUndefined(callMv);
+		callMv.visitInsn(Opcodes.ARETURN);
+		callMv.visitMaxs(0, 0);
+		callMv.visitEnd();
 	}
 
 	private static void ensureContext(MethodVisitor mv, String funcClassName) {

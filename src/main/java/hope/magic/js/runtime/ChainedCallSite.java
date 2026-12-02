@@ -398,6 +398,108 @@ public class ChainedCallSite extends MutableCallSite {
 		return true;
 	}
 
+	public synchronized boolean invalidateFromProto() {
+		if (megamorphic) return false;
+		if (++relinkCount > MAX_RELINKS) {
+			megamorphic = true;
+			getOrCreateDirectCache();
+			if (megamorphicTarget != null) {
+				setTarget(megamorphicTarget.asType(type()));
+				return true;
+			}
+			return false;
+		}
+		reset();
+		return true;
+	}
+
+	public boolean installProtoSiteGuard(List<JSObject> watchedProtos, int[] epochs,
+	                                     MethodHandle test, MethodHandle fastTarget) {
+		return installProtoSiteGuard(watchedProtos, epochs, test, fastTarget, null, -1);
+	}
+
+	public boolean installProtoSiteGuard(List<JSObject> watchedProtos, int[] epochs,
+	                                     MethodHandle test, MethodHandle fastTarget,
+	                                     JSContext.ScriptConstState constState, int constEpoch) {
+		for (int i = 0; i < watchedProtos.size(); i++) {
+			watchedProtos.get(i).registerProtoSite(this);
+		}
+		return commitProtoSiteGuard(watchedProtos, epochs, test, fastTarget, constState, constEpoch);
+	}
+
+	private synchronized boolean commitProtoSiteGuard(List<JSObject> watchedProtos, int[] epochs,
+	                                                  MethodHandle test, MethodHandle fastTarget,
+	                                                  JSContext.ScriptConstState constState, int constEpoch) {
+		if (megamorphic) return false;
+		if (constState != null && !constState.isValidAtEpoch(constEpoch)) return false;
+		for (int i = 0; i < watchedProtos.size(); i++) {
+			if (watchedProtos.get(i).getProtoEpoch() != epochs[i]) return false;
+		}
+		return installGuardOrSwitchMegamorphic(test, fastTarget);
+	}
+
+	public boolean installPolyProtoInvokeDirect(JSShape shape, List<JSObject> watchedProtos, int[] epochs,
+	                                            MethodHandle test, MethodHandle exactCall) {
+		return installPolyProtoInvokeDirect(shape, watchedProtos, epochs, test, exactCall, null, -1);
+	}
+
+	public boolean installPolyProtoInvokeDirect(JSShape shape, List<JSObject> watchedProtos, int[] epochs,
+	                                            MethodHandle test, MethodHandle exactCall,
+	                                            JSContext.ScriptConstState constState, int constEpoch) {
+		for (int i = 0; i < watchedProtos.size(); i++) {
+			watchedProtos.get(i).registerProtoSite(this);
+		}
+		return commitPolyProtoInvokeDirect(shape, watchedProtos, epochs, test, exactCall, constState, constEpoch);
+	}
+
+	private synchronized boolean commitPolyProtoInvokeDirect(JSShape shape, List<JSObject> watchedProtos, int[] epochs,
+	                                                       MethodHandle test, MethodHandle exactCall,
+	                                                       JSContext.ScriptConstState constState, int constEpoch) {
+		if (megamorphic) return false;
+		if (constState != null && !constState.isValidAtEpoch(constEpoch)) return false;
+		for (int i = 0; i < watchedProtos.size(); i++) {
+			if (watchedProtos.get(i).getProtoEpoch() != epochs[i]) return false;
+		}
+		if (shape == JSShape.ROOT || chainDepth != polyInvokeCount) {
+			return installGuardOrSwitchMegamorphic(test, exactCall);
+		}
+		for (int i = 0; i < polyInvokeCount; i++) {
+			if (polyInvokeShapes[i] == shape) {
+				return true;
+			}
+		}
+		if (polyInvokeCount >= MAX_CHAIN_DEPTH) {
+			megamorphic = true;
+			getOrCreateDirectCache();
+			if (megamorphicTarget != null) setTarget(megamorphicTarget.asType(type()));
+			return false;
+		}
+		if (polyInvokeShapes == null) {
+			polyInvokeShapes = new JSShape[MAX_CHAIN_DEPTH];
+			polyInvokeTargets = new MethodHandle[MAX_CHAIN_DEPTH];
+		}
+		MethodType   siteType    = type();
+		MethodHandle fbTyped     = (initialFallback != null) ? initialFallback.asType(siteType) : getTarget();
+		MethodHandle directCall  = exactCall.asType(siteType);
+		polyInvokeShapes[polyInvokeCount] = shape;
+		polyInvokeTargets[polyInvokeCount] = directCall;
+		polyInvokeCount++;
+		chainDepth++;
+
+		if (polyInvokeCount == 1) {
+			setTarget(MethodHandles.guardWithTest(test, directCall, fbTyped));
+		} else {
+			setTarget(JSPolyGuards.buildFlatPolyInvoke(polyInvokeShapes, polyInvokeTargets, polyInvokeCount, fbTyped).asType(siteType));
+		}
+		return true;
+	}
+
+	public synchronized boolean installGuardWithConstState(MethodHandle test, MethodHandle fastTarget,
+	                                                       JSContext.ScriptConstState constState, int constEpoch) {
+		if (constState != null && !constState.isValidAtEpoch(constEpoch)) return false;
+		return installGuardOrSwitchMegamorphic(test, fastTarget);
+	}
+
 	public synchronized void reset() {
 		this.chainDepth = 0;
 		this.megamorphic = false;
