@@ -1450,6 +1450,10 @@ public class JSLinker {
 						 ? MethodHandles.insertArguments(MH_SET_JS_OBJ_SLOT_DOUBLE_AS_OBJ, 0, commonOff)
 						 : MethodHandles.insertArguments(MH_SET_JS_OBJ_SLOT, 0, commonOff);
 					}
+					// Intentionally mount megamorphic (directCache) at n=2 when shapes are offset-equivalent:
+					// repeated constructor definitions inside functions (e.g. benchIntCrypto, benchRayTrace) create
+					// >5 same-offset shapes; settling immediately into directCache needs only 2 warmup relinks instead
+					// of repeated C2 deopts (adaptive fallback here regressed benchRayTrace 22 -> 84 ms).
 					MethodHandle fallbackTarget = site.getMegamorphicTarget() != null ? site.getMegamorphicTarget() : (site.getInitialFallback() != null ? site.getInitialFallback() : site.getTarget());
 					site.setTarget(MethodHandles.guardWithTest(test, directSlotSetter.asType(site.type()), fallbackTarget.asType(site.type())));
 					if (isCommonDouble) {
@@ -1699,6 +1703,8 @@ public class JSLinker {
 					MethodHandle directSlotSetter = (commonOff >= 0 && commonOff < 8)
 					 ? MH_SET_SLOT_DOUBLE[commonOff]
 					 : MethodHandles.insertArguments(MH_SET_JS_OBJ_SLOT_DOUBLE, 0, commonOff);
+					// Intentionally mount megamorphic (directCache) at n=2 when shapes are offset-equivalent
+					// (see setPropFallback comment: avoids repeated deopts on inner-function constructors like benchRayTrace).
 					MethodHandle fallbackTarget = site.getMegamorphicTarget() != null ? site.getMegamorphicTarget() : (site.getInitialFallback() != null ? site.getInitialFallback() : site.getTarget());
 					site.setTarget(MethodHandles.guardWithTest(test, directSlotSetter.asType(site.type()), fallbackTarget.asType(site.type())));
 					jsObj.setDoubleSlot(commonOff, value);
