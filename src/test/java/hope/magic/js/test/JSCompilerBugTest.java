@@ -1121,5 +1121,94 @@ public class JSCompilerBugTest {
 		JSContext cxB = new JSContext();
 		reusable.run(cxB);
 		assertTrue(getK1.getScriptConstState().invalidated);
+
+		// 5. ClassDecl with side-effecting extends before a later constant must stop header constant collection
+		JSScript classHeader = JSCompiler.compile("""
+			var H1 = 10;
+			function touchH1() { globalThis.H1 = 99; return Object; }
+			class Sub extends touchH1() {}
+			var H2 = 20;
+			function readH1() { return H1; }
+			readH1() + H2;
+		""", "const_class_sideeffect.js");
+		JSContext cxClass = new JSContext();
+		assertEquals(119.0, ((Number) classHeader.run(cxClass)).doubleValue());
+
+		// 6. Concurrent multi-thread / multi-context safety for call*Fast and ScriptConstState invalidation
+		JSScript concurrentScript = JSCompiler.compile("""
+			var CONC = 7;
+			function Worker() {}
+			Worker.prototype.getVal = function () { return CONC; };
+			var w = new Worker();
+			var sum = 0;
+			for (var i = 0; i < 200; i++) sum += w.getVal();
+			globalThis.CONC = 11;
+			sum + w.getVal();
+		""", "const_concurrent.js");
+		java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(4);
+		try {
+			java.util.List<java.util.concurrent.Future<Double>> futures = new java.util.ArrayList<>();
+			for (int t = 0; t < 16; t++) {
+				futures.add(pool.submit(() -> {
+					try {
+						JSContext threadCx = new JSContext();
+						return ((Number) concurrentScript.run(threadCx)).doubleValue();
+					} catch (Throwable e) {
+						throw new RuntimeException(e);
+					}
+				}));
+			}
+			for (var fut : futures) {
+				assertEquals(200 * 7 + 11.0, fut.get(15, TimeUnit.SECONDS));
+			}
+			// Independent per-thread scripts/contexts executing call*Fast simultaneously under multithreading
+			java.util.List<java.util.concurrent.Future<Boolean>> indepFutures = new java.util.ArrayList<>();
+			for (int t = 0; t < 4; t++) {
+				final int tid  = t;
+				final int cVal = 10 + t;
+				indepFutures.add(pool.submit(() -> {
+					try {
+						JSScript s = JSCompiler.compile("""
+							var TCONST = %d;
+							function TWorker() {}
+							TWorker.prototype.getT = function () { return TCONST; };
+							var tw = new TWorker();
+							var acc = 0;
+							for (var i = 0; i < 300; i++) acc += tw.getT();
+							if (acc !== 300 * %d) return false;
+							globalThis.TCONST = %d;
+							return tw.getT() === %d;
+						""".formatted(cVal, cVal, cVal + 100, cVal + 100), "const_thread_" + tid + ".js");
+						JSContext threadCx = new JSContext();
+						return Boolean.TRUE.equals(s.run(threadCx));
+					} catch (Throwable e) {
+						throw new RuntimeException(e);
+					}
+				}));
+			}
+			for (var fut : indepFutures) {
+				assertTrue(fut.get(15, TimeUnit.SECONDS));
+			}
+		} finally {
+			pool.shutdownNow();
+		}
+
+		// 7. Repeated constant redefinition stress test: single ScriptConstState invalidation without deopt storm
+		JSScript stormScript = JSCompiler.compile("""
+			var STORM = 1;
+			function S() {}
+			S.prototype.read = function () { return STORM; };
+			var s = new S();
+			var total = 0;
+			for (var w = 0; w < 200; w++) total += s.read();
+			for (var i = 0; i < 500; i++) {
+				globalThis.STORM = i + 2;
+				total += s.read();
+			}
+			total;
+		""", "const_storm.js");
+		JSContext cxStorm = new JSContext();
+		long expectedStorm = 200L + (500L * (2 + 501)) / 2;
+		assertEquals((double) expectedStorm, ((Number) stormScript.run(cxStorm)).doubleValue());
 	}
 }

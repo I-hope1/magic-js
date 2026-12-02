@@ -632,7 +632,7 @@ public class ConstantFolder {
 		int                 lastIdx = -1;
 		for (int i = 0; i < program.body.size(); i++) {
 			Node stmt = program.body.get(i);
-			if (stmt instanceof Node.FunctionDecl || stmt instanceof Node.ClassDecl) {
+			if (stmt instanceof Node.FunctionDecl) {
 				continue;
 			}
 			if (stmt instanceof Node.VarDecl vd) {
