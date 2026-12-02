@@ -53,7 +53,6 @@ public class JSCompiler {
 	 BSM_INVOKE_DOUBLE   = createBSM("bootstrapInvokeDouble"),
 	 BSM_NEW             = createBSM("bootstrapNew", BSM_TYPE_BASE),
 	 BSM_BINARY_OP       = createBSM("bootstrapBinaryOp"),
-	 BSM_GET_INDEX       = createBSM("bootstrapGetIndex", BSM_TYPE_BASE),
 	 BSM_SET_INDEX       = createBSM("bootstrapSetIndex", BSM_TYPE_BASE),
 	 BSM_PROP_EQ         = createBSM("bootstrapPropEq", BSM_TYPE_PROP_BOOL),
 	 BSM_PROP_EQ_DOUBLE  = createBSM("bootstrapPropEqDouble", BSM_TYPE_PROP_BOOL),
@@ -3753,7 +3752,7 @@ public class JSCompiler {
 						mv.visitVarInsn(Opcodes.ALOAD, arrSlot);
 						mv.visitVarInsn(Opcodes.DLOAD, idxDoubleSlot);
 						boxDouble(mv);
-						mv.visitInvokeDynamicInsn("getIndex", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", BSM_GET_INDEX);
+						mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSIndexOps, "getIndex", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", false);
 						mv.visitInvokeDynamicInsn("setProp", "(Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_PROP, prop);
 					} else {
 						int idxObjSlot   = ctx.allocTempSlot();
@@ -3781,7 +3780,7 @@ public class JSCompiler {
 						mv.visitVarInsn(Opcodes.ALOAD, dstSlot);
 						mv.visitVarInsn(Opcodes.ALOAD, arrSlot);
 						mv.visitVarInsn(Opcodes.ALOAD, idxObjSlot);
-						mv.visitInvokeDynamicInsn("getIndex", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", BSM_GET_INDEX);
+						mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSIndexOps, "getIndex", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", false);
 						mv.visitInvokeDynamicInsn("setProp", "(Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_PROP, prop);
 					}
 					mv.visitLabel(endLabel);
@@ -3925,7 +3924,7 @@ public class JSCompiler {
 
 			mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
 			mv.visitVarInsn(Opcodes.ALOAD, indexSlot);
-			mv.visitInvokeDynamicInsn("getIndex", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", BSM_GET_INDEX);
+			mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSIndexOps, "getIndex", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", false);
 
 			compileNode(value, ctx, true);
 
@@ -4403,7 +4402,7 @@ public class JSCompiler {
 
 			mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
 			mv.visitVarInsn(Opcodes.ALOAD, idxSlot);
-			mv.visitInvokeDynamicInsn("getIndex", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", BSM_GET_INDEX);
+			mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSIndexOps, "getIndex", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", false);
 			mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "toDouble", "(Ljava/lang/Object;)D", false);
 
 			if (!un.isPrefix && needResult) {
@@ -7178,7 +7177,7 @@ public class JSCompiler {
 
 		compileNode(idxAccess.target, ctx, true);
 		compileNode(idxAccess.index, ctx, true);
-		mv.visitInvokeDynamicInsn("getIndex", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", BSM_GET_INDEX);
+		mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSIndexOps, "getIndex", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", false);
 		mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "toDouble", "(Ljava/lang/Object;)D", false);
 	}
 
@@ -7231,7 +7230,7 @@ public class JSCompiler {
 
 		compileNode(idxAccess.target, ctx, true);
 		compileNode(idxAccess.index, ctx, true);
-		mv.visitInvokeDynamicInsn("getIndex", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", BSM_GET_INDEX);
+		mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSIndexOps, "getIndex", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", false);
 		if (!needResult) mv.visitInsn(Opcodes.POP);
 	}
 

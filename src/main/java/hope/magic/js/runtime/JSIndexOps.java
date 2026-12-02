@@ -214,13 +214,17 @@ public class JSIndexOps {
 	}
 
 	public static Object getIndex(Object target, Object index) {
-		if (target == null || target == JSUndefined.INSTANCE) return JSUndefined.INSTANCE;
 		if (target instanceof JSArray jsArr) {
-			if (index instanceof Integer i) return jsArr.getElement(i.intValue());
 			if (index instanceof Double d) {
 				double val = d;
-				if (val >= 0 && val <= Integer.MAX_VALUE && val == (int) val) {
-					return jsArr.getElement((int) val);
+				int    idx = (int) val;
+				if (idx >= 0 && val == idx) {
+					return jsArr.getElement(idx);
+				}
+			} else if (index instanceof Integer i) {
+				int idx = i.intValue();
+				if (idx >= 0) {
+					return jsArr.getElement(idx);
 				}
 			}
 		}
@@ -228,6 +232,7 @@ public class JSIndexOps {
 	}
 
 	private static Object getIndexSlow(Object target, Object index) {
+		if (target == null || target == JSUndefined.INSTANCE) return JSUndefined.INSTANCE;
 		if (index instanceof Integer i) {
 			return getIndex(target, i.intValue());
 		}

@@ -1211,4 +1211,54 @@ public class JSCompilerBugTest {
 		long expectedStorm = 200L + (500L * (2 + 501)) / 2;
 		assertEquals((double) expectedStorm, ((Number) stormScript.run(cxStorm)).doubleValue());
 	}
+
+	@Test
+	void testGetIndexStaticDirectDispatchEdgeCases() throws Throwable {
+		JSContext cx = new JSContext();
+		assertEquals(1.0, ((Number) cx.eval("""
+			var arr = [10, 20, 30];
+			arr[-1] = "neg";
+			arr[1.5] = "frac";
+			arr.tag = "hello";
+			var sym = Symbol("k");
+			arr[sym] = 777;
+
+			function idxRead(a, i) { return a[i]; }
+			var total = 0;
+			for (var i = 0; i < 300; i++) {
+				total += idxRead(arr, i % 3);
+			}
+			if (total !== 100 * (10 + 20 + 30)) return -1;
+			if (idxRead(arr, -1) !== "neg") return -2;
+			if (idxRead(arr, 1.5) !== "frac") return -3;
+			if (idxRead(arr, -0) !== 10) return -4;
+			if (idxRead(arr, "tag") !== "hello") return -5;
+			if (idxRead(arr, sym) !== 777) return -6;
+			if (idxRead(arr, 99) !== undefined) return -7;
+			if (idxRead(null, 0) !== undefined) return -8;
+			if (idxRead(undefined, 0) !== undefined) return -9;
+
+			// JSObject prototype + getter indexed access
+			var proto = { get dyn() { return 42; } };
+			var obj = Object.create(proto);
+			obj.p = 9;
+			var k1 = "p", k2 = "dyn";
+			if (idxRead(obj, k1) !== 9) return -10;
+			if (idxRead(obj, k2) !== 42) return -11;
+
+			// Sparse array near 2^32 - 2 boundary
+			var sparse = [];
+			sparse[4294967294] = 88;
+			if (idxRead(sparse, 4294967294) !== 88) return -12;
+			return 1;
+		""")).doubleValue());
+
+		// Also verify Java array & List via idxRead
+		cx.set("jIntArr", new int[]{5, 6, 7});
+		cx.set("jList", java.util.List.of("a", "b"));
+		assertEquals("6:b", cx.eval("""
+			function r(c, i) { return c[i]; }
+			r(jIntArr, 1) + ":" + r(jList, 1);
+		"""));
+	}
 }
