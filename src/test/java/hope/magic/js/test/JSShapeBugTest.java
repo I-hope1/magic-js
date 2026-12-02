@@ -4,6 +4,10 @@ import hope.magic.js.compiler.JSCompiler;
 import hope.magic.js.runtime.*;
 import org.junit.jupiter.api.Test;
 
+import java.lang.invoke.CallSite;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -574,5 +578,205 @@ public class JSShapeBugTest {
 			}
 			runB2Suite();
 		""")).doubleValue());
+	}
+
+	@Test
+	public void testAdversarialPolyAlternationAndShapeFallback() throws Throwable {
+		MethodHandles.Lookup lookup = MethodHandles.lookup();
+		MethodType getObjType = MethodType.methodType(Object.class, Object.class);
+		MethodType getDblType = MethodType.methodType(double.class, Object.class);
+		MethodType setObjType = MethodType.methodType(void.class, Object.class, Object.class);
+		MethodType setDblType = MethodType.methodType(void.class, Object.class, double.class);
+
+		ChainedCallSite getObjSite = (ChainedCallSite) JSLinker.bootstrapGetProp(lookup, "getProp", getObjType, "cur");
+		ChainedCallSite getDblSite = (ChainedCallSite) JSLinker.bootstrapGetPropDouble(lookup, "getPropDouble", getDblType, "num");
+		ChainedCallSite setObjSite = (ChainedCallSite) JSLinker.bootstrapSetProp(lookup, "setProp", setObjType, "cur");
+		ChainedCallSite setDblSite = (ChainedCallSite) JSLinker.bootstrapSetPropDouble(lookup, "setPropDouble", setDblType, "num");
+
+		// Two shapes sharing offset for 'cur' (OBJECT) and 'num' (DOUBLE) with differing 'tag' base type -> offsetEquivalent 2-shape
+		JSObject s1 = new JSObject();
+		s1.put("cur", "tcb1");
+		s1.put("num", 10.0);
+		s1.put("tag", null);
+
+		JSObject s2 = new JSObject();
+		s2.put("cur", "tcb2");
+		s2.put("num", 20.0);
+		s2.put("tag", 42.0);
+
+		JSObject s3 = new JSObject();
+		s3.put("cur", "tcb3");
+		s3.put("num", 30.0);
+		s3.put("tag", true);
+		s3.put("extra", 1.0);
+
+		MethodHandle getObjMh = getObjSite.dynamicInvoker();
+		MethodHandle getDblMh = getDblSite.dynamicInvoker();
+		MethodHandle setObjMh = setObjSite.dynamicInvoker();
+		MethodHandle setDblMh = setDblSite.dynamicInvoker();
+
+		// 1. 50/50 2-shape alternation across get/set sites
+		JSObject[] two = { s1, s2 };
+		double sum = 0.0;
+		for (int i = 0; i < 20_000; i++) {
+			JSObject o = two[i & 1];
+			setObjMh.invokeExact((Object) o, (Object) ((i & 1) == 0 ? "tcb1" : "tcb2"));
+			setDblMh.invokeExact((Object) o, (double) ((i & 1) == 0 ? 10.0 : 20.0));
+			Object cur = getObjMh.invokeExact((Object) o);
+			assertEquals((i & 1) == 0 ? "tcb1" : "tcb2", cur);
+			sum += (double) getDblMh.invokeExact((Object) o);
+		}
+		assertEquals(20_000 / 2.0 * 30.0, sum, 1e-6);
+		assertEquals(2, getObjSite.getPolyCount());
+		assertEquals(2, getDblSite.getPolyCount());
+		assertEquals(2, setObjSite.getPolyCount());
+		assertEquals(2, setDblSite.getPolyCount());
+		assertTrue(getObjSite.isOffsetEquivalent());
+		assertTrue(setObjSite.isOffsetEquivalent());
+		assertTrue(getObjSite.getRelinkCount() <= 8, "relinkCount must stay bounded");
+		assertTrue(setObjSite.getRelinkCount() <= 8, "relinkCount must stay bounded");
+		assertFalse(getObjSite.isMegamorphic());
+		assertFalse(setObjSite.isMegamorphic());
+
+		// 2. Introduce 3rd offset-equivalent shape and rotate all 3 shapes cleanly
+		//    (offset-equivalent sites already guarded by isMatchPropAndBaseTypeAtInline handle s3 directly with 0 relink!)
+		JSObject[] three = { s1, s2, s3 };
+		for (int i = 0; i < 15_000; i++) {
+			JSObject o = three[i % 3];
+			String expectedCur = "v" + (i % 3);
+			double expectedNum = (i % 3) + 1.5;
+			setObjMh.invokeExact((Object) o, (Object) expectedCur);
+			setDblMh.invokeExact((Object) o, expectedNum);
+			assertEquals(expectedCur, getObjMh.invokeExact((Object) o));
+			assertEquals(expectedNum, (double) getDblMh.invokeExact((Object) o), 1e-9);
+		}
+		assertTrue(getObjSite.getPolyCount() >= 2 && getObjSite.getPolyCount() <= 3);
+		assertTrue(getDblSite.getPolyCount() >= 2 && getDblSite.getPolyCount() <= 3);
+		assertTrue(setObjSite.getPolyCount() >= 2 && setObjSite.getPolyCount() <= 3);
+		assertTrue(setDblSite.getPolyCount() >= 2 && setDblSite.getPolyCount() <= 3);
+		assertTrue(getObjSite.getRelinkCount() <= 8, "relinkCount must stay bounded");
+		assertTrue(setObjSite.getRelinkCount() <= 8, "relinkCount must stay bounded");
+		assertFalse(getObjSite.isMegamorphic());
+
+		// 2b. Introduce 4th shape with DIFFERENT offset -> getter upgrades cleanly to flat poly switch without hitting megamorphic;
+		//     offset-equivalent setters serve heterogeneous shapes cleanly through SET_MEGAMORPHIC / fallback.
+		JSObject sDiff = new JSObject();
+		sDiff.put("pad", 99.0);
+		sDiff.put("cur", "tcbDiff");
+		sDiff.put("num", 40.0);
+		JSObject[] rotated = { s1, s2, sDiff };
+		for (int i = 0; i < 9_000; i++) {
+			JSObject o = rotated[i % 3];
+			String expectedCur = "d" + (i % 3);
+			double expectedNum = (i % 3) + 2.5;
+			setObjMh.invokeExact((Object) o, (Object) expectedCur);
+			setDblMh.invokeExact((Object) o, expectedNum);
+			assertEquals(expectedCur, getObjMh.invokeExact((Object) o));
+			assertEquals(expectedNum, (double) getDblMh.invokeExact((Object) o), 1e-9);
+		}
+		assertFalse(getObjSite.isOffsetEquivalent());
+		assertTrue(getObjSite.getRelinkCount() <= 8, "relinkCount must stay bounded");
+		assertTrue(setObjSite.getRelinkCount() <= 8, "relinkCount must stay bounded");
+		assertFalse(getObjSite.isMegamorphic());
+
+		// 2c. 8 distinct offset-equivalent shapes on setProp/setPropDouble (> MAX_CHAIN_DEPTH=5) must promote to megamorphic cleanly
+		JSContext cxMega = new JSContext();
+		Object megaRes = cxMega.eval("""
+			var sum = 0;
+			for (var r = 0; r < 8; r++) {
+				function LocalState(v) { this.x = v; this.y = "s" + r; }
+				var st = new LocalState(r);
+				for (var k = 0; k < 500; k++) {
+					st.x = st.x + 1;
+				}
+				sum += st.x;
+			}
+			sum;
+		""");
+		assertEquals(8 * 500 + 28.0, ((Number) megaRes).doubleValue(), 1e-9);
+
+		// 3. End-to-end JS compiled 50/50 2-shape & 3-shape rotation (int, double, object get/set)
+		JSContext cx = new JSContext();
+		Object jsRes = cx.eval("""
+			function makeA(v) { this.flag = null; this.x = v; this.ref = { v: v }; }
+			function makeB(v) { this.flag = 1; this.x = v; this.ref = { v: v * 2 }; }
+			function makeC(v) { this.flag = "c"; this.x = v; this.ref = { v: v * 3 }; }
+			function step2(o, i) {
+				var r = o.ref.v + (o.x | 0) + (o.x * 1.5);
+				o.x = i & 7;
+				o.ref = { v: i & 3 };
+				return r;
+			}
+			var a = new makeA(1), b = new makeB(2), c = new makeC(3);
+			var twoArr = [a, b];
+			var acc = 0;
+			for (var i = 0; i < 15000; i++) {
+				acc += step2(twoArr[i & 1], i);
+			}
+			var threeArr = [a, b, c];
+			for (var j = 0; j < 15000; j++) {
+				acc += step2(threeArr[j % 3], j);
+			}
+			acc;
+		""");
+		assertTrue(((Number) jsRes).doubleValue() > 0.0);
+	}
+
+	@Test
+	public void testTwoShapeMutationDeleteProtoAndSetterCombos() {
+		JSContext cx = new JSContext();
+		Object res = cx.eval("""
+			function Base() {}
+			Base.prototype.x = 100;
+			function makeOne() { this.mode = null; this.x = 10; this.obj = "init"; }
+			makeOne.prototype = Base.prototype;
+			function makeTwo() { this.mode = 1; this.x = 20; this.obj = "init2"; }
+			makeTwo.prototype = Base.prototype;
+
+			function readObj(o) { return o.obj; }
+			function readNum(o) { return o.x + 1; }
+			function writeObj(o, v) { o.obj = v; }
+			function writeNum(o, v) { o.x = v; }
+
+			var o1 = new makeOne();
+			var o2 = new makeTwo();
+			// Warmup into 2-shape offsetEquivalent guards on both get and set
+			for (var i = 0; i < 6000; i++) {
+				var o = (i & 1) === 0 ? o1 : o2;
+				writeObj(o, (i & 1) === 0 ? "a" : "b");
+				writeNum(o, (i & 1) === 0 ? 10 : 20);
+				if (readObj(o) !== ((i & 1) === 0 ? "a" : "b")) return -1;
+				if (readNum(o) !== ((i & 1) === 0 ? 11 : 21)) return -2;
+			}
+
+			// 1. Null-to-number & number-to-object type transition on warmed 2-shape setters/getters
+			writeObj(o1, 123);
+			if (readObj(o1) !== 123) return -3;
+			writeNum(o2, "str");
+			if (readNum(o2) !== "str1") return -4;
+
+			// 2. Delete property on one instance -> falls back cleanly to Base.prototype.x
+			if (!delete o1.x) return -5;
+			if (readNum(o1) !== 101) return -6;
+
+			// 3. Mutate prototype value + verify read sees update
+			Base.prototype.x = 250;
+			if (readNum(o1) !== 251) return -7;
+
+			// 4. Re-add deleted property and define accessor on o1.obj
+			writeNum(o1, 77);
+			if (readNum(o1) !== 78) return -8;
+			var accVal = 0;
+			Object.defineProperty(o1, "obj", {
+				get: function() { return accVal + 5; },
+				set: function(v) { accVal = v * 2; },
+				configurable: true
+			});
+			writeObj(o1, 9);
+			if (readObj(o1) !== 23) return -9;
+			if (readObj(o2) !== "b") return -10;
+			1;
+		""");
+		assertEquals(1.0, ((Number) res).doubleValue());
 	}
 }

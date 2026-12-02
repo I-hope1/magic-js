@@ -221,6 +221,10 @@ public class ChainedCallSite extends MutableCallSite {
 	/** 已发生的重链次数（不随 reset() 清零，用于限制振荡场景下的无限重链）。 */
 	private int relinkCount = 0;
 
+	public synchronized int getRelinkCount() {
+		return relinkCount;
+	}
+
 	/** 最大允许重链次数：超出后强制降级 Megamorphic，避免 runPoly 类场景无限循环。 */
 	private static final int MAX_RELINKS = 8;
 
