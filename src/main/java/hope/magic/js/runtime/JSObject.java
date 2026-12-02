@@ -517,10 +517,8 @@ public class JSObject {
 			if ((slotType & JSShape.FLAG_NOT_WRITABLE) != 0) {
 				return;
 			}
-			byte currentBase = (byte) (slotType & JSShape.TYPE_MASK);
-			byte targetBase  = JSShape.widenNumericType(currentBase, value);
-			if (currentBase != targetBase) {
-				shape = shape.updatePropertyType(offset, (byte) ((slotType & ~JSShape.TYPE_MASK) | targetBase));
+			if ((slotType & JSShape.TYPE_MASK) != JSShape.TYPE_DOUBLE) {
+				shape = shape.updatePropertyType(offset, (byte) ((slotType & ~JSShape.TYPE_MASK) | JSShape.TYPE_DOUBLE));
 			}
 			setDoubleSlot(offset, value);
 			onStructuralOrPropertyChange();
@@ -538,7 +536,7 @@ public class JSObject {
 	@SuppressWarnings({"DataFlowIssue", "DuplicatedCode"})
 	private void putDoubleSlow(int propId, double value) {
 		// 前面验证了offset < 0，直接添加就行
-		shape = shape.addProperty(propId, JSShape.numericBaseType(value));
+		shape = shape.addProperty(propId, JSShape.TYPE_DOUBLE);
 		int offset = shape.propertyCount - 1;
 
 		setDoubleSlot(offset, value);

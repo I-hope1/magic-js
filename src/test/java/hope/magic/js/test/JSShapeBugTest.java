@@ -1,5 +1,6 @@
 package hope.magic.js.test;
 
+import hope.magic.js.compiler.JSCompiler;
 import hope.magic.js.runtime.*;
 import org.junit.jupiter.api.Test;
 
@@ -146,37 +147,36 @@ public class JSShapeBugTest {
 	}
 
 	@Test
-	public void testTypeIntClassificationAndMonotonicWidening() {
-		assertTrue(JSShape.isExactInt32(0.0));
-		assertFalse(JSShape.isExactInt32(-0.0), "-0.0 must not be classified as TYPE_INT");
-		assertTrue(JSShape.isExactInt32(1.0));
-		assertTrue(JSShape.isExactInt32(-1.0));
-		assertTrue(JSShape.isExactInt32(Integer.MAX_VALUE));
-		assertTrue(JSShape.isExactInt32(Integer.MIN_VALUE));
-		assertFalse(JSShape.isExactInt32((double) Integer.MAX_VALUE + 1.0));
-		assertFalse(JSShape.isExactInt32((double) Integer.MIN_VALUE - 1.0));
-		assertFalse(JSShape.isExactInt32(4294967295.0));
-		assertFalse(JSShape.isExactInt32(1.5));
-		assertFalse(JSShape.isExactInt32(Double.NaN));
-		assertFalse(JSShape.isExactInt32(Double.POSITIVE_INFINITY));
-		assertFalse(JSShape.isExactInt32(Double.NEGATIVE_INFINITY));
+	public void testExactInt32ClassificationAndUnifiedNumericShape() {
+		assertTrue(JSCompiler.isExactInt32(0.0));
+		assertFalse(JSCompiler.isExactInt32(-0.0), "-0.0 must not be classified as exact int32");
+		assertTrue(JSCompiler.isExactInt32(1.0));
+		assertTrue(JSCompiler.isExactInt32(-1.0));
+		assertTrue(JSCompiler.isExactInt32(Integer.MAX_VALUE));
+		assertTrue(JSCompiler.isExactInt32(Integer.MIN_VALUE));
+		assertFalse(JSCompiler.isExactInt32((double) Integer.MAX_VALUE + 1.0));
+		assertFalse(JSCompiler.isExactInt32((double) Integer.MIN_VALUE - 1.0));
+		assertFalse(JSCompiler.isExactInt32(4294967295.0));
+		assertFalse(JSCompiler.isExactInt32(1.5));
+		assertFalse(JSCompiler.isExactInt32(Double.NaN));
+		assertFalse(JSCompiler.isExactInt32(Double.POSITIVE_INFINITY));
+		assertFalse(JSCompiler.isExactInt32(Double.NEGATIVE_INFINITY));
 
 		JSObject o = new JSObject();
 		o.put("x", 42);
-		assertEquals(JSShape.TYPE_INT, o.shape.getBaseType(0));
-		JSShape intShape = o.shape;
+		assertEquals(JSShape.TYPE_DOUBLE, o.shape.getBaseType(0));
+		JSShape numShape = o.shape;
 
 		o.putDouble("x", Integer.MIN_VALUE);
-		assertSame(intShape, o.shape, "Writing another int32 must keep TYPE_INT shape");
-		assertEquals(Integer.MIN_VALUE, FastAccessor.getSlot0Int(o));
+		assertSame(numShape, o.shape, "Writing another int32 keeps unified TYPE_DOUBLE shape");
+		assertEquals(Integer.MIN_VALUE, FastAccessor.getSlot0DoubleAsInt(o));
 
 		o.putDouble("x", -0.0);
-		assertEquals(JSShape.TYPE_DOUBLE, o.shape.getBaseType(0), "Writing -0.0 must widen TYPE_INT -> TYPE_DOUBLE");
+		assertSame(numShape, o.shape, "Writing -0.0 keeps unified TYPE_DOUBLE shape");
 		assertEquals(Double.doubleToRawLongBits(-0.0), Double.doubleToRawLongBits(o.getDoubleSlot(0)));
-		JSShape widenedShape = o.shape;
 
 		o.putDouble("x", 7.0);
-		assertSame(widenedShape, o.shape, "TYPE_DOUBLE must never narrow back to TYPE_INT");
+		assertSame(numShape, o.shape);
 		assertEquals(JSShape.TYPE_DOUBLE, o.shape.getBaseType(0));
 
 		// Overflow slot (>= 8)
@@ -185,16 +185,14 @@ public class JSShapeBugTest {
 		}
 		int off9 = o.shape.getOffset("p9");
 		assertEquals(9, off9);
-		assertEquals(JSShape.TYPE_INT, o.shape.getBaseType(off9));
-		assertEquals(9, FastAccessor.getJSObjSlotExactInt(off9, o));
+		assertEquals(JSShape.TYPE_DOUBLE, o.shape.getBaseType(off9));
+		assertEquals(9, FastAccessor.getJSObjSlotAsInt(off9, o));
 		o.putDouble("p9", 9.25);
 		assertEquals(JSShape.TYPE_DOUBLE, o.shape.getBaseType(off9));
-		o.putDouble("p9", 10.0);
-		assertEquals(JSShape.TYPE_DOUBLE, o.shape.getBaseType(off9), "Overflow TYPE_DOUBLE must stay TYPE_DOUBLE");
 	}
 
 	@Test
-	public void testTypeIntEndToEndICAndBitwiseSemantics() {
+	public void testNumericICAndBitwiseSemantics() {
 		JSContext cx = new JSContext();
 		cx.eval("""
 			function Tcb(a, b, c, d, e, state) {
@@ -214,12 +212,12 @@ public class JSShapeBugTest {
 		""");
 		JSObject tcb = (JSObject) cx.get("tcb");
 		assertEquals(5, tcb.shape.getOffset("state"));
-		assertEquals(JSShape.TYPE_INT, tcb.shape.getBaseType(5), "tcb.state should stay TYPE_INT for setPropInt writes");
+		assertEquals(JSShape.TYPE_DOUBLE, tcb.shape.getBaseType(5));
 		assertEquals(3.0, ((Number) cx.get("r1")).doubleValue());
 		cx.eval("writeStateDouble(tcb, 5);");
-		assertEquals(JSShape.TYPE_DOUBLE, tcb.shape.getBaseType(5), "setPropDouble must widen TYPE_INT -> TYPE_DOUBLE without runtime int32 guard");
+		assertEquals(JSShape.TYPE_DOUBLE, tcb.shape.getBaseType(5));
 
-		// 1. Widening via setPropDouble & setProp: -0, 2^31, 0xFFFFFFFF (ToInt32 == -1), 1.5, NaN, Infinity
+		// 1. Numeric writes across -0, 2^31, 0xFFFFFFFF (ToInt32 == -1), 1.5, NaN, Infinity
 		assertEquals(1.0, ((Number) cx.eval("""
 			function testWidening() {
 				var o = {};

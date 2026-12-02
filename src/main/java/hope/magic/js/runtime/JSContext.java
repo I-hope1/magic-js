@@ -1370,7 +1370,7 @@ public class JSContext {
 					Object  curVal    = globalThis.get(key);
 					boolean isBuiltin = globalThis.isBuiltinGlobal(key);
 					boolean nonConfig = isBuiltin && globalThis.isNonConfigurable(key);
-					byte    type      = JSShape.valueBaseType(curVal);
+					byte    type      = (curVal instanceof Number) ? JSShape.TYPE_DOUBLE : JSShape.TYPE_OBJECT;
 					if (nonConfig) {
 						type |= (JSShape.FLAG_NOT_WRITABLE | JSShape.FLAG_NOT_ENUMERABLE | JSShape.FLAG_NOT_CONFIGURABLE);
 					} else if (isBuiltin) {
@@ -1378,7 +1378,7 @@ public class JSContext {
 					}
 					jsObj.shape = jsObj.shape.addProperty(propId, type);
 					offset = jsObj.shape.getOffset(propId);
-					if (JSShape.isNumericType(type)) {
+					if ((type & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE) {
 						jsObj.setDoubleSlot(offset, JSOps.toDouble(curVal));
 					} else {
 						jsObj.setSlot(offset, curVal);
@@ -1410,7 +1410,7 @@ public class JSContext {
 					boolean enumerable   = hasEnumerable && JSOps.toBoolean(desc.get("enumerable"));
 					boolean configurable = hasConfigurable && JSOps.toBoolean(desc.get("configurable"));
 
-					byte type = JSShape.valueBaseType(value);
+					byte type = (value instanceof Number) ? JSShape.TYPE_DOUBLE : JSShape.TYPE_OBJECT;
 					if (!writable) type |= JSShape.FLAG_NOT_WRITABLE;
 					if (!enumerable) type |= JSShape.FLAG_NOT_ENUMERABLE;
 					if (!configurable) type |= JSShape.FLAG_NOT_CONFIGURABLE;
@@ -1422,7 +1422,7 @@ public class JSContext {
 						jsObj.shape = jsObj.shape.addProperty(propId, type);
 						targetOffset = jsObj.shape.getOffset(propId);
 					}
-					if (JSShape.isNumericType(type)) {
+					if ((type & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE) {
 						jsObj.setDoubleSlot(targetOffset, JSOps.toDouble(value));
 					} else {
 						jsObj.setSlot(targetOffset, value);
@@ -1482,13 +1482,13 @@ public class JSContext {
 				} else if (!(hasGet || hasSet) && (hasValue || hasWritable) && currentIsAccessor) {
 					Object  newValue    = hasValue ? desc.get("value") : JSUndefined.INSTANCE;
 					boolean newWritable = hasWritable && JSOps.toBoolean(desc.get("writable"));
-					byte    newType     = JSShape.valueBaseType(newValue);
+					byte    newType     = (newValue instanceof Number) ? JSShape.TYPE_DOUBLE : JSShape.TYPE_OBJECT;
 					if (!newWritable) newType |= JSShape.FLAG_NOT_WRITABLE;
 					if (!newEnumerable) newType |= JSShape.FLAG_NOT_ENUMERABLE;
 					if (!newConfigurable) newType |= JSShape.FLAG_NOT_CONFIGURABLE;
 
 					jsObj.shape = jsObj.shape.updatePropertyType(offset, newType);
-					if (JSShape.isNumericType(newType)) {
+					if ((newType & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE) {
 						jsObj.setDoubleSlot(offset, JSOps.toDouble(newValue));
 					} else {
 						jsObj.setSlot(offset, newValue);
@@ -1505,15 +1505,14 @@ public class JSContext {
 				} else {
 					boolean newWritable = hasWritable ? JSOps.toBoolean(desc.get("writable")) : currentWritable;
 					Object  newValue    = hasValue ? desc.get("value") : currentValue;
-					byte    curBase     = (byte) (currentType & JSShape.TYPE_MASK);
-					byte    newType     = hasValue ? JSShape.widenValueBaseType(curBase, newValue) : curBase;
+					byte    newType     = (newValue instanceof Number) ? JSShape.TYPE_DOUBLE : JSShape.TYPE_OBJECT;
 					if (!newWritable) newType |= JSShape.FLAG_NOT_WRITABLE;
 					if (!newEnumerable) newType |= JSShape.FLAG_NOT_ENUMERABLE;
 					if (!newConfigurable) newType |= JSShape.FLAG_NOT_CONFIGURABLE;
 
 					jsObj.shape = jsObj.shape.updatePropertyType(offset, newType);
 					if (hasValue) {
-						if (JSShape.isNumericType(newType)) {
+						if ((newType & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE) {
 							jsObj.setDoubleSlot(offset, JSOps.toDouble(newValue));
 						} else {
 							jsObj.setSlot(offset, newValue);
@@ -4097,19 +4096,9 @@ public class JSContext {
 				if (!shape.isWritable(offset)) {
 					return;
 				}
-				byte slotType = shape.getSlotType(offset);
-				byte curBase  = (byte) (slotType & JSShape.TYPE_MASK);
-				if (JSShape.isNumericType(curBase) && (value instanceof Number num)) {
-					double dVal       = num.doubleValue();
-					byte   targetBase = JSShape.widenNumericType(curBase, dVal);
-					if (targetBase != curBase) {
-						shape = shape.updatePropertyType(offset, (byte) ((slotType & ~JSShape.TYPE_MASK) | targetBase));
-					}
-					setDoubleSlot(offset, dVal);
+				if ((shape.getSlotType(offset) & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE && (value instanceof Number)) {
+					setDoubleSlot(offset, JSOps.toDouble(value));
 				} else {
-					if (curBase != JSShape.TYPE_OBJECT) {
-						shape = shape.updatePropertyType(offset, (byte) ((slotType & ~JSShape.TYPE_MASK) | JSShape.TYPE_OBJECT));
-					}
 					setSlot(offset, value);
 				}
 			}

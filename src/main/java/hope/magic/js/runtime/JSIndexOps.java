@@ -763,34 +763,6 @@ public class JSIndexOps {
 		       && key == expectedSymbol;
 	}
 
-	private static boolean matchesSlotBaseType(byte expectedBaseType, Object value) {
-		if (expectedBaseType == JSShape.TYPE_INT) {
-			return value instanceof Number num && JSShape.isExactInt32(num.doubleValue());
-		}
-		if (expectedBaseType == JSShape.TYPE_DOUBLE) {
-			return value instanceof Number;
-		}
-		return !(value instanceof Number);
-	}
-
-	public static boolean isExactShapeStringKeyAndValueType(JSShape expectedShape, String expectedKey,
-	                                                        byte expectedBaseType, Object target, Object key,
-	                                                        Object value) {
-		return target instanceof JSObject jsObj
-		       && jsObj.shape == expectedShape
-		       && (key == expectedKey || expectedKey.equals(key))
-		       && matchesSlotBaseType(expectedBaseType, value);
-	}
-
-	public static boolean isExactShapeSymbolAndValueType(JSShape expectedShape, JSSymbol expectedSymbol,
-	                                                     byte expectedBaseType, Object target, Object key,
-	                                                     Object value) {
-		return target instanceof JSObject jsObj
-		       && jsObj.shape == expectedShape
-		       && key == expectedSymbol
-		       && matchesSlotBaseType(expectedBaseType, value);
-	}
-
 	public static boolean isExactShapeAndProtoAndStringKey(JSShape expectedShape, JSObject expectedProto,
 	                                                       String expectedKey, Object target, Object key) {
 		return target instanceof JSObject jsObj
@@ -1000,31 +972,29 @@ public class JSIndexOps {
 				if (offset >= 0 && (!s.hasAccessors || !s.isAccessor(offset)) && s.isWritable(offset) && site.getChainDepth() < 3) {
 					byte type            = s.getSlotType(offset);
 					byte currentBaseType = (byte) (type & JSShape.TYPE_MASK);
-					byte newBaseType     = JSShape.widenValueBaseType(currentBaseType, value);
+					byte newBaseType     = (value instanceof Number) ? JSShape.TYPE_DOUBLE : JSShape.TYPE_OBJECT;
 					if (currentBaseType == newBaseType) {
-						boolean isNumeric = JSShape.isNumericType(currentBaseType);
+						boolean isDouble = currentBaseType == JSShape.TYPE_DOUBLE;
 						if (!isPrototype) {
-							MethodHandle test = MethodHandles.insertArguments(
-							 LOOKUP.findStatic(
-							  JSIndexOps.class,
-							  "isExactShapeStringKeyAndValueType",
-							  MethodType.methodType(boolean.class, JSShape.class, String.class, byte.class, Object.class, Object.class, Object.class)
-							 ),
-							 0, s, strKey, currentBaseType
-							);
+							MethodHandle test = LOOKUP.findStatic(
+							 JSIndexOps.class,
+							 "isExactShapeAndStringKey",
+							 MethodType.methodType(boolean.class, JSShape.class, String.class, Object.class, Object.class)
+							).bindTo(s).bindTo(strKey);
+							test = MethodHandles.dropArguments(test, 2, Object.class);
 
 							MethodHandle directSlotSetter;
 							if (offset < 8) {
-								directSlotSetter = isNumeric ? MH_SET_SLOT_DOUBLE_AS_OBJ[offset] : MH_SET_SLOT_OBJECT[offset];
+								directSlotSetter = isDouble ? MH_SET_SLOT_DOUBLE_AS_OBJ[offset] : MH_SET_SLOT_OBJECT[offset];
 							} else {
-								directSlotSetter = isNumeric
+								directSlotSetter = isDouble
 								 ? MethodHandles.insertArguments(MH_SET_JS_OBJ_SLOT_DOUBLE_AS_OBJ, 0, offset)
 								 : MethodHandles.insertArguments(MH_SET_JS_OBJ_SLOT, 0, offset);
 							}
 							MethodHandle directTarget = MethodHandles.dropArguments(directSlotSetter, 1, Object.class);
 							site.installGuardOrSwitchMegamorphic(test, directTarget.asType(site.type()));
 						}
-						if (isNumeric) {
+						if (isDouble) {
 							jsObj.setDoubleSlot(offset, JSOps.toDouble(value));
 						} else {
 							jsObj.setSlot(offset, value);
@@ -1040,31 +1010,29 @@ public class JSIndexOps {
 				if (offset >= 0 && (!s.hasAccessors || !s.isAccessor(offset)) && s.isWritable(offset) && site.getChainDepth() < 3) {
 					byte type            = s.getSlotType(offset);
 					byte currentBaseType = (byte) (type & JSShape.TYPE_MASK);
-					byte newBaseType     = JSShape.widenValueBaseType(currentBaseType, value);
+					byte newBaseType     = (value instanceof Number) ? JSShape.TYPE_DOUBLE : JSShape.TYPE_OBJECT;
 					if (currentBaseType == newBaseType) {
-						boolean isNumeric = JSShape.isNumericType(currentBaseType);
+						boolean isDouble = currentBaseType == JSShape.TYPE_DOUBLE;
 						if (!isPrototype) {
-							MethodHandle test = MethodHandles.insertArguments(
-							 LOOKUP.findStatic(
-							  JSIndexOps.class,
-							  "isExactShapeSymbolAndValueType",
-							  MethodType.methodType(boolean.class, JSShape.class, JSSymbol.class, byte.class, Object.class, Object.class, Object.class)
-							 ),
-							 0, s, symKey, currentBaseType
-							);
+							MethodHandle test = LOOKUP.findStatic(
+							 JSIndexOps.class,
+							 "isExactShapeAndSymbol",
+							 MethodType.methodType(boolean.class, JSShape.class, JSSymbol.class, Object.class, Object.class)
+							).bindTo(s).bindTo(symKey);
+							test = MethodHandles.dropArguments(test, 2, Object.class);
 
 							MethodHandle directSlotSetter;
 							if (offset < 8) {
-								directSlotSetter = isNumeric ? MH_SET_SLOT_DOUBLE_AS_OBJ[offset] : MH_SET_SLOT_OBJECT[offset];
+								directSlotSetter = isDouble ? MH_SET_SLOT_DOUBLE_AS_OBJ[offset] : MH_SET_SLOT_OBJECT[offset];
 							} else {
-								directSlotSetter = isNumeric
+								directSlotSetter = isDouble
 								 ? MethodHandles.insertArguments(MH_SET_JS_OBJ_SLOT_DOUBLE_AS_OBJ, 0, offset)
 								 : MethodHandles.insertArguments(MH_SET_JS_OBJ_SLOT, 0, offset);
 							}
 							MethodHandle directTarget = MethodHandles.dropArguments(directSlotSetter, 1, Object.class);
 							site.installGuardOrSwitchMegamorphic(test, directTarget.asType(site.type()));
 						}
-						if (isNumeric) {
+						if (isDouble) {
 							jsObj.setDoubleSlot(offset, JSOps.toDouble(value));
 						} else {
 							jsObj.setSlot(offset, value);

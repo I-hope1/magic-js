@@ -136,14 +136,6 @@ public class FastAccessor {
 	public static int getSlot5DoubleAsInt(Object target) { return JSOps.toInt(Double.longBitsToDouble(((JSObject) target).prim5)); }
 	public static int getSlot6DoubleAsInt(Object target) { return JSOps.toInt(Double.longBitsToDouble(((JSObject) target).prim6)); }
 	public static int getSlot7DoubleAsInt(Object target) { return JSOps.toInt(Double.longBitsToDouble(((JSObject) target).prim7)); }
-	public static int getSlot0Int(Object target) { return (int) Double.longBitsToDouble(((JSObject) target).prim0); }
-	public static int getSlot1Int(Object target) { return (int) Double.longBitsToDouble(((JSObject) target).prim1); }
-	public static int getSlot2Int(Object target) { return (int) Double.longBitsToDouble(((JSObject) target).prim2); }
-	public static int getSlot3Int(Object target) { return (int) Double.longBitsToDouble(((JSObject) target).prim3); }
-	public static int getSlot4Int(Object target) { return (int) Double.longBitsToDouble(((JSObject) target).prim4); }
-	public static int getSlot5Int(Object target) { return (int) Double.longBitsToDouble(((JSObject) target).prim5); }
-	public static int getSlot6Int(Object target) { return (int) Double.longBitsToDouble(((JSObject) target).prim6); }
-	public static int getSlot7Int(Object target) { return (int) Double.longBitsToDouble(((JSObject) target).prim7); }
 	// 安全性说明：如果该槽位之前存的是 Object，
 	// 第一次变 Double 时走的是 setPropDoubleFallback -> jsObj.setDoubleSlot，
 	// 在 fallback 里已经执行了 setDoubleMask 和 obj0 = null。因此在缓存命中（Fast Path）的热路径上，
@@ -156,14 +148,6 @@ public class FastAccessor {
 	public static void setSlot5Double(Object target, double val) { ((JSObject) target).prim5 = Double.doubleToRawLongBits(val); }
 	public static void setSlot6Double(Object target, double val) { ((JSObject) target).prim6 = Double.doubleToRawLongBits(val); }
 	public static void setSlot7Double(Object target, double val) { ((JSObject) target).prim7 = Double.doubleToRawLongBits(val); }
-	public static void setSlot0Int(Object target, int val) { ((JSObject) target).prim0 = Double.doubleToRawLongBits((double) val); }
-	public static void setSlot1Int(Object target, int val) { ((JSObject) target).prim1 = Double.doubleToRawLongBits((double) val); }
-	public static void setSlot2Int(Object target, int val) { ((JSObject) target).prim2 = Double.doubleToRawLongBits((double) val); }
-	public static void setSlot3Int(Object target, int val) { ((JSObject) target).prim3 = Double.doubleToRawLongBits((double) val); }
-	public static void setSlot4Int(Object target, int val) { ((JSObject) target).prim4 = Double.doubleToRawLongBits((double) val); }
-	public static void setSlot5Int(Object target, int val) { ((JSObject) target).prim5 = Double.doubleToRawLongBits((double) val); }
-	public static void setSlot6Int(Object target, int val) { ((JSObject) target).prim6 = Double.doubleToRawLongBits((double) val); }
-	public static void setSlot7Int(Object target, int val) { ((JSObject) target).prim7 = Double.doubleToRawLongBits((double) val); }
 	public static Object getSlot0PureObject(Object obj) {
 		Object val;
 		if ((val = ((JSObject) obj).obj0) == JSObject.NOT_FOUND) return JSUndefined.INSTANCE;
@@ -392,12 +376,6 @@ public class FastAccessor {
 			return JSOps.toInt(obj.getDoubleSlot(slot));
 		}
 		return JSOps.toInt(obj.getSlot(slot));
-	}
-	public static int getJSObjSlotExactInt(int slot, Object target) {
-		return (int) ((JSObject) target).getDoubleSlot(slot);
-	}
-	public static void setJSObjSlotInt(int slot, Object target, int val) {
-		((JSObject) target).setDoubleSlot(slot, (double) val);
 	}
 	public static double getJSObjSlotAsDouble(int slot, Object target) {
 		JSObject obj = (JSObject) target;

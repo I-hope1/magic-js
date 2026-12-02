@@ -408,58 +408,6 @@ public final class JSShape {
 		return (byte) (getSlotType(offset) & TYPE_MASK);
 	}
 
-	/**
-	 * 判断 double 是否可无损表示为有符号 32 位整数（排除 -0.0、NaN、Infinity、小数以及超出 [Integer.MIN_VALUE, Integer.MAX_VALUE] 的值）。
-	 * <p>
-	 * 当槽位类型为 {@link #TYPE_INT} 时，底层 prim 仍以 IEEE-754 double 位模式存储且 doubleFieldMask 置位，
-	 * 但 Shape 不变量保证其中数值恒满足本条件，从而允许 int 读取热路径直接执行 {@code (int) d} 绕过 {@link JSOps#toInt(double)}。
-	 */
-	public static boolean isExactInt32(double d) {
-		int i = (int) d;
-		return (double) i == d && (i != 0 || Double.doubleToRawLongBits(d) == 0L);
-	}
-
-	public static boolean isIntType(byte slotType) {
-		return (slotType & TYPE_MASK) == TYPE_INT;
-	}
-
-	public static boolean isDoubleType(byte slotType) {
-		return (slotType & TYPE_MASK) == TYPE_DOUBLE;
-	}
-
-	/** 槽位基础类型为 TYPE_DOUBLE 或 TYPE_INT（均在 primN 中以 IEEE-754 double 位模式存储且 doubleFieldMask 置位）。 */
-	public static boolean isNumericType(byte slotType) {
-		int base = slotType & TYPE_MASK;
-		return base == TYPE_DOUBLE || base == TYPE_INT;
-	}
-
-	/** 首次写入数值时推导基础槽位类型（满足 int32 约束时为 TYPE_INT，否则 TYPE_DOUBLE）。 */
-	public static byte numericBaseType(double d) {
-		return isExactInt32(d) ? TYPE_INT : TYPE_DOUBLE;
-	}
-
-	/** 首次写入任意对象时推导基础槽位类型。 */
-	public static byte valueBaseType(Object val) {
-		return (val instanceof Number num) ? numericBaseType(num.doubleValue()) : TYPE_OBJECT;
-	}
-
-	/**
-	 * 数值写入的单调拓宽规则：
-	 * <ul>
-	 *   <li>已为 {@link #TYPE_DOUBLE} 的槽位永不回缩为 {@link #TYPE_INT}（避免 Shape 往复振荡）；</li>
-	 *   <li>其余状态按 {@link #numericBaseType(double)} 推导（{@code TYPE_INT} 遇非 int32 数值单向拓宽为 {@code TYPE_DOUBLE}）。</li>
-	 * </ul>
-	 */
-	public static byte widenNumericType(byte currentBaseType, double d) {
-		if (currentBaseType == TYPE_DOUBLE) return TYPE_DOUBLE;
-		return isExactInt32(d) ? TYPE_INT : TYPE_DOUBLE;
-	}
-
-	/** 任意值写入的单调基础类型推导。 */
-	public static byte widenValueBaseType(byte currentBaseType, Object val) {
-		return (val instanceof Number num) ? widenNumericType(currentBaseType, num.doubleValue()) : TYPE_OBJECT;
-	}
-
 	public JSShape updatePropertyType(int offset, byte newType) {
 		int encoded = encodeUpdateKey(offset, newType);
 		JSShape trans;
