@@ -422,13 +422,72 @@ public class JSIndexOps {
 	}
 
 	/**
+	 * 无装箱 double 键读取，直接返回原生 double（用于数值上下文的 arr[idx]）。
+	 */
+	public static double getIndexWithDoubleKeyAsDouble(Object target, double key) {
+		if (target instanceof JSArray arr) {
+			int idx = (int) key;
+			if (key == (double) idx) {
+				double[] dElems = arr.doubleElements;
+				if (dElems != null && idx >= 0 && idx < arr.denseSize && idx < dElems.length) {
+					double val = dElems[idx];
+					if (Double.doubleToRawLongBits(val) != JSArray.HOLE_DOUBLE_BITS) {
+						return val;
+					}
+				}
+			}
+		}
+		return getIndexWithDoubleKeyAsDoubleSlow(target, key);
+	}
+
+	private static double getIndexWithDoubleKeyAsDoubleSlow(Object target, double key) {
+		if (target instanceof JSArray jsArr) {
+			if (key >= 0 && key <= Integer.MAX_VALUE && key == (int) key) {
+				int idx = (int) key;
+				return (idx < jsArr.length()) ? jsArr.getElementDouble(idx) : JSOps.toDouble(jsArr.get(fastIntToString(idx)));
+			}
+			if (key >= 0 && key <= JSArray.MAX_ARRAY_INDEX && key == Math.floor(key)) {
+				return jsArr.getElementDouble((long) key);
+			}
+			return JSOps.toDouble(jsArr.get(toPropertyKey(Double.valueOf(key))));
+		}
+		return JSOps.toDouble(JSLinker.getIndex(target, Double.valueOf(key)));
+	}
+
+	/**
+	 * 已知 int 下标的无装箱读取，直接返回原生 double。
+	 */
+	public static double getIndexWithIntKeyAsDouble(Object target, int idx) {
+		if (target instanceof JSArray arr) {
+			double[] dElems = arr.doubleElements;
+			if (dElems != null && idx >= 0 && idx < arr.denseSize && idx < dElems.length) {
+				double val = dElems[idx];
+				if (Double.doubleToRawLongBits(val) != JSArray.HOLE_DOUBLE_BITS) {
+					return val;
+				}
+			}
+			return arr.getElementDouble(idx);
+		}
+		return JSOps.toDouble(JSLinker.getIndex(target, idx));
+	}
+
+	/**
 	 * 已知 int 下标的无装箱 double 值写入。
 	 */
 	public static void setIndexIntWithDoubleValue(Object target, int idx, double value) {
-		if (target instanceof JSArray jsArr) {
-			jsArr.setElementDouble(idx, value);
+		if (target instanceof JSArray arr) {
+			double[] dElems = arr.doubleElements;
+			if (dElems != null && idx >= 0 && idx < arr.denseSize && idx < dElems.length) {
+				dElems[idx] = value;
+				return;
+			}
+			arr.setElementDouble(idx, value);
 			return;
 		}
+		setIndexIntWithDoubleValueSlow(target, idx, value);
+	}
+
+	private static void setIndexIntWithDoubleValueSlow(Object target, int idx, double value) {
 		JSLinker.setIndex(target, idx, Double.valueOf(value));
 	}
 
@@ -436,6 +495,20 @@ public class JSIndexOps {
 	 * double 类型下标 + double 类型值的无装箱写入。
 	 */
 	public static void setIndexDoubleKeyDoubleVal(Object target, double key, double value) {
+		if (target instanceof JSArray arr) {
+			int idx = (int) key;
+			if (key == (double) idx) {
+				double[] dElems = arr.doubleElements;
+				if (dElems != null && idx >= 0 && idx < arr.denseSize && idx < dElems.length) {
+					dElems[idx] = value;
+					return;
+				}
+			}
+		}
+		setIndexDoubleKeyDoubleValSlow(target, key, value);
+	}
+
+	private static void setIndexDoubleKeyDoubleValSlow(Object target, double key, double value) {
 		if (target instanceof JSArray jsArr && key >= 0 && key <= Integer.MAX_VALUE && key == (int) key) {
 			jsArr.setElementDouble((int) key, value);
 			return;

@@ -152,12 +152,33 @@ public class JSObject {
 
 	private boolean isArrayPrototype;
 
+	/** 当原型链对象曾被挂载过数字下标 / NaN / Infinity 属性时置位（用于守护稀疏数组读取快速加法）。 */
+	public static volatile boolean PROTO_NUMERIC_KEY_DIRTY = false;
+
 	public boolean isArrayPrototype() {
 		return isArrayPrototype;
 	}
 
 	public void setIsArrayPrototype(boolean isArrayPrototype) {
 		this.isArrayPrototype = isArrayPrototype;
+	}
+
+	private boolean isPrototypeTarget() {
+		return this.isArrayPrototype || this.protoSwitchPoint != null || (this.shape != null && this.shape.isBuiltin() && this.prototype == null);
+	}
+
+	public static void markProtoNumericKeyIfNeeded(String key) {
+		if (PROTO_NUMERIC_KEY_DIRTY || key == null || key.isEmpty()) return;
+		char c = key.charAt(0);
+		if ((c >= '0' && c <= '9') || c == '-' || "NaN".equals(key) || "Infinity".equals(key)) {
+			PROTO_NUMERIC_KEY_DIRTY = true;
+		}
+	}
+
+	public void checkProtoNumericKey(int propId) {
+		if (!PROTO_NUMERIC_KEY_DIRTY && isPrototypeTarget()) {
+			markProtoNumericKeyIfNeeded(SymbolTable.name(propId));
+		}
 	}
 
 	public void onStructuralOrPropertyChange() {
@@ -504,6 +525,7 @@ public class JSObject {
 	//region 通用写 API
 
 	public void putDouble(int propId, double value) {
+		checkProtoNumericKey(propId);
 		int offset = shape.getOffset(propId);
 		if (offset >= 0) {
 
@@ -593,6 +615,7 @@ public class JSObject {
 	}
 
 	private void defineAccessor(int propId, JSFunction getter, JSFunction setter, boolean enumerable) {
+		checkProtoNumericKey(propId);
 		int offset = shape.getOffset(propId);
 		if (offset >= 0) {
 			byte currentType = shape.getSlotType(offset);
@@ -623,6 +646,7 @@ public class JSObject {
 			putDouble(propId, num.doubleValue());
 			return;
 		}
+		checkProtoNumericKey(propId);
 
 		int offset = shape.getOffset(propId);
 		if (offset >= 0) {

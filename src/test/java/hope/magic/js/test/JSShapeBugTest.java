@@ -456,4 +456,123 @@ public class JSShapeBugTest {
 		assertEquals(JSShape.TYPE_DOUBLE, mono.shape.getBaseType(0), "setPropInt must not narrow TYPE_DOUBLE back to TYPE_INT");
 		assertEquals(4.0, mono.getDoubleSlot(0));
 	}
+
+	@Test
+	public void testDenseDoubleArrayB2SemanticsAndSafety() {
+		JSContext cx = new JSContext();
+		assertEquals(1.0, ((Number) cx.eval("""
+			function runB2Suite() {
+				// 1. Block-dominated var + dense double array stencil (navierDense pattern)
+				var N = 32;
+				var size = (N + 2) * (N + 2);
+				var x = new Array(size);
+				var x0 = new Array(size);
+				for (var i = 0; i < size; i++) {
+					x[i] = (i & 15) * 0.1;
+					x0[i] = ((i * 3) & 7) * 0.25;
+				}
+				var row = N + 2;
+				var a = 0.125;
+				var invC = 1.0 / (1.0 + 4.0 * a);
+				for (var iter = 0; iter < 50; iter++) {
+					for (var j = 1; j <= N; j++) {
+						var idx = j * row + 1;
+						for (var k = 1; k <= N; k++) {
+							x[idx] = (x0[idx] + a * (x[idx - 1] + x[idx + 1] + x[idx - row] + x[idx + row])) * invC;
+							idx++;
+						}
+					}
+				}
+				if (!Number.isFinite(x[row * 16 + 16])) return -1;
+
+				// 2. Sparse holes must produce undefined (and NaN in +), NOT 0
+				function checkHoles() {
+					var h = new Array(5);
+					h[1] = 10;
+					var v = h[0];
+					if (v !== undefined || typeof v !== "undefined") return -2;
+					if (!Number.isNaN((h[0] + h[1]) * 1)) return -3;
+					if (!Number.isNaN((h[0] + h[2]) * 1)) return -4;
+					return 1;
+				}
+				if (checkHoles() !== 1) return -5;
+
+				// 3. Edge-case keys: -0, float, negative, NaN, out-of-bounds
+				function checkEdgeKeys() {
+					var arr = [10, 20, 30];
+					arr[1.5] = 7.5;
+					arr[-1] = 9.5;
+					arr[NaN] = 11.5;
+					var sum = (arr[-0] + arr[1.5]) * 1 + (arr[-1] + arr[NaN]) * 1;
+					if (sum !== 10 + 7.5 + 9.5 + 11.5) return -6;
+					var oob = arr[99];
+					if (oob !== undefined) return -7;
+					return 1;
+				}
+				if (checkEdgeKeys() !== 1) return -8;
+
+				// 4. String concatenation preservation
+				function checkStringConcat() {
+					var sArr = ["1", "2"];
+					if ((sArr[0] + sArr[1]) * 1 !== 12) return -9;
+					var mixed = [1, "2"];
+					if ((mixed[0] + mixed[1]) * 1 !== 12) return -10;
+					var num = [1, 2];
+					var s = "3";
+					if ((num[0] + s) !== "13") return -11;
+					if ((num[0] + "3") !== "13" || ("3" + num[0]) !== "31") return -12;
+					return 1;
+				}
+				if (checkStringConcat() !== 1) return -13;
+
+				// 5. Local & global Array constructor shadowing + escape disqualification
+				function checkShadowLocal() {
+					var Array = function() { return ["1", "2"]; };
+					var arr = new Array(2);
+					return (arr[0] + arr[1]) * 1;
+				}
+				if (checkShadowLocal() !== 12) return -14;
+
+				function checkShadowGlobal() {
+					var arr = new Array(2);
+					return (arr[0] + arr[1]) * 1;
+				}
+				if (Number.isNaN(checkShadowGlobal()) !== true) return -15; // holes -> NaN when Array is real
+				var OrigArray = globalThis.Array;
+				try {
+					globalThis.Array = function() { return ["1", "2"]; };
+					if (checkShadowGlobal() !== 12) return -16;
+				} finally {
+					globalThis.Array = OrigArray;
+				}
+
+				function mutateOther(a) { a[0] = "9"; }
+				function checkEscape() {
+					var arr = [1, 2];
+					mutateOther(arr);
+					return (arr[0] + arr[1]) * 1;
+				}
+				if (checkEscape() !== 92) return -17;
+
+				// 6. Array.prototype numeric key mutation guard (PROTO_NUMERIC_KEY_DIRTY)
+				function readProtoHole() {
+					var h = new Array(2);
+					h[1] = 5;
+					return h[0] + h[1];
+				}
+				// Warmup fast path first
+				for (var w = 0; w < 5; w++) {
+					if (!Number.isNaN(readProtoHole())) return -18;
+				}
+				try {
+					Array.prototype[0] = "7";
+					if (readProtoHole() !== "75") return -19;
+				} finally {
+					delete Array.prototype[0];
+				}
+				return 1;
+			}
+			runB2Suite();
+		""")).doubleValue());
+	}
 }

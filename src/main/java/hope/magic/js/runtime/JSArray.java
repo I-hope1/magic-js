@@ -229,16 +229,18 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	}
 
 	public double getElementDouble(int index) {
-		if (doubleElements != null) {
-			if (index >= 0 && index < denseSize) {
-				double val = doubleElements[index];
-				if (Double.doubleToRawLongBits(val) != HOLE_DOUBLE_BITS) {
-					return val;
-				}
+		double[] dElems = this.doubleElements;
+		if (dElems != null && index >= 0 && index < this.denseSize && index < dElems.length) {
+			double val = dElems[index];
+			if (Double.doubleToRawLongBits(val) != HOLE_DOUBLE_BITS) {
+				return val;
 			}
-			return JSOps.toDouble(getElementSlow(index));
 		}
-		if (elements != null && index >= 0 && index < denseSize) {
+		return getElementDoubleSlow(index);
+	}
+
+	private double getElementDoubleSlow(int index) {
+		if (this.doubleElements == null && elements != null && index >= 0 && index < denseSize) {
 			Object val = elements[index];
 			if (val != HOLE) return JSOps.toDouble(val);
 		}
@@ -348,6 +350,16 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	}
 
 	public void setElementDouble(int index, double value) {
+		double[] dElems = this.doubleElements;
+		if (dElems != null && index >= 0 && index < this.denseSize && index < dElems.length) {
+			dElems[index] = value;
+			return;
+		}
+		setElementDoubleSlow(index, value);
+	}
+
+	private void setElementDoubleSlow(int index, double value) {
+		if (this.isArrayPrototype()) PROTO_NUMERIC_KEY_DIRTY = true;
 		if (index < 0) {
 			super.putDouble(String.valueOf(index), value);
 			return;
@@ -396,6 +408,7 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	}
 
 	public void setElement(long index, Object value) {
+		if (this.isArrayPrototype()) PROTO_NUMERIC_KEY_DIRTY = true;
 		if (index < 0 || index > MAX_ARRAY_INDEX) {
 			super.put(String.valueOf(index), value);
 			return;
@@ -534,6 +547,18 @@ public class JSArray extends JSObject implements Iterable<Object> {
 
 	public boolean isDense() {
 		return sparse.isEmpty() && length == denseSize;
+	}
+
+	/**
+	 * 校验对象是否为纯粹的空数组或稠密 double 后备数组（无字符串/对象元素、无稀疏表、无附加命名属性、未篡改原型）。
+	 */
+	public static boolean isPureEmptyOrDoubleJSArray(Object obj) {
+		if (obj == null || obj.getClass() != JSArray.class) return false;
+		JSArray arr = (JSArray) obj;
+		return (arr.doubleElements != null || arr.denseSize == 0)
+		       && arr.shape.propertyCount == 0
+		       && arr.sparse.isEmpty()
+		       && arr.getPrototype() == JSContext.LazyArray.ARRAY_PROTOTYPE;
 	}
 
 	//endregion

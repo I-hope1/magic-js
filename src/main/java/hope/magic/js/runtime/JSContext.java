@@ -1527,6 +1527,7 @@ public class JSContext {
 				}
 			}
 
+			jsObj.checkProtoNumericKey(propId);
 			jsObj.onStructuralOrPropertyChange();
 			return target;
 		}

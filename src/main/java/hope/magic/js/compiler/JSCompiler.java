@@ -546,6 +546,11 @@ public class JSCompiler {
 		int     scopeSlot                 = -1;
 		int     returnSlot                = -1;
 		int     lastLineNumber            = -1;
+		final Set<String>           numericArrayVars         = new HashSet<>();
+		final Set<String>           numericArrayNewArrayVars = new HashSet<>();
+		final Map<String, LocalVar> numericArrayGuardVars    = new HashMap<>();
+		final Set<String>           activeNumericArrayGuards = new HashSet<>();
+		boolean                     protoNumericGuardActive  = false;
 
 		final Deque<JumpTarget> breakTargets    = new ArrayDeque<>();
 		final Deque<JumpTarget> continueTargets = new ArrayDeque<>();
@@ -1004,6 +1009,50 @@ public class JSCompiler {
 		return afterReads == totalReads;
 	}
 
+	private static boolean hasForInOrForOfName(Node node, String name) {
+		if (node == null || node instanceof Node.FunctionDecl || node instanceof Node.FunctionExpr || node instanceof Node.ClassDecl) {
+			return false;
+		}
+		if (node instanceof Node.ForOfStmt fo && name.equals(fo.varName)) return true;
+		if (node instanceof Node.ForInStmt fi && name.equals(fi.varName)) return true;
+		boolean[] found = new boolean[1];
+		forEachChildNode(node, child -> {
+			if (!found[0] && hasForInOrForOfName(child, name)) found[0] = true;
+		});
+		return found[0];
+	}
+
+	private static boolean isSingleBlockDominatedBeforeAllUses(Node.VarDecl decl, Node root, CompileContext ctx) {
+		if (decl == null || decl.init == null || root == null) return false;
+		String name = decl.name;
+		if (ctx != null && (ctx.capturedVars.contains(name) || ctx.hoistedFuncAndClassNames.contains(name) || ctx.paramNames.contains(name))) {
+			return false;
+		}
+		if (countDeclBindingsInScope(root, name) != 1 || hasForInOrForOfName(root, name)) {
+			return false;
+		}
+		if (countIdentReadsInScope(decl.init, name, null) > 0) {
+			return false;
+		}
+		List<Node> ownerStmts = findEnclosingStatementList(root, decl);
+		if (ownerStmts == null) return false;
+		int declIdx = -1;
+		for (int i = 0; i < ownerStmts.size(); i++) {
+			if (ownerStmts.get(i) == decl) {
+				declIdx = i;
+				break;
+			}
+		}
+		if (declIdx < 0) return false;
+		int totalRefs = countIdentReadsInScope(root, name, decl);
+		if (totalRefs <= 0) return false;
+		int afterRefs = 0;
+		for (int i = declIdx + 1; i < ownerStmts.size(); i++) {
+			afterRefs += countIdentReadsInScope(ownerStmts.get(i), name, decl);
+		}
+		return afterRefs == totalRefs;
+	}
+
 	private static int countDeclBindingsInScope(Node node, String name) {
 		if (node == null || node instanceof Node.FunctionDecl || node instanceof Node.FunctionExpr || node instanceof Node.ClassDecl) {
 			return 0;
@@ -1246,9 +1295,10 @@ public class JSCompiler {
 		for (Node.VarDecl decl : varDecls) {
 			boolean blockLocalDominated = (decl.init instanceof Node.MemberAccessExpr || decl.init instanceof Node.IndexAccessExpr)
 			                              && isDeclaredBeforeAllUsesInSingleBlock(decl, root, ctx);
+			boolean blockDominatedVar = blockLocalDominated || isSingleBlockDominatedBeforeAllUses(decl, root, ctx);
 			VarType init;
 			if (ctx.hoistedFuncAndClassNames.contains(decl.name) || decl.init == null
-			    || (!guaranteedInits.contains(decl.name) && !isSingleForLoopOnlyVar(decl.name, root, ctx) && !blockLocalDominated)) {
+			    || (!guaranteedInits.contains(decl.name) && !isSingleForLoopOnlyVar(decl.name, root, ctx) && !blockDominatedVar)) {
 				init = VarType.OBJECT;
 			} else {
 				init = inferVarType(decl.init, ctx);
@@ -2284,6 +2334,12 @@ public class JSCompiler {
 				mv.visitVarInsn(Opcodes.DSTORE, var.slot);
 			} else {
 				compileNode(varDecl.init, ctx, true);
+				LocalVar guardVar = ctx.numericArrayGuardVars.get(varDecl.name);
+				if (guardVar != null) {
+					mv.visitInsn(Opcodes.DUP);
+					mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSArray, "isPureEmptyOrDoubleJSArray", "(Ljava/lang/Object;)Z", false);
+					mv.visitVarInsn(Opcodes.ISTORE, guardVar.slot);
+				}
 				mv.visitVarInsn(Opcodes.ASTORE, var.slot);
 			}
 		} else if (varDecl.kind != Node.VarDecl.VarKind.VAR) {
@@ -3468,52 +3524,25 @@ public class JSCompiler {
 			VarType valType  = inferVarType(value, ctx);
 			boolean isValNum = isNumeric(valType) || isNumericExpr(value);
 			if (isValNum) {
+				if (!needResult) {
+					compileNode(idxAccess.target, ctx, true);
+					compileNodeAsInt(idxAccess.index, ctx);
+					compileNodeAsDouble(value, ctx);
+					mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSIndexOps, "setIndexIntWithDoubleValue", "(Ljava/lang/Object;ID)V", false);
+					return;
+				}
 				int mark = ctx.markTempSlots();
 				try {
-					int targetSlot = ctx.allocTempSlot();
-					int idxSlot    = ctx.allocTempSlot();
-					int valSlot    = ctx.allocTempSlot();
-					ctx.allocTempSlot(); // double uses 2 slots
-
 					compileNode(idxAccess.target, ctx, true);
-					mv.visitVarInsn(Opcodes.ASTORE, targetSlot);
-
 					compileNodeAsInt(idxAccess.index, ctx);
-					mv.visitVarInsn(Opcodes.ISTORE, idxSlot);
-
 					compileNodeAsDouble(value, ctx);
-					if (needResult) {
-						mv.visitInsn(Opcodes.DUP2);
-					}
+					int valSlot = ctx.allocTempSlot();
+					ctx.allocTempSlot();
+					mv.visitInsn(Opcodes.DUP2);
 					mv.visitVarInsn(Opcodes.DSTORE, valSlot);
-
-					Label slowPath = new Label();
-					Label endLabel = new Label();
-
-					// JSArray fast-path: setElementDouble(int, double) (0 装箱)
-					mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
-					mv.visitTypeInsn(Opcodes.INSTANCEOF, IN_JSArray);
-					mv.visitJumpInsn(Opcodes.IFEQ, slowPath);
-
-					mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
-					mv.visitTypeInsn(Opcodes.CHECKCAST, IN_JSArray);
-					mv.visitVarInsn(Opcodes.ILOAD, idxSlot);
-					mv.visitVarInsn(Opcodes.DLOAD, valSlot);
-					mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSArray, "setElementDouble", "(ID)V", false);
-					mv.visitJumpInsn(Opcodes.GOTO, endLabel);
-
-					// slowPath: fallback to JSLinker.setIndex(target, idx, val)
-					mv.visitLabel(slowPath);
-					mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
-					mv.visitVarInsn(Opcodes.ILOAD, idxSlot);
+					mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSIndexOps, "setIndexIntWithDoubleValue", "(Ljava/lang/Object;ID)V", false);
 					mv.visitVarInsn(Opcodes.DLOAD, valSlot);
 					boxDouble(mv);
-					mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSLinker, "setIndex", "(Ljava/lang/Object;ILjava/lang/Object;)V", false);
-
-					mv.visitLabel(endLabel);
-					if (needResult) {
-						boxDouble(mv);
-					}
 				} finally {
 					ctx.resetTempSlots(mark);
 				}
@@ -5989,6 +6018,16 @@ public class JSCompiler {
 			}
 		}
 
+		if (ctx.isFunction && root instanceof Node.Program prog) {
+			analyzeNumericArrayVars(prog, ctx);
+			for (String arrName : ctx.numericArrayNewArrayVars) {
+				LocalVar guardVar = ctx.declareLocal("$arr_" + arrName, VarType.INT);
+				ctx.numericArrayGuardVars.put(arrName, guardVar);
+				mv.visitInsn(Opcodes.ICONST_0);
+				mv.visitVarInsn(Opcodes.ISTORE, guardVar.slot);
+			}
+		}
+
 		List<Node.ClassDecl> classDecls = new ArrayList<>();
 		collectClassDecls(root, classDecls);
 		for (Node.ClassDecl cd : classDecls) {
@@ -6009,6 +6048,107 @@ public class JSCompiler {
 				mv.visitVarInsn(Opcodes.ASTORE, var.slot);
 			}
 		}
+	}
+
+	private static void analyzeNumericArrayVars(Node.Program prog, CompileContext ctx) {
+		List<Node.VarDecl> allDecls = new ArrayList<>();
+		collectVarDecls(prog, allDecls);
+		Map<String, Integer> declCounts = new HashMap<>();
+		for (Node.VarDecl d : allDecls) {
+			declCounts.merge(d.name, 1, Integer::sum);
+		}
+		Set<String> outerNames    = CURRENT_OUTER_NAMES.get();
+		boolean     arrayShadowed = ctx.paramNames.contains("Array")
+		                            || ctx.hoistedFuncAndClassNames.contains("Array")
+		                            || declCounts.containsKey("Array")
+		                            || (outerNames != null && outerNames.contains("Array"));
+
+		Set<String> seenBefore = new HashSet<>();
+		for (Node stmt : prog.body) {
+			if (stmt instanceof Node.VarDecl decl && decl.init != null && declCounts.getOrDefault(decl.name, 0) == 1) {
+				if (!ctx.capturedVars.contains(decl.name)
+				    && !ctx.paramNames.contains(decl.name)
+				    && !ctx.hoistedFuncAndClassNames.contains(decl.name)
+				    && !seenBefore.contains(decl.name)
+				    && !identOccursInNode(decl.name, decl.init)) {
+					boolean isArrayLit = false;
+					boolean isNewArray = false;
+					if (decl.init instanceof Node.ArrayLiteralExpr arrLit) {
+						boolean allNum = true;
+						for (Node elem : arrLit.elements) {
+							if (elem == null || (!isNumeric(inferVarType(elem, ctx)) && !isNumericExpr(elem))) {
+								allNum = false;
+								break;
+							}
+						}
+						isArrayLit = allNum;
+					} else if (!arrayShadowed && decl.init instanceof Node.NewExpr ne
+					           && ne.constructor instanceof Node.IdentifierExpr cid && "Array".equals(cid.name)) {
+						int argc = (ne.arguments == null) ? 0 : ne.arguments.size();
+						if (argc == 0) {
+							isNewArray = true;
+						} else if (argc == 1) {
+							Node arg0 = ne.arguments.get(0);
+							if (isNumeric(inferVarType(arg0, ctx)) || isNumericExpr(arg0)) {
+								isNewArray = true;
+							}
+						}
+					}
+					if ((isArrayLit || isNewArray) && areAllUsesNumericArraySafe(decl.name, decl, prog, null, null, ctx)) {
+						ctx.numericArrayVars.add(decl.name);
+						if (isNewArray) {
+							ctx.numericArrayNewArrayVars.add(decl.name);
+						}
+					}
+				}
+			}
+			collectReferencedIdentifiers(stmt, seenBefore);
+		}
+	}
+
+	private static boolean identOccursInNode(String name, Node node) {
+		if (node == null) return false;
+		Set<String> refs = new HashSet<>();
+		collectReferencedIdentifiers(node, refs);
+		return refs.contains(name);
+	}
+
+	private static boolean areAllUsesNumericArraySafe(String name, Node.VarDecl decl, Node node, Node parent,
+	                                                  Node grandparent, CompileContext ctx) {
+		if (node == null || node == decl) return true;
+		if (node instanceof Node.FunctionDecl || node instanceof Node.FunctionExpr || node instanceof Node.ClassDecl) {
+			return true;
+		}
+		if (node instanceof Node.ForInStmt fi && name.equals(fi.varName)) return false;
+		if (node instanceof Node.ForOfStmt fo && name.equals(fo.varName)) return false;
+		if (node instanceof Node.IdentifierExpr id && id.name.equals(name)) {
+			if (parent instanceof Node.MemberAccessExpr mem && mem.target == id && "length".equals(mem.property)) {
+				if (grandparent instanceof Node.AssignExpr assign && assign.target == mem) return false;
+				return !(grandparent instanceof Node.UnaryExpr un
+				         && (un.op == TokenType.PLUS_PLUS || un.op == TokenType.MINUS_MINUS || un.op == TokenType.DELETE));
+			}
+			if (parent instanceof Node.IndexAccessExpr ia && ia.target == id && ia.index != id) {
+				VarType idxType = inferVarType(ia.index, ctx);
+				if (!isNumeric(idxType) && !isNumericExpr(ia.index)) return false;
+				if (grandparent instanceof Node.CallExpr call && call.callee == ia) return false;
+				if (grandparent instanceof Node.UnaryExpr un
+				    && (un.op == TokenType.PLUS_PLUS || un.op == TokenType.MINUS_MINUS || un.op == TokenType.DELETE)
+				    && un.expr == ia) return false;
+				if (grandparent instanceof Node.AssignExpr assign && assign.target == ia) {
+					VarType vt = inferVarType(assign.value, ctx);
+					return isNumeric(vt) || isNumericExpr(assign.value);
+				}
+				return true;
+			}
+			return false;
+		}
+		boolean[] ok = new boolean[]{ true };
+		forEachChildNode(node, child -> {
+			if (ok[0] && !areAllUsesNumericArraySafe(name, decl, child, node, parent, ctx)) {
+				ok[0] = false;
+			}
+		});
+		return ok[0];
 	}
 
 	private static void hoistNestedFunctions(Node.Program prog, CompileContext ctx) {
@@ -6258,19 +6398,45 @@ public class JSCompiler {
 
 		if (node instanceof Node.BinaryExpr bin) {
 			// Preserve exact IEEE-754 left-to-right addition semantics (do not reassociate floats).
-			if (bin.op == TokenType.PLUS && isNumericPlusNode(bin, ctx)) {
-				Deque<Node> rightStack = new ArrayDeque<>();
-				Node        cur        = bin;
-				while (cur instanceof Node.BinaryExpr b && b.op == TokenType.PLUS && isNumericPlusNode(b, ctx)) {
-					rightStack.push(b.right);
-					cur = b.left;
+			if (bin.op == TokenType.PLUS) {
+				if (isNumericPlusNode(bin, ctx)) {
+					emitNumericPlusChain(bin, ctx);
+					return;
 				}
-				compileNodeAsDouble(cur, ctx);
-				while (!rightStack.isEmpty()) {
-					compileNodeAsDouble(rightStack.pop(), ctx);
-					mv.visitInsn(Opcodes.DADD);
+				if (!ctx.protoNumericGuardActive && !ctx.numericArrayVars.isEmpty()) {
+					Set<String> guardsNeeded = new LinkedHashSet<>();
+					if (checkNumericArrayPlusExpr(bin, ctx, guardsNeeded)) {
+						Label slowPath = new Label();
+						Label endLabel = new Label();
+						mv.visitFieldInsn(Opcodes.GETSTATIC, IN_JSObject, "PROTO_NUMERIC_KEY_DIRTY", "Z");
+						mv.visitJumpInsn(Opcodes.IFNE, slowPath);
+						for (String arrName : guardsNeeded) {
+							LocalVar gVar = ctx.numericArrayGuardVars.get(arrName);
+							if (gVar != null) {
+								mv.visitVarInsn(Opcodes.ILOAD, gVar.slot);
+								mv.visitJumpInsn(Opcodes.IFEQ, slowPath);
+							}
+						}
+						boolean     prevProto = ctx.protoNumericGuardActive;
+						Set<String> prevGuards = new HashSet<>(ctx.activeNumericArrayGuards);
+						ctx.protoNumericGuardActive = true;
+						ctx.activeNumericArrayGuards.addAll(guardsNeeded);
+						try {
+							emitNumericPlusChain(bin, ctx);
+						} finally {
+							ctx.protoNumericGuardActive = prevProto;
+							ctx.activeNumericArrayGuards.clear();
+							ctx.activeNumericArrayGuards.addAll(prevGuards);
+						}
+						mv.visitJumpInsn(Opcodes.GOTO, endLabel);
+
+						mv.visitLabel(slowPath);
+						compileNode(node, ctx, true);
+						mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "toDouble", "(Ljava/lang/Object;)D", false);
+						mv.visitLabel(endLabel);
+						return;
+					}
 				}
-				return;
 			}
 			if (bin.op == TokenType.PERCENT && ENABLE_INTEGER_MOD_SPECIALIZATION) {
 				if (inferVarType(bin.left, ctx) == VarType.INT && inferVarType(bin.right, ctx) == VarType.INT) {
@@ -6901,8 +7067,17 @@ public class JSCompiler {
 			return;
 		}
 
-		if (inferVarType(idxAccess.index, ctx) == VarType.INT) {
-			compileIntIndexedAccess(idxAccess.target, idxAccess.index, ctx, true, true);
+		VarType idxType = inferVarType(idxAccess.index, ctx);
+		if (idxType == VarType.INT) {
+			compileNode(idxAccess.target, ctx, true);
+			compileNodeAsInt(idxAccess.index, ctx);
+			mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSIndexOps, "getIndexWithIntKeyAsDouble", "(Ljava/lang/Object;I)D", false);
+			return;
+		}
+		if (idxType == VarType.DOUBLE) {
+			compileNode(idxAccess.target, ctx, true);
+			compileNodeAsDouble(idxAccess.index, ctx);
+			mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSIndexOps, "getIndexWithDoubleKeyAsDouble", "(Ljava/lang/Object;D)D", false);
 			return;
 		}
 
@@ -7006,17 +7181,92 @@ public class JSCompiler {
 	 * 调用方已处于 typed-compile 上下文（{@code compileNodeAsDouble/Int/Long}），
 	 * 因此无需额外的数值类型守卫。
 	 */
+	private static boolean isGuardedNumericArrayRead(Node node, CompileContext ctx) {
+		if (ctx == null || !(node instanceof Node.IndexAccessExpr ia) || !(ia.target instanceof Node.IdentifierExpr id)) {
+			return false;
+		}
+		if (!ctx.numericArrayVars.contains(id.name)) return false;
+		return !ctx.numericArrayNewArrayVars.contains(id.name) || ctx.activeNumericArrayGuards.contains(id.name);
+	}
+
 	private static boolean isNumericPlusNode(Node.BinaryExpr bin, CompileContext ctx) {
 		if (bin.op != TokenType.PLUS) return false;
 		if (isStringExpr(bin.left) || isStringExpr(bin.right)) return false;
 		VarType leftType   = inferVarType(bin.left, ctx);
 		VarType rightType  = inferVarType(bin.right, ctx);
-		boolean leftIsNum  = isNumeric(leftType) || isNumericExpr(bin.left);
-		boolean rightIsNum = isNumeric(rightType) || isNumericExpr(bin.right);
+		boolean leftIsNum  = isNumeric(leftType) || isNumericExpr(bin.left) || (ctx != null && ctx.protoNumericGuardActive && isGuardedNumericArrayRead(bin.left, ctx));
+		boolean rightIsNum = isNumeric(rightType) || isNumericExpr(bin.right) || (ctx != null && ctx.protoNumericGuardActive && isGuardedNumericArrayRead(bin.right, ctx));
 		if (ctx != null && ctx.isDoubleSpecializedMethod) {
 			return leftIsNum || rightIsNum;
 		}
 		return leftIsNum && rightIsNum;
+	}
+
+	private static void emitNumericPlusChain(Node.BinaryExpr bin, CompileContext ctx) {
+		MethodVisitor mv         = ctx.mv;
+		Deque<Node>   rightStack = new ArrayDeque<>();
+		Node          cur        = bin;
+		while (cur instanceof Node.BinaryExpr b && b.op == TokenType.PLUS && isNumericPlusNode(b, ctx)) {
+			rightStack.push(b.right);
+			cur = b.left;
+		}
+		compileNodeAsDouble(cur, ctx);
+		while (!rightStack.isEmpty()) {
+			compileNodeAsDouble(rightStack.pop(), ctx);
+			mv.visitInsn(Opcodes.DADD);
+		}
+	}
+
+	private static boolean checkNumericArrayPlusExpr(Node.BinaryExpr bin, CompileContext ctx, Set<String> guardsNeeded) {
+		if (bin.op != TokenType.PLUS) return false;
+		if (isStringExpr(bin.left) || isStringExpr(bin.right)) return false;
+		boolean leftOk  = checkNumericOperandWithArrayGuards(bin.left, ctx, guardsNeeded);
+		boolean rightOk = checkNumericOperandWithArrayGuards(bin.right, ctx, guardsNeeded);
+		if (ctx.isDoubleSpecializedMethod) {
+			return leftOk || rightOk;
+		}
+		return leftOk && rightOk;
+	}
+
+	private static boolean checkNumericOperandWithArrayGuards(Node op, CompileContext ctx, Set<String> guardsNeeded) {
+		if (op instanceof Node.IndexAccessExpr ia && ia.target instanceof Node.IdentifierExpr id
+		    && ctx.numericArrayVars.contains(id.name)) {
+			if (ctx.numericArrayNewArrayVars.contains(id.name)) {
+				guardsNeeded.add(id.name);
+			}
+			return true;
+		}
+		if (op instanceof Node.BinaryExpr sub && sub.op == TokenType.PLUS) {
+			if (isNumericPlusNode(sub, ctx)) {
+				collectInnerNumericArrayPlusGuards(sub, ctx, guardsNeeded);
+				return true;
+			}
+			return checkNumericArrayPlusExpr(sub, ctx, guardsNeeded);
+		}
+		if (isNumeric(inferVarType(op, ctx)) || isNumericExpr(op)) {
+			collectInnerNumericArrayPlusGuards(op, ctx, guardsNeeded);
+			return true;
+		}
+		return false;
+	}
+
+	private static void collectInnerNumericArrayPlusGuards(Node node, CompileContext ctx, Set<String> guardsNeeded) {
+		if (node instanceof Node.BinaryExpr bin) {
+			if (bin.op == TokenType.PLUS) {
+				Set<String> tmp = new LinkedHashSet<>();
+				if (checkNumericArrayPlusExpr(bin, ctx, tmp)) {
+					guardsNeeded.addAll(tmp);
+					return;
+				}
+			}
+			collectInnerNumericArrayPlusGuards(bin.left, ctx, guardsNeeded);
+			collectInnerNumericArrayPlusGuards(bin.right, ctx, guardsNeeded);
+		} else if (node instanceof Node.UnaryExpr un) {
+			collectInnerNumericArrayPlusGuards(un.expr, ctx, guardsNeeded);
+		} else if (node instanceof Node.TernaryExpr t) {
+			collectInnerNumericArrayPlusGuards(t.thenExpr, ctx, guardsNeeded);
+			collectInnerNumericArrayPlusGuards(t.elseExpr, ctx, guardsNeeded);
+		}
 	}
 
 	private static void collectIntPlusChain(Node node, List<Node> out, CompileContext ctx) {
