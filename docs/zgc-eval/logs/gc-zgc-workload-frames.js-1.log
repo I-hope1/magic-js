@@ -1,0 +1,45 @@
+[0.823s][info][gc] Using The Z Garbage Collector
+[1.191s][info][gc] GC(0) Major Collection (Warmup)
+[1.388s][info][gc] GC(0) Major Collection (Warmup) 424M(10%)->724M(18%) 0.197s
+[1.412s][info][gc] GC(1) Major Collection (Warmup)
+[1.918s][info][gc] GC(2) Minor Collection (Allocation Rate)
+[2.059s][info][gc] GC(2) Minor Collection (Allocation Rate) 3476M(85%)->1346M(33%) 0.141s
+[2.059s][info][gc] GC(3) Minor Collection (Allocation Rate)
+[2.066s][info][gc] GC(3) Minor Collection (Allocation Rate) 1348M(33%)->592M(14%) 0.007s
+[2.067s][info][gc] GC(1) Major Collection (Warmup) 822M(20%)->598M(15%) 0.655s
+[2.089s][info][gc] GC(4) Major Collection (Allocation Rate)
+[2.124s][info][gc] GC(5) Minor Collection (Allocation Rate)
+[2.128s][info][gc] GC(5) Minor Collection (Allocation Rate) 772M(19%)->566M(14%) 0.005s
+[2.161s][info][gc] GC(6) Minor Collection (Allocation Rate)
+[2.164s][info][gc] GC(6) Minor Collection (Allocation Rate) 758M(19%)->570M(14%) 0.003s
+[2.497s][info][gc] GC(7) Minor Collection (Allocation Rate)
+[2.500s][info][gc] GC(7) Minor Collection (Allocation Rate) 2824M(69%)->564M(14%) 0.003s
+[2.953s][info][gc] GC(8) Minor Collection (Allocation Rate)
+[2.959s][info][gc] GC(8) Minor Collection (Allocation Rate) 3408M(83%)->488M(12%) 0.006s
+[3.005s][info][gc] GC(4) Major Collection (Allocation Rate) 758M(19%)->776M(19%) 0.916s
+[3.102s][info][gc] GC(9) Major Collection (Warmup)
+[3.762s][info][gc] GC(10) Minor Collection (Allocation Rate)
+[3.765s][info][gc] GC(10) Minor Collection (Allocation Rate) 3818M(93%)->472M(12%) 0.003s
+[3.842s][info][gc] GC(9) Major Collection (Warmup) 1250M(31%)->822M(20%) 0.740s
+[4.375s][info][gc] GC(11) Minor Collection (Allocation Rate)
+[4.379s][info][gc] GC(11) Minor Collection (Allocation Rate) 3810M(93%)->478M(12%) 0.004s
+[5.015s][info][gc] GC(12) Minor Collection (High Usage)
+[5.018s][info][gc] GC(12) Minor Collection (High Usage) 3878M(95%)->470M(11%) 0.003s
+[5.627s][info][gc] GC(13) Minor Collection (High Usage)
+[5.631s][info][gc] GC(13) Minor Collection (High Usage) 3880M(95%)->476M(12%) 0.003s
+[6.284s][info][gc] GC(14) Minor Collection (High Usage)
+[6.288s][info][gc] GC(14) Minor Collection (High Usage) 3882M(95%)->482M(12%) 0.004s
+[6.923s][info][gc] GC(15) Minor Collection (High Usage)
+[6.928s][info][gc] GC(15) Minor Collection (High Usage) 3884M(95%)->484M(12%) 0.005s
+[7.580s][info][gc] GC(16) Minor Collection (High Usage)
+[7.584s][info][gc] GC(16) Minor Collection (High Usage) 3886M(95%)->484M(12%) 0.004s
+[8.186s][info][gc] GC(17) Minor Collection (High Usage)
+[8.190s][info][gc] GC(17) Minor Collection (High Usage) 3856M(94%)->488M(12%) 0.004s
+[8.838s][info][gc] GC(18) Minor Collection (High Usage)
+[8.841s][info][gc] GC(18) Minor Collection (High Usage) 3858M(94%)->482M(12%) 0.003s
+[9.516s][info][gc] GC(19) Minor Collection (High Usage)
+[9.519s][info][gc] GC(19) Minor Collection (High Usage) 3860M(94%)->486M(12%) 0.003s
+[10.193s][info][gc] GC(20) Minor Collection (High Usage)
+[10.199s][info][gc] GC(20) Minor Collection (High Usage) 3862M(94%)->496M(12%) 0.006s
+[10.832s][info][gc] GC(21) Minor Collection (High Usage)
+[10.836s][info][gc] GC(21) Minor Collection (High Usage) 3864M(94%)->490M(12%) 0.004s

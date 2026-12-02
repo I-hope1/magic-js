@@ -1,0 +1,86 @@
+[0.004s][info][gc] Min heap equals to max heap, disabling ShenandoahUncommit
+[0.012s][info][gc] Heuristics ergonomically sets -XX:GCTimeRatio=70
+[0.012s][info][gc] Heuristics ergonomically sets -XX:+ExplicitGCInvokesConcurrent
+[0.012s][info][gc] Heuristics ergonomically sets -XX:+ShenandoahImplicitGCInvokesConcurrent
+[0.012s][info][gc] Heuristics ergonomically sets -XX:+UseCondCardMark
+[0.012s][info][gc] Using Shenandoah
+[0.889s][info][gc] Trigger (Young): Learning 1 of 5. Free (2854M) is below initial threshold (2867M)
+[0.890s][info][gc] GC(0) Concurrent reset (Young) 1.308ms
+[0.890s][info][gc] GC(0) Pause Init Mark (Young) 0.077ms
+[0.891s][info][gc] GC(0) Concurrent remembered set scanning 0.319ms
+[0.894s][info][gc] GC(0) Concurrent marking roots 0.806ms
+[1.064s][info][gc] GC(0) Concurrent marking (Young) 170.476ms
+[1.065s][info][gc] GC(0) Pause Final Mark (Young) 0.267ms
+[1.065s][info][gc] GC(0) Concurrent weak references (Young) 0.119ms
+[1.065s][info][gc] GC(0) Concurrent weak roots (Young) 0.163ms
+[1.065s][info][gc] GC(0) Concurrent cleanup (Young) 2056M->1434M(4096M) 0.028ms
+[1.065s][info][gc] GC(0) Concurrent Final Roots (Young) 0.032ms
+[1.066s][info][gc] GC(0) Concurrent reset after collect (Young) 1.059ms
+[1.067s][info][gc] Trigger (Young): Learning 2 of 5. Free (2438M) is below initial threshold (2867M)
+[1.068s][info][gc] GC(1) Concurrent reset (Young) 0.992ms
+[1.068s][info][gc] GC(1) Pause Init Mark (Young) 0.052ms
+[1.069s][info][gc] GC(1) Concurrent remembered set scanning 0.198ms
+[1.069s][info][gc] GC(1) Concurrent marking roots 0.474ms
+[1.232s][info][gc] GC(1) Concurrent marking (Young) 163.148ms
+[1.233s][info][gc] GC(1) Pause Final Mark (Young) 0.232ms
+[1.233s][info][gc] GC(1) Concurrent weak references (Young) 0.042ms
+[1.233s][info][gc] GC(1) Concurrent weak roots (Young) 0.158ms
+[1.233s][info][gc] GC(1) Concurrent cleanup (Young) 2413M->1377M(4096M) 0.044ms
+[1.233s][info][gc] GC(1) Concurrent Final Roots (Young) 0.046ms
+[1.234s][info][gc] GC(1) Concurrent reset after collect (Young) 1.066ms
+[1.234s][info][gc] Trigger (Young): Learning 3 of 5. Free (2501M) is below initial threshold (2867M)
+[1.235s][info][gc] GC(2) Concurrent reset (Young) 0.485ms
+[1.235s][info][gc] GC(2) Pause Init Mark (Young) 0.045ms
+[1.235s][info][gc] GC(2) Concurrent remembered set scanning 0.221ms
+[1.236s][info][gc] GC(2) Concurrent marking roots 0.378ms
+[1.419s][info][gc] GC(2) Concurrent marking (Young) 183.545ms
+[1.419s][info][gc] GC(2) Pause Final Mark (Young) 0.177ms
+[1.420s][info][gc] GC(2) Concurrent thread roots 0.075ms
+[1.420s][info][gc] GC(2) Concurrent weak references (Young) 0.028ms
+[1.420s][info][gc] GC(2) Concurrent weak roots (Young) 0.220ms
+[1.420s][info][gc] GC(2) Concurrent cleanup (Young) 2438M->1472M(4096M) 0.044ms
+[1.420s][info][gc] GC(2) Concurrent strong roots 0.286ms
+[1.421s][info][gc] GC(2) Concurrent evacuation 0.596ms
+[1.421s][info][gc] GC(2) Concurrent Init Update Refs (Young) 0.059ms
+[1.421s][info][gc] GC(2) Pause Init Update Refs 0.002ms
+[1.678s][info][gc] GC(2) Concurrent update references 256.692ms
+[1.678s][info][gc] GC(2) Concurrent update thread roots 0.121ms
+[1.678s][info][gc] GC(2) Pause Final Update Refs 0.064ms
+[1.678s][info][gc] GC(2) Concurrent cleanup (Young) 3051M->3041M(4096M) 0.016ms
+[1.679s][info][gc] GC(2) Concurrent reset after collect (Young) 1.181ms
+[1.681s][info][gc] Trigger (Young): Learning 4 of 5. Free (834M) is below initial threshold (2867M)
+[1.681s][info][gc] GC(3) Concurrent reset (Young) 0.485ms
+[1.681s][info][gc] GC(3) Pause Init Mark (Young) 0.036ms
+[1.692s][info][gc] GC(3) Concurrent remembered set scanning 10.719ms
+[1.693s][info][gc] GC(3) Concurrent marking roots 0.540ms
+[1.878s][info][gc] GC(3) Concurrent marking (Young) 185.699ms
+[1.879s][info][gc] GC(3) Pause Final Mark (Young) 0.178ms
+[1.879s][info][gc] GC(3) Concurrent weak references (Young) 0.028ms
+[1.879s][info][gc] GC(3) Concurrent weak roots (Young) 0.123ms
+[1.879s][info][gc] GC(3) Concurrent cleanup (Young) 3734M->1097M(4096M) 0.085ms
+[1.879s][info][gc] GC(3) Concurrent Final Roots (Young) 0.033ms
+[1.880s][info][gc] GC(3) Concurrent reset after collect (Young) 0.526ms
+[1.882s][info][gc] Trigger (Young): Learning 5 of 5. Free (2772M) is below initial threshold (2867M)
+[1.882s][info][gc] GC(4) Concurrent reset (Young) 0.499ms
+[1.882s][info][gc] GC(4) Pause Init Mark (Young) 0.024ms
+[1.891s][info][gc] GC(4) Concurrent remembered set scanning 9.194ms
+[1.892s][info][gc] GC(4) Concurrent marking roots 0.565ms
+[2.082s][info][gc] GC(4) Concurrent marking (Young) 190.022ms
+[2.083s][info][gc] GC(4) Pause Final Mark (Young) 0.245ms
+[2.083s][info][gc] GC(4) Concurrent weak references (Young) 0.068ms
+[2.083s][info][gc] GC(4) Concurrent weak roots (Young) 0.119ms
+[2.083s][info][gc] GC(4) Concurrent cleanup (Young) 2467M->1770M(4096M) 0.037ms
+[2.083s][info][gc] GC(4) Concurrent Final Roots (Young) 0.052ms
+[2.084s][info][gc] GC(4) Concurrent reset after collect (Young) 0.986ms
+[2.084s][info][gc] Trigger (Young): Average GC time (376.55 ms) is above the time for average allocation rate (6433 MB/s) to deplete free headroom (1905M) (margin of error = 1.80)
+[2.085s][info][gc] GC(5) Concurrent reset (Young) 0.522ms
+[2.085s][info][gc] GC(5) Pause Init Mark (Young) 0.067ms
+[2.095s][info][gc] GC(5) Concurrent remembered set scanning 9.766ms
+[2.095s][info][gc] GC(5) Concurrent marking roots 0.398ms
+[2.246s][info][gc] GC(5) Concurrent marking (Young) 150.463ms
+[2.246s][info][gc] GC(5) Pause Final Mark (Young) 0.230ms
+[2.246s][info][gc] GC(5) Concurrent weak references (Young) 0.039ms
+[2.246s][info][gc] GC(5) Concurrent weak roots (Young) 0.160ms
+[2.246s][info][gc] GC(5) Concurrent cleanup (Young) 2808M->1448M(4096M) 0.056ms
+[2.246s][info][gc] GC(5) Concurrent Final Roots (Young) 0.040ms
+[2.247s][info][gc] GC(5) Concurrent reset after collect (Young) 1.042ms

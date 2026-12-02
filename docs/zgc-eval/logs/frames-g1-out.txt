@@ -1,0 +1,7 @@
+Picked up JAVA_TOOL_OPTIONS: -XX:UseAVX=2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::staticFieldOffset has been called by hope.magic.runtime.Magic (file:/E:/Users/ASUS/Desktop/Mods/magic-js/build/libs/magic-js-1.0.0-all.jar)
+WARNING: Please consider reporting this to the maintainers of class hope.magic.runtime.Magic
+WARNING: sun.misc.Unsafe::staticFieldOffset will be removed in a future release
+frames=800 p50=9ms p95=15ms p99=16ms max=41ms total=8046ms live=1200000 busy=18000000000000
+done

@@ -1,0 +1,122 @@
+[1.144s][info][gc,phases] GC(0) Y: Young Generation
+[1.144s][info][gc,phases] GC(0) Y: Pause Mark Start (Major) 0.018ms
+[1.320s][info][gc,phases] GC(0) Y: Concurrent Mark 175.970ms
+[1.320s][info][gc,phases] GC(0) Y: Pause Mark End 0.019ms
+[1.320s][info][gc,phases] GC(0) Y: Concurrent Mark Free 0.003ms
+[1.320s][info][gc,phases] GC(0) Y: Concurrent Reset Relocation Set 0.000ms
+[1.321s][info][gc,phases] GC(0) Y: Concurrent Select Relocation Set 0.441ms
+[1.321s][info][gc,phases] GC(0) Y: Pause Relocate Start 0.006ms
+[1.322s][info][gc,phases] GC(0) Y: Concurrent Relocate 1.387ms
+[1.323s][info][gc,phases] GC(0) Y: Young Generation 438M(11%)->618M(15%) 0.179s
+[1.323s][info][gc,phases] GC(0) O: Old Generation
+[1.325s][info][gc,phases] GC(0) O: Concurrent Mark 0.623ms
+[1.325s][info][gc,phases] GC(0) O: Pause Mark End 0.016ms
+[1.325s][info][gc,phases] GC(0) O: Concurrent Mark Free 0.001ms
+[1.327s][info][gc,phases] GC(0) O: Concurrent Process Non-Strong 1.968ms
+[1.327s][info][gc,phases] GC(0) O: Concurrent Reset Relocation Set 0.000ms
+[1.328s][info][gc,phases] GC(0) O: Concurrent Select Relocation Set 0.098ms
+[1.328s][info][gc,phases] GC(0) O: Concurrent Remap Roots 0.418ms
+[1.328s][info][gc,phases] GC(0) O: Pause Relocate Start 0.013ms
+[1.328s][info][gc,phases] GC(0) O: Concurrent Relocate 0.044ms
+[1.328s][info][gc,phases] GC(0) O: Old Generation 620M(15%)->622M(15%) 0.006s
+[1.387s][info][gc,phases] GC(1) Y: Young Generation
+[1.387s][info][gc,phases] GC(1) Y: Pause Mark Start (Major) 0.014ms
+[1.885s][info][gc,phases] GC(1) Y: Concurrent Mark 497.417ms
+[1.885s][info][gc,phases] GC(1) Y: Pause Mark End 0.014ms
+[1.885s][info][gc,phases] GC(1) Y: Concurrent Mark Free 0.001ms
+[1.885s][info][gc,phases] GC(1) Y: Concurrent Reset Relocation Set 0.001ms
+[1.966s][info][gc,phases] GC(1) Y: Concurrent Select Relocation Set 81.484ms
+[1.966s][info][gc,phases] GC(1) Y: Pause Relocate Start 0.014ms
+[2.081s][info][gc,phases] GC(1) Y: Concurrent Relocate 114.579ms
+[2.081s][info][gc,phases] GC(1) Y: Young Generation 834M(20%)->4096M(100%) 0.694s
+[2.081s][info][gc,phases] GC(1) O: Old Generation
+[2.081s][info][gc,phases] GC(2) y: Young Generation
+[2.081s][info][gc,phases] GC(2) y: Pause Mark Start 0.024ms
+[2.082s][info][gc,phases] GC(1) O: Concurrent Mark 0.469ms
+[2.082s][info][gc,phases] GC(1) O: Pause Mark End 0.023ms
+[2.082s][info][gc,phases] GC(1) O: Concurrent Mark Free 0.000ms
+[2.095s][info][gc,phases] GC(1) O: Concurrent Process Non-Strong 13.225ms
+[2.095s][info][gc,phases] GC(1) O: Concurrent Reset Relocation Set 0.000ms
+[2.095s][info][gc,phases] GC(1) O: Concurrent Select Relocation Set 0.063ms
+[2.145s][info][gc,phases] GC(2) y: Concurrent Mark 63.935ms
+[2.145s][info][gc,phases] GC(2) y: Pause Mark End 0.027ms
+[2.145s][info][gc,phases] GC(2) y: Concurrent Mark Free 0.004ms
+[2.147s][info][gc,phases] GC(2) y: Concurrent Reset Relocation Set 1.092ms
+[2.180s][info][gc,phases] GC(2) y: Concurrent Select Relocation Set 32.929ms
+[2.180s][info][gc,phases] GC(2) y: Pause Relocate Start 0.019ms
+[2.222s][info][gc,phases] GC(2) y: Concurrent Relocate 42.604ms
+[2.222s][info][gc,phases] GC(2) y: Young Generation 4096M(100%)->980M(24%) 0.141s
+[2.227s][info][gc,phases] GC(1) O: Concurrent Remap Roots 4.911ms
+[2.228s][info][gc,phases] GC(1) O: Pause Relocate Start 0.029ms
+[2.228s][info][gc,phases] GC(3) y: Young Generation
+[2.228s][info][gc,phases] GC(3) y: Pause Mark Start 0.008ms
+[2.228s][info][gc,phases] GC(1) O: Concurrent Relocate 0.133ms
+[2.233s][info][gc,phases] GC(3) y: Concurrent Mark 5.441ms
+[2.233s][info][gc,phases] GC(3) y: Pause Mark End 0.008ms
+[2.233s][info][gc,phases] GC(3) y: Concurrent Mark Free 0.001ms
+[2.234s][info][gc,phases] GC(3) y: Concurrent Reset Relocation Set 0.910ms
+[2.235s][info][gc,phases] GC(3) y: Concurrent Select Relocation Set 0.272ms
+[2.235s][info][gc,phases] GC(3) y: Pause Relocate Start 0.009ms
+[2.235s][info][gc,phases] GC(3) y: Concurrent Relocate 0.159ms
+[2.235s][info][gc,phases] GC(3) y: Young Generation 1004M(25%)->622M(15%) 0.007s
+[2.235s][info][gc,phases] GC(1) O: Old Generation 4096M(100%)->1008M(25%) 0.154s
+[2.258s][info][gc,phases] GC(4) Y: Young Generation
+[2.258s][info][gc,phases] GC(4) Y: Pause Mark Start (Major) 0.016ms
+[2.260s][info][gc,phases] GC(4) Y: Concurrent Mark 2.535ms
+[2.260s][info][gc,phases] GC(4) Y: Pause Mark End 0.012ms
+[2.260s][info][gc,phases] GC(4) Y: Concurrent Mark Free 0.001ms
+[2.260s][info][gc,phases] GC(4) Y: Concurrent Reset Relocation Set 0.001ms
+[2.261s][info][gc,phases] GC(4) Y: Concurrent Select Relocation Set 0.188ms
+[2.261s][info][gc,phases] GC(4) Y: Pause Relocate Start 0.012ms
+[2.261s][info][gc,phases] GC(4) Y: Concurrent Relocate 0.079ms
+[2.261s][info][gc,phases] GC(4) Y: Young Generation 778M(19%)->580M(14%) 0.003s
+[2.261s][info][gc,phases] GC(4) O: Old Generation
+[2.290s][info][gc,phases] GC(5) y: Young Generation
+[2.290s][info][gc,phases] GC(5) y: Pause Mark Start 0.014ms
+[2.292s][info][gc,phases] GC(5) y: Concurrent Mark 2.155ms
+[2.293s][info][gc,phases] GC(5) y: Pause Mark End 0.018ms
+[2.293s][info][gc,phases] GC(5) y: Concurrent Mark Free 0.001ms
+[2.293s][info][gc,phases] GC(5) y: Concurrent Reset Relocation Set 0.001ms
+[2.293s][info][gc,phases] GC(5) y: Concurrent Select Relocation Set 0.221ms
+[2.293s][info][gc,phases] GC(5) y: Pause Relocate Start 0.011ms
+[2.293s][info][gc,phases] GC(5) y: Concurrent Relocate 0.099ms
+[2.293s][info][gc,phases] GC(5) y: Young Generation 792M(19%)->580M(14%) 0.003s
+[2.324s][info][gc,phases] GC(6) y: Young Generation
+[2.324s][info][gc,phases] GC(6) y: Pause Mark Start 0.012ms
+[2.327s][info][gc,phases] GC(6) y: Concurrent Mark 2.385ms
+[2.327s][info][gc,phases] GC(6) y: Pause Mark End 0.052ms
+[2.327s][info][gc,phases] GC(6) y: Concurrent Mark Free 0.004ms
+[2.327s][info][gc,phases] GC(6) y: Concurrent Reset Relocation Set 0.002ms
+[2.327s][info][gc,phases] GC(6) y: Concurrent Select Relocation Set 0.253ms
+[2.328s][info][gc,phases] GC(6) y: Pause Relocate Start 0.026ms
+[2.328s][info][gc,phases] GC(6) y: Concurrent Relocate 0.075ms
+[2.328s][info][gc,phases] GC(6) y: Young Generation 794M(19%)->582M(14%) 0.003s
+[2.631s][info][gc,phases] GC(7) y: Young Generation
+[2.631s][info][gc,phases] GC(7) y: Pause Mark Start 0.013ms
+[2.633s][info][gc,phases] GC(7) y: Concurrent Mark 1.891ms
+[2.633s][info][gc,phases] GC(7) y: Pause Mark End 0.022ms
+[2.633s][info][gc,phases] GC(7) y: Concurrent Mark Free 0.001ms
+[2.633s][info][gc,phases] GC(7) y: Concurrent Reset Relocation Set 0.002ms
+[2.634s][info][gc,phases] GC(7) y: Concurrent Select Relocation Set 0.469ms
+[2.634s][info][gc,phases] GC(7) y: Pause Relocate Start 0.007ms
+[2.634s][info][gc,phases] GC(7) y: Concurrent Relocate 0.037ms
+[2.634s][info][gc,phases] GC(7) y: Young Generation 2746M(67%)->576M(14%) 0.003s
+[2.823s][info][gc,phases] GC(4) O: Concurrent Mark 562.017ms
+[2.823s][info][gc,phases] GC(4) O: Pause Mark End 0.013ms
+[2.823s][info][gc,phases] GC(4) O: Concurrent Mark Free 0.002ms
+[2.825s][info][gc,phases] GC(4) O: Concurrent Process Non-Strong 1.768ms
+[2.825s][info][gc,phases] GC(4) O: Concurrent Reset Relocation Set 0.002ms
+[2.844s][info][gc,phases] GC(4) O: Concurrent Select Relocation Set 19.530ms
+[2.846s][info][gc,phases] GC(4) O: Concurrent Remap Roots 1.704ms
+[2.846s][info][gc,phases] GC(4) O: Pause Relocate Start 0.025ms
+[2.933s][info][gc,phases] GC(8) y: Young Generation
+[2.934s][info][gc,phases] GC(8) y: Pause Mark Start 0.016ms
+[2.936s][info][gc,phases] GC(8) y: Concurrent Mark 2.514ms
+[2.938s][info][gc,phases] GC(8) y: Pause Mark End 0.024ms
+[2.938s][info][gc,phases] GC(8) y: Concurrent Mark Free 0.018ms
+[2.938s][info][gc,phases] GC(8) y: Concurrent Reset Relocation Set 0.001ms
+[2.938s][info][gc,phases] GC(8) y: Concurrent Select Relocation Set 0.533ms
+[2.939s][info][gc,phases] GC(8) y: Pause Relocate Start 0.028ms
+[2.939s][info][gc,phases] GC(8) y: Concurrent Relocate 0.100ms
+[2.939s][info][gc,phases] GC(8) y: Young Generation 2574M(63%)->558M(14%) 0.006s
+[3.196s][info][gc,phases] GC(4) O: Old Generation Aborted
