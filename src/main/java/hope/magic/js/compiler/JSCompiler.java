@@ -5536,9 +5536,12 @@ public class JSCompiler {
 			if (functionName != null && !functionName.isEmpty()) {
 				FUNCTION_NAMES.put(dotClassName, functionName);
 			}
-			ClassWriter cw = new FastClassWriter(ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS);
 			String sourceFile = CURRENT_SOURCE_FILE.get();
 			if (sourceFile == null || sourceFile.isEmpty()) sourceFile = "eval.js";
+			if (ChainedCallSite.CENSUS) {
+				ChainedCallSite.recordCensusFunction(dotClassName, functionName, sourceFile, body != null ? body.line : -1);
+			}
+			ClassWriter cw = new FastClassWriter(ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS);
 			cw.visitSource(sourceFile, null);
 			cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL, funcClassName, null, IN_JSObject, isAsync
 			 ? new String[]{Type.getInternalName(JSFunction.class), "hope/magic/js/runtime/JSLinker$AsyncJSFunction"}

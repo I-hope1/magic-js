@@ -51,6 +51,15 @@ public class ChainedCallSite extends MutableCallSite {
 	public static final boolean CENSUS = Boolean.getBoolean("magic.js.ic.census");
 	private static final java.util.concurrent.ConcurrentLinkedQueue<WeakReference<ChainedCallSite>> CENSUS_SITES =
 	 CENSUS ? new java.util.concurrent.ConcurrentLinkedQueue<>() : null;
+	private static final java.util.concurrent.ConcurrentHashMap<String, String> CENSUS_FUNCTIONS =
+	 CENSUS ? new java.util.concurrent.ConcurrentHashMap<>() : null;
+
+	public static void recordCensusFunction(String dotClassName, String name, String sourceFile, int line) {
+		if (!CENSUS || CENSUS_FUNCTIONS == null) return;
+		String label = (name != null && !name.isEmpty()) ? name : "<anonymous>";
+		String loc = (sourceFile != null ? sourceFile : "eval.js") + ":" + line;
+		CENSUS_FUNCTIONS.put(dotClassName, label + " @ " + loc);
+	}
 
 	static {
 		if (CENSUS) {
@@ -662,5 +671,21 @@ public class ChainedCallSite extends MutableCallSite {
 		System.out.println("NOTABLE_SITES (count=" + notable.size() + "):");
 		notable.stream().sorted().limit(80).forEach(System.out::println);
 		System.out.println("=== IC_CENSUS_END ===");
+		if (CENSUS_FUNCTIONS != null && !CENSUS_FUNCTIONS.isEmpty()) {
+			String mapOut = System.getProperty("magic.js.ic.census.map");
+			List<String> rows = CENSUS_FUNCTIONS.entrySet().stream()
+			 .sorted(Map.Entry.comparingByKey())
+			 .map(e -> e.getKey() + " -> " + e.getValue())
+			 .toList();
+			if (mapOut != null && !mapOut.isEmpty()) {
+				try {
+					java.nio.file.Files.write(java.nio.file.Path.of(mapOut), rows);
+				} catch (java.io.IOException ignored) { }
+			} else {
+				System.out.println("=== FUNCTION_MAP_BEGIN (count=" + rows.size() + ") ===");
+				rows.forEach(System.out::println);
+				System.out.println("=== FUNCTION_MAP_END ===");
+			}
+		}
 	}
 }
