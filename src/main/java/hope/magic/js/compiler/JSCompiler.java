@@ -64,6 +64,9 @@ public class JSCompiler {
 
 	public static volatile boolean                    ENABLE_LOOP_INVARIANT_HOISTING    = true;
 	public static volatile boolean                    ENABLE_INTEGER_MOD_SPECIALIZATION = false;
+	public static volatile boolean                    ENABLE_CONST_FAST_VARIANTS        = !Boolean.getBoolean("magic.js.disable.const.fast");
+	public static volatile boolean                    ENABLE_NUMERIC_SPECIALIZATION     = !Boolean.getBoolean("magic.js.disable.numeric.spec");
+	public static volatile boolean                    SLOPPY_GLOBAL_THIS                = Boolean.getBoolean("magic.js.sloppy.global.this");
 	public static volatile BiConsumer<String, byte[]> CLASS_DUMP_HOOK                   = null;
 
 	public static String disassemble(byte[] classBytes) {
@@ -244,14 +247,14 @@ public class JSCompiler {
 		}
 		boolean isNumericOwner = (CURRENT_NUMERIC_METHODS.get() == null);
 		if (isNumericOwner) {
-			CURRENT_NUMERIC_METHODS.set(analyzeNumericMethods(program));
+			CURRENT_NUMERIC_METHODS.set(ENABLE_NUMERIC_SPECIALIZATION ? analyzeNumericMethods(program) : Collections.emptySet());
 		}
 		Set<String> prevConstVars = CURRENT_CONST_VARS.get();
 		Set<String> scriptConstVars = collectDirectConstVars(program);
 		CURRENT_CONST_VARS.set(scriptConstVars);
 		ScriptConstCompileCtx prevScriptConsts = CURRENT_SCRIPT_CONSTS.get();
 		ConstantFolder.ScriptGlobalConstInfo globalConstInfo = ConstantFolder.analyzeScriptGlobalConstants(program);
-		ScriptConstCompileCtx activeScriptConsts = !globalConstInfo.values().isEmpty()
+		ScriptConstCompileCtx activeScriptConsts = (ENABLE_CONST_FAST_VARIANTS && !globalConstInfo.values().isEmpty())
 		 ? new ScriptConstCompileCtx(className, globalConstInfo, new LinkedHashSet<>())
 		 : null;
 		if (activeScriptConsts != null) {
@@ -322,7 +325,9 @@ public class JSCompiler {
 			// public Object runImpl(JSContext cx)
 			generateRunMethod(cw, className, program, "runImpl", "(L" + IN_JSContext + ";)Ljava/lang/Object;", VarType.OBJECT, needConstructInitGlobals);
 			// public double runDoubleImpl(JSContext cx)
-			generateRunMethod(cw, className, program, "runDoubleImpl", "(L" + IN_JSContext + ";)D", VarType.DOUBLE, needConstructInitGlobals);
+			if (ENABLE_NUMERIC_SPECIALIZATION) {
+				generateRunMethod(cw, className, program, "runDoubleImpl", "(L" + IN_JSContext + ";)D", VarType.DOUBLE, needConstructInitGlobals);
+			}
 
 			if (activeScriptConsts != null) {
 				MethodVisitor clinit = cw.visitMethod(Opcodes.ACC_STATIC, "<clinit>", "()V", null, null);
@@ -699,7 +704,7 @@ public class JSCompiler {
 			    && targetIdent.name.equals("Math")) {
 				int    argc = call.arguments.size();
 				String prop = member.property;
-				if (argc == 0 && "random".equals(prop)) return true;
+				// Note: do not statically fold Math.random() to java.lang.Math.random() because scripts (e.g. Octane Base.ResetRNG) replace Math.random at runtime.
 				if (argc == 1) {
 					return switch (prop) {
 						case "abs", "sqrt", "floor", "ceil", "sin", "cos", "tan", "log", "log10", "log2", "exp", "round", "sign",
@@ -3668,7 +3673,7 @@ public class JSCompiler {
 	private static void compileSetProp(Node target, String prop, Node value, CompileContext ctx, boolean needResult) {
 		MethodVisitor mv      = ctx.mv;
 		VarType       valType = inferVarType(value, ctx);
-		boolean       isNum   = isNumeric(valType) || isNumericExpr(value);
+		boolean       isNum   = ENABLE_NUMERIC_SPECIALIZATION && (isNumeric(valType) || isNumericExpr(value));
 		if (isNum) {
 			compileNode(target, ctx, true);
 			compileNodeAsDouble(value, ctx);
@@ -3693,7 +3698,7 @@ public class JSCompiler {
 				mv.visitInvokeDynamicInsn("copyProp", "(Ljava/lang/Object;Ljava/lang/Object;)V", BSM_COPY_PROP, SymbolTable.symbol(prop), SymbolTable.symbol(srcMember.property));
 				return;
 			}
-			if (rhs instanceof Node.IndexAccessExpr idxAccess) {
+			if (ENABLE_NUMERIC_SPECIALIZATION && rhs instanceof Node.IndexAccessExpr idxAccess) {
 				VarType idxType = inferVarType(idxAccess.index, ctx);
 				int     mark    = ctx.markTempSlots();
 				try {
@@ -3817,7 +3822,7 @@ public class JSCompiler {
 				boolean isBitwise = (op == TokenType.BIT_OR_ASSIGN || op == TokenType.BIT_AND_ASSIGN
 				                     || op == TokenType.BIT_XOR_ASSIGN || op == TokenType.SHL_ASSIGN
 				                     || op == TokenType.SHR_ASSIGN || op == TokenType.USHR_ASSIGN);
-				if (isArithDouble || isBitwise) {
+				if (ENABLE_NUMERIC_SPECIALIZATION && (isArithDouble || isBitwise)) {
 					int targetSlot = ctx.allocTempSlot();
 					compileNode(target, ctx, true);
 					mv.visitVarInsn(Opcodes.ASTORE, targetSlot);
@@ -4223,7 +4228,7 @@ public class JSCompiler {
 		MethodVisitor mv   = ctx.mv;
 		int           mark = ctx.markTempSlots();
 		try {
-			if (!(member.target instanceof Node.SuperExpr)) {
+			if (ENABLE_NUMERIC_SPECIALIZATION && !(member.target instanceof Node.SuperExpr)) {
 				int targetSlot = ctx.allocTempSlot();
 				compileNode(member.target, ctx, true);
 				mv.visitVarInsn(Opcodes.ASTORE, targetSlot);
@@ -4541,7 +4546,7 @@ public class JSCompiler {
 	private static String compileArgsAndGetDesc(List<Node> args, CompileContext ctx) {
 		StringBuilder desc = new StringBuilder("(Ljava/lang/Object;");
 		for (Node arg : args) {
-			if (inferVarType(arg, ctx) == VarType.DOUBLE) {
+			if (ENABLE_NUMERIC_SPECIALIZATION && inferVarType(arg, ctx) == VarType.DOUBLE) {
 				compileNodeAsDouble(arg, ctx);
 				desc.append("D");
 			} else {
@@ -4556,7 +4561,7 @@ public class JSCompiler {
 	private static String compileArgsAndGetDescDouble(List<Node> args, CompileContext ctx) {
 		StringBuilder desc = new StringBuilder("(Ljava/lang/Object;");
 		for (Node arg : args) {
-			if (inferVarType(arg, ctx) == VarType.DOUBLE) {
+			if (ENABLE_NUMERIC_SPECIALIZATION && inferVarType(arg, ctx) == VarType.DOUBLE) {
 				compileNodeAsDouble(arg, ctx);
 				desc.append("D");
 			} else {
@@ -5232,7 +5237,7 @@ public class JSCompiler {
 	}
 
 	private static boolean isNumericFunction(Node.BlockStmt body, List<String> params, String functionName) {
-		if (body == null || body.statements.isEmpty()) return false;
+		if (!ENABLE_NUMERIC_SPECIALIZATION || body == null || body.statements.isEmpty()) return false;
 
 		for (String param : params) {
 			if ("Math".equals(param) || !isParamStrictlyNumeric(param, body)
@@ -5642,6 +5647,9 @@ public class JSCompiler {
 				asyncMv.visitCode();
 
 				ensureContext(asyncMv, funcClassName);
+				if (SLOPPY_GLOBAL_THIS) {
+					emitResolveSloppyThis(asyncMv);
+				}
 
 				Node.Program   fakeProg = new Node.Program(body.statements, body.line, body.column);
 				CompileContext ctx      = createCompileContext(asyncMv, funcClassName, fakeProg, functionName, false);
@@ -5719,7 +5727,7 @@ public class JSCompiler {
 				boolean isNumFunc = !hasArguments && thisFuncCaptured.isEmpty() && (prevOuterNames == null || !prevOuterNames.contains("Math"))
 				                    && isNumericFunction(body, params, functionName) && paramCount <= 4;
 
-				ScriptConstCompileCtx scc      = CURRENT_SCRIPT_CONSTS.get();
+				ScriptConstCompileCtx scc      = ENABLE_CONST_FAST_VARIANTS ? CURRENT_SCRIPT_CONSTS.get() : null;
 				Node.BlockStmt        fastBody = null;
 				if (scc != null && body != null) {
 					Set<String> shadowed = new HashSet<>();
@@ -5958,6 +5966,9 @@ public class JSCompiler {
 		primMv.visitCode();
 
 		ensureContext(primMv, funcClassName);
+		if (SLOPPY_GLOBAL_THIS) {
+			emitResolveSloppyThis(primMv);
+		}
 
 		Node.Program   fakeProgPrim = new Node.Program(body.statements, body.line, body.column);
 		CompileContext primCtx      = createCompileContext(primMv, funcClassName, fakeProgPrim, functionName, true);
@@ -6001,6 +6012,9 @@ public class JSCompiler {
 		callMv.visitCode();
 
 		ensureContext(callMv, funcClassName);
+		if (SLOPPY_GLOBAL_THIS) {
+			emitResolveSloppyThis(callMv);
+		}
 
 		Node.Program   fakeProg = new Node.Program(body.statements, body.line, body.column);
 		CompileContext ctx      = createCompileContext(callMv, funcClassName, fakeProg, functionName, false);
@@ -6543,6 +6557,14 @@ public class JSCompiler {
 		mv.visitInsn(Opcodes.D2L);
 	}
 
+	private static void emitResolveSloppyThis(MethodVisitor mv) {
+		mv.visitVarInsn(Opcodes.ALOAD, 1);
+		mv.visitVarInsn(Opcodes.ALOAD, 2);
+		mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSContext, "resolveSloppyThis",
+		 "(L" + IN_JSContext + ";Ljava/lang/Object;)Ljava/lang/Object;", false);
+		mv.visitVarInsn(Opcodes.ASTORE, 2);
+	}
+
 	private static void compileNodeAsDouble(Node node, CompileContext ctx) {
 		emitLineNumber(node, ctx);
 		MethodVisitor mv = ctx.mv;
@@ -6739,7 +6761,7 @@ public class JSCompiler {
 			}
 
 			// 针对 a.b(...) 的成员方法调用：在 compileNodeAsDouble 下调用者确切需要 double，直接发射 invokeDouble
-			if (call.callee instanceof Node.MemberAccessExpr member && !(member.target instanceof Node.SuperExpr)) {
+			if (ENABLE_NUMERIC_SPECIALIZATION && call.callee instanceof Node.MemberAccessExpr member && !(member.target instanceof Node.SuperExpr)) {
 				compileNode(member.target, ctx, true); // target
 				String desc = compileArgsAndGetDescDouble(call.arguments, ctx);
 				// 发射返回 double 的特化 invokedynamic (结合 SwitchPoint 守护)
@@ -7049,7 +7071,7 @@ public class JSCompiler {
 						return;
 					}
 
-					if (target instanceof Node.MemberAccessExpr m && !(m.target instanceof Node.SuperExpr)) {
+					if (ENABLE_NUMERIC_SPECIALIZATION && target instanceof Node.MemberAccessExpr m && !(m.target instanceof Node.SuperExpr)) {
 						compileNode(m.target, ctx, true);
 						pushDouble(mv, numVal.doubleValue());
 						int strictFlag = (op == TokenType.EQ_EQ || op == TokenType.NOT_EQ_EQ) ? 1 : 0;
@@ -7085,14 +7107,14 @@ public class JSCompiler {
 				boolean strict        = (op == TokenType.EQ_EQ || op == TokenType.NOT_EQ_EQ);
 				boolean leftIsNum     = isNumeric(leftType) || isNumericExpr(bin.left);
 				boolean rightIsNum    = isNumeric(rightType) || isNumericExpr(bin.right);
-				if (rightIsNum && bin.left instanceof Node.MemberAccessExpr m && !(m.target instanceof Node.SuperExpr)) {
+				if (ENABLE_NUMERIC_SPECIALIZATION && rightIsNum && bin.left instanceof Node.MemberAccessExpr m && !(m.target instanceof Node.SuperExpr)) {
 					compileNode(m.target, ctx, true);
 					compileNodeAsDouble(bin.right, ctx);
 					mv.visitInvokeDynamicInsn("eqPropDouble", "(Ljava/lang/Object;D)Z", BSM_PROP_EQ_DOUBLE, SymbolTable.symbol(m.property), strict ? 1 : 0);
 					jumpOnEqualityResult(mv, op, jumpOnTrue, targetLabel);
 					return;
 				}
-				if (leftIsNum && bin.right instanceof Node.MemberAccessExpr m && !(m.target instanceof Node.SuperExpr)) {
+				if (ENABLE_NUMERIC_SPECIALIZATION && leftIsNum && bin.right instanceof Node.MemberAccessExpr m && !(m.target instanceof Node.SuperExpr)) {
 					int mark = ctx.markTempSlots();
 					try {
 						int lhsSlot = ctx.allocTempSlot();
@@ -7156,7 +7178,7 @@ public class JSCompiler {
 
 	private static void compileMemberAccessAsDouble(Node.MemberAccessExpr member, CompileContext ctx) {
 		MethodVisitor mv = ctx.mv;
-		if (member.target instanceof Node.SuperExpr) {
+		if (!ENABLE_NUMERIC_SPECIALIZATION || member.target instanceof Node.SuperExpr) {
 			compileMemberAccess(member, ctx, true);
 			mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "toDouble", "(Ljava/lang/Object;)D", false);
 			return;

@@ -105,6 +105,12 @@ java -jar build/libs/magic-js-1.0.0-all.jar -e "console.log(1 + 2)"
   V8 (Javet) / GraalJS / Rhino / Nashorn / Aviator 对比基准，其中 Javet 的
   V8 原生库仅提供 Windows 版本，因此不进入默认 CI。
 
+## 运行时与编译器开关
+
+- `-Dmagic.js.sloppy.global.this=true`：默认情况下无接收者普通函数调用按严格模式绑定 `this === undefined`（对应单测 `testStandaloneFunctionThis`）；启用该开关后，无接收者调用或显式传入 `null`/`undefined` 时会把 `this` 绑定为 `globalThis`，用于兼容依赖非严格模式全局 `this` 的经典脚本（如 Octane `navier-stokes` 与部分 CommonJS 脚本）。
+- `-Dmagic.js.disable.const.fast=true`：关闭 `ScriptConstState` 脚本全局常量特化与 `call*Fast` 快速变体分派，仅用于正确性差分验证与调试。
+- `-Dmagic.js.disable.numeric.spec=true`：关闭数值特化路径（包括 `call*Double` / `invokeDouble` / `getPropDouble` / `setPropDouble` / `eqPropDouble` / `runDoubleImpl`），全部回退至通用 `Object` 路径，仅用于正确性差分验证与调试。
+
 ## 依赖与版本
 
 ```groovy

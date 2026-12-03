@@ -1208,7 +1208,11 @@ public class BugVerificationTest {
 		JSContext cx = new JSContext();
 		String script = """
 		 var a = {}, c = {};
-		 var relOk = (a < c) === false && (a >= c) === true && ({ [Symbol.toPrimitive]: function() { return 'a'; } } < 'b');
+		 var plainObjRelOk = (a < c) === false && (a >= c) === true && (a <= c) === true && (a > c) === false;
+		 var valObj1 = { valueOf: function() { return 10; } };
+		 var valObj2 = { valueOf: function() { return 25; } };
+		 var valOfRelOk = (valObj1 < valObj2) === true && (valObj1 >= valObj2) === false && (valObj2 > valObj1) === true && (valObj1 < 15) === true;
+		 var primSymRelOk = ({ [Symbol.toPrimitive]: function() { return 'a'; } } < 'b');
 		 function Vec(x, y) { this.x = x; this.y = y; }
 		 Vec.prototype.len = function() { return Math.sqrt(this.x * this.x + this.y * this.y); };
 		 var v1 = new Vec(3, 4);
@@ -1218,7 +1222,7 @@ public class BugVerificationTest {
 		 for (var i = 0; i < 20; i++) {
 		     crossPositive = mathObj.cross(v1, v2) > 0;
 		 }
-		 relOk && v1.len() === 5 && crossPositive;
+		 plainObjRelOk && valOfRelOk && primSymRelOk && v1.len() === 5 && crossPositive;
 		 """;
 		Assertions.assertEquals(true, cx.eval(script));
 	}

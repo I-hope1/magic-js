@@ -2017,7 +2017,7 @@ public class JSLinker {
 					}
 
 					JSContext                  cx      = JSContext.current();
-					JSContext.ScriptConstState cs      = func.getScriptConstState();
+					JSContext.ScriptConstState cs      = hope.magic.js.compiler.JSCompiler.ENABLE_CONST_FAST_VARIANTS ? func.getScriptConstState() : null;
 					int                        csEpoch = (cs != null) ? cs.tryRegisterSite(site, cx) : -1;
 					MethodHandle               exactCall = getDirectFuncDoubleMH(func, arity, site.type(), cx, csEpoch >= 0);
 
@@ -2334,7 +2334,7 @@ public class JSLinker {
 						JSContext.ScriptConstState cs      = null;
 						int                        csEpoch = -1;
 						if (exactFuncCall == null) {
-							cs = func.getScriptConstState();
+							cs = hope.magic.js.compiler.JSCompiler.ENABLE_CONST_FAST_VARIANTS ? func.getScriptConstState() : null;
 							if (cs != null) {
 								csEpoch = cs.tryRegisterSite(site, JSContext.current());
 							}

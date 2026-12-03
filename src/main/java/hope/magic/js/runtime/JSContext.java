@@ -4622,6 +4622,16 @@ public class JSContext {
 		return globalThisObject;
 	}
 
+	/**
+	 * Resolves {@code this} for function calls when sloppy global-this mode is enabled.
+	 */
+	public static Object resolveSloppyThis(JSContext cx, Object thisObj) {
+		if (thisObj == null || thisObj == JSUndefined.INSTANCE) {
+			return cx.getGlobalThis();
+		}
+		return thisObj;
+	}
+
 	private Object resolveLazyGlobal(int slot) {
 		Object val = null;
 		if (slot == SLOT_NAN) { val = Double.NaN; } else if (slot == SLOT_INFINITY) {
