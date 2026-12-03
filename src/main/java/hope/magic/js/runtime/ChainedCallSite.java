@@ -8,7 +8,12 @@ import java.util.*;
 import java.util.concurrent.atomic.LongAdder;
 
 public class ChainedCallSite extends MutableCallSite {
-	public static final int          MAX_CHAIN_DEPTH = 5; // Shape 种类 <= 5 时使用链式 Guard (覆盖常见 4~5 形态多态), > 5 时自动演化为 Megamorphic 缓存表
+	public static final int MAX_CHAIN_DEPTH = 5; // Shape 种类 <= 5 时使用链式 Guard (覆盖常见 4~5 形态多态), > 5 时自动演化为 Megamorphic 缓存表
+	public static final int FLAT_INVOKE_CAP = clampCap(Integer.getInteger("magic.js.flat.invoke.cap", MAX_CHAIN_DEPTH));
+
+	private static int clampCap(int val) {
+		return (val < 0) ? 0 : Math.min(val, MAX_CHAIN_DEPTH);
+	}
 	private             int          chainDepth      = 0;
 	private volatile    boolean      megamorphic     = false;
 	private             MethodHandle megamorphicTarget;
@@ -69,6 +74,59 @@ public class ChainedCallSite extends MutableCallSite {
 
 	private String censusKind;
 	private String censusName;
+	private String invokeMethodName;
+
+	static final class MegaEntry {
+		final JSShape    shape;
+		final JSObject   expectedProto;
+		final JSFunction func;
+
+		MegaEntry(JSShape shape, JSObject expectedProto, JSFunction func) {
+			this.shape = shape;
+			this.expectedProto = expectedProto;
+			this.func = func;
+		}
+	}
+
+	volatile MegaEntry[] megaInvokeCache;
+
+	public void setInvokeMethodName(String name) {
+		this.invokeMethodName = name;
+	}
+
+	public synchronized JSFunction resolveAndCacheMegaProtoFunc(JSObject jsObj, String methodName) {
+		if (jsObj == null || methodName == null || jsObj.shape.getOffset(methodName) >= 0) {
+			return null;
+		}
+		JSObject proto = jsObj.getPrototype();
+		if (proto == null) return null;
+		JSFunction foundFunc = null;
+		JSObject   cur       = proto;
+		while (cur != null) {
+			cur.registerProtoSite(this);
+			int off = cur.shape.getOffset(methodName);
+			if (off >= 0 && !cur.isDoubleSlot(off)) {
+				Object raw = cur.getRawObjectSlot(off);
+				if (raw != JSObject.NOT_FOUND) {
+					if (raw instanceof JSFunction fn) {
+						foundFunc = fn;
+					}
+					break;
+				}
+			}
+			cur = cur.getPrototype();
+		}
+		if (foundFunc == null) return null;
+		MegaEntry[] cache = this.megaInvokeCache;
+		if (cache == null) {
+			cache = new MegaEntry[32];
+			this.megaInvokeCache = cache;
+		}
+		JSObject expectedProto = jsObj.hasUniqueProtoKeyedShape() ? null : proto;
+		int      idx           = (jsObj.shape.id * PHI_32) >>> 27;
+		cache[idx] = new MegaEntry(jsObj.shape, expectedProto, foundFunc);
+		return foundFunc;
+	}
 
 	public void setCensusTag(String kind, String name) {
 		if (CENSUS) {
@@ -352,8 +410,15 @@ public class ChainedCallSite extends MutableCallSite {
 			}
 		}
 
-		if (polyInvokeCount >= MAX_CHAIN_DEPTH) {
+		if (polyInvokeCount >= FLAT_INVOKE_CAP) {
 			megamorphic = true;
+			if (FLAT_INVOKE_CAP < MAX_CHAIN_DEPTH && invokeMethodName != null) {
+				MethodHandle mega = JSPolyGuards.buildPolyInvokeMega(this, invokeMethodName, type());
+				if (mega != null) {
+					setTarget(mega);
+					return false;
+				}
+			}
 			getOrCreateDirectCache();
 			if (megamorphicTarget != null) setTarget(megamorphicTarget.asType(type()));
 			return false;
@@ -447,7 +512,12 @@ public class ChainedCallSite extends MutableCallSite {
 	}
 
 	public synchronized boolean invalidateFromProto() {
-		if (megamorphic) return false;
+		if (megamorphic) {
+			if (this.megaInvokeCache != null) {
+				this.megaInvokeCache = null;
+			}
+			return false;
+		}
 		if (++relinkCount > MAX_RELINKS) {
 			megamorphic = true;
 			getOrCreateDirectCache();
@@ -508,7 +578,7 @@ public class ChainedCallSite extends MutableCallSite {
 		for (int i = 0; i < watchedProtos.size(); i++) {
 			if (watchedProtos.get(i).getProtoEpoch() != epochs[i]) return false;
 		}
-		if (shape == JSShape.ROOT || chainDepth != polyInvokeCount) {
+		if (shape.rootShape == JSShape.ROOT || JSObject.ANY_CUSTOM_PROTOTYPE || chainDepth != polyInvokeCount) {
 			return installGuardOrSwitchMegamorphic(test, exactCall);
 		}
 		for (int i = 0; i < polyInvokeCount; i++) {
@@ -516,8 +586,15 @@ public class ChainedCallSite extends MutableCallSite {
 				return true;
 			}
 		}
-		if (polyInvokeCount >= MAX_CHAIN_DEPTH) {
+		if (polyInvokeCount >= FLAT_INVOKE_CAP) {
 			megamorphic = true;
+			if (FLAT_INVOKE_CAP < MAX_CHAIN_DEPTH && invokeMethodName != null) {
+				MethodHandle mega = JSPolyGuards.buildPolyInvokeMega(this, invokeMethodName, type());
+				if (mega != null) {
+					setTarget(mega);
+					return false;
+				}
+			}
 			getOrCreateDirectCache();
 			if (megamorphicTarget != null) setTarget(megamorphicTarget.asType(type()));
 			return false;
@@ -560,6 +637,7 @@ public class ChainedCallSite extends MutableCallSite {
 		this.polyInvokeCount = 0;
 		if (this.polyInvokeShapes != null) Arrays.fill(this.polyInvokeShapes, null);
 		if (this.polyInvokeTargets != null) Arrays.fill(this.polyInvokeTargets, null);
+		if (this.megaInvokeCache != null) Arrays.fill(this.megaInvokeCache, null);
 		Arrays.fill(recordedShapes, null);
 		Arrays.fill(recordedEntries, 0L);
 		if (initialFallback != null) {

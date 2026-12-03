@@ -389,6 +389,7 @@ public class JSLinker {
 		MethodHandle megamorphic = MethodHandles.insertArguments(InvokeMH.INVOKE_GENERIC, 2, methodName)
 		 .asCollector(1, Object[].class, type.parameterCount() - 1);
 		ChainedCallSite site = new ChainedCallSite(type, megamorphic);
+		site.setInvokeMethodName(methodName);
 		if (ChainedCallSite.CENSUS) site.setCensusTag("invoke", methodName);
 		MethodHandle fallback = MethodHandles.insertArguments(InvokeMH.INVOKE_FALLBACK, 3, methodName)
 		 .bindTo(site).asCollector(1, Object[].class, type.parameterCount() - 1);
@@ -406,6 +407,7 @@ public class JSLinker {
 		MethodHandle megamorphic = MethodHandles.insertArguments(InvokeMH.INVOKE_DOUBLE_GENERIC, 2, methodName)
 		 .asCollector(1, Object[].class, type.parameterCount() - 1);
 		ChainedCallSite site = new ChainedCallSite(type, megamorphic);
+		site.setInvokeMethodName(methodName);
 		if (ChainedCallSite.CENSUS) site.setCensusTag("invokeDouble", methodName);
 		MethodHandle fallback = MethodHandles.insertArguments(InvokeMH.INVOKE_DOUBLE_FALLBACK, 3, methodName)
 		 .bindTo(site).asCollector(1, Object[].class, type.parameterCount() - 1);
@@ -2003,7 +2005,7 @@ public class JSLinker {
 				// 构造守卫条件 (精确 Shape 或 Shape+Proto)
 				MethodHandle test;
 				if (ownOffset < 0) {
-					boolean hasProtoKeyedShape = (jsObj.shape != JSShape.ROOT);
+					boolean hasProtoKeyedShape = jsObj.hasUniqueProtoKeyedShape();
 					test = hasProtoKeyedShape
 					 ? MH_IS_EXACT_SHAPE.bindTo(jsObj.shape)
 					 : (proto != null ? MH_IS_EXACT_SHAPE_AND_PROTO.bindTo(jsObj.shape).bindTo(proto) : null);
@@ -2166,7 +2168,7 @@ public class JSLinker {
 		if (ownOffset < 0 && proto != null) {
 			ProtoLookupTrace trace = traceProtoLookup(proto, -1, methodName);
 			if (trace.holder() != null) {
-				if (jsObj.shape != JSShape.ROOT) {
+				if (jsObj.hasUniqueProtoKeyedShape()) {
 					site.installPolyProtoInvokeDirect(jsObj.shape, trace.watched(), trace.epochs(), test, typedCall, effectiveCs, csEpoch);
 				} else {
 					site.installProtoSiteGuard(trace.watched(), trace.epochs(), test, typedCall, effectiveCs, csEpoch);
@@ -2300,7 +2302,7 @@ public class JSLinker {
 						// 无需再做 getPrototype() 比较（protoSwitchPoint 负责失效保护）。
 						// 否则（如 {} 对象 shape = ROOT），多个不同 prototype 共享同一 shape，
 						// 必须保留 proto 比较。
-						boolean hasProtoKeyedShape = (jsObj.shape != JSShape.ROOT);
+						boolean hasProtoKeyedShape = jsObj.hasUniqueProtoKeyedShape();
 						boolean isTwoArgObjSite    = site.type().parameterCount() == 2 && site.type().parameterType(1) == Object.class;
 						if (hasProtoKeyedShape) {
 							test = isTwoArgObjSite

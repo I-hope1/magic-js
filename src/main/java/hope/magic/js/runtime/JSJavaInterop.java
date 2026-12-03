@@ -602,7 +602,7 @@ public class JSJavaInterop {
 		if (ctor instanceof JSFunction) {
 			JSContext currentCx = JSContext.current();
 			JSObject  proto     = getPrototypeFromConstructor(currentCx, newTarget, "%Object.prototype%");
-			JSObject  newObj    = (proto != null) ? new JSObject(proto) : new JSObject();
+			JSObject  newObj    = (proto != null) ? new JSObject(proto.getOrCreateInstanceInitShape(), proto) : new JSObject();
 			if (ctor instanceof JSObject ctorObj && ctorObj.realm != null) {
 				newObj.realm = ctorObj.realm;
 			} else if (newTarget instanceof JSObject ntObj && ntObj.realm != null) {

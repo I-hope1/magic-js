@@ -1226,6 +1226,77 @@ public class BugVerificationTest {
 		 """;
 		Assertions.assertEquals(true, cx.eval(script));
 	}
+
+	@Test
+	public void testPolyInvokeAndRelinkCapSemantics() {
+		JSContext cx = new JSContext();
+		String script = """
+		 function P0() {} P0.prototype.m = function(a, b) { return a + b + 1; };
+		 function P1() {} P1.prototype.m = function(a, b) { return a + b + 2; };
+		 function P2() {} P2.prototype.m = function(a, b) { return a + b + 3; };
+		 function P3() {} P3.prototype.m = function(a, b) { return a + b + 4; };
+		 function P4() {} P4.prototype.m = function(a, b) { return a + b + 5; };
+		 function P5() {} P5.prototype.m = function(a, b) { return a + b + 6; };
+		 var objs = [new P0(), new P1(), new P2(), new P3(), new P4(), new P5()];
+		 function callSite(o, a, b) { return o.m(a, b); }
+		 var sum6 = 0;
+		 for (var i = 0; i < 600; i++) {
+		     sum6 += callSite(objs[i % 6], 10, 20);
+		 }
+		 // Exceed MAX_RELINKS via repeated prototype mutations on a polymorphic/megamorphic site.
+		 function relinkSite(o) { return o.m(1, 2); }
+		 var rSum = 0;
+		 for (var k = 0; k < 20; k++) {
+		     P0.prototype.m = (function(delta) { return function(a, b) { return a + b + delta; }; })(k);
+		     for (var j = 0; j < 6; j++) {
+		         rSum += relinkSite(objs[j]);
+		     }
+		 }
+		 // Also check 3-target -> prototype mutation on own callSite
+		 var mutOk = true;
+		 P5.prototype.m = function(a, b) { return a + b + 100; };
+		 if (callSite(objs[5], 1, 2) !== 103) mutOk = false;
+		 // Verify 6-target sum: 100 * (31+32+33+34+35+36) = 100 * 201 = 20100
+		 // rSum: sum_{k=0..19} ((3 + k) + (5 + 6 + 7 + 8 + 9)) = sum_{k=0..19} (38 + k) = 20*38 + 190 = 950
+		 sum6 === 20100 && rSum === 950 && mutOk;
+		 """;
+		Assertions.assertEquals(true, cx.eval(script));
+	}
+
+	@Test
+	public void testClosureCtorsAndObjectCreateDoNotCollideShapesAcrossPrototypes() {
+		JSContext cx = new JSContext();
+		String script = """
+		 // 1. Nested closure constructors exceeding newFallback MAX_CHAIN_DEPTH (> 5 calls)
+		 function runClosureCtors() {
+		     function UnaryA(v, s) { this.v = v; this.s = s; }
+		     UnaryA.prototype.exec = function() { return this.v + this.s; };
+		     function UnaryB(v, s) { this.v = v; this.s = s; }
+		     UnaryB.prototype.exec = function() { return (this.v << 1) - this.s; };
+		     var a = new UnaryA(10, 3);
+		     var b = new UnaryB(10, 3);
+		     var xs = [a, b];
+		     var sum = 0;
+		     for (var i = 0; i < 40; i++) sum += xs[i & 1].exec();
+		     return sum;
+		 }
+		 var closureOk = true;
+		 for (var k = 0; k < 12; k++) {
+		     if (runClosureCtors() !== 20 * (13 + 17)) closureOk = false;
+		 }
+		 // 2. Object.create with distinct prototypes sharing identical own-property additions
+		 var pA = { calc: function() { return this.x + 10; } };
+		 var pB = { calc: function() { return this.x + 200; } };
+		 var oA = Object.create(pA); oA.x = 5;
+		 var oB = Object.create(pB); oB.x = 5;
+		 var pair = [oA, oB];
+		 function invokeCalc(o) { return o.calc(); }
+		 var createSum = 0;
+		 for (var i = 0; i < 200; i++) createSum += invokeCalc(pair[i & 1]);
+		 closureOk && createSum === 100 * (15 + 205);
+		 """;
+		Assertions.assertEquals(true, cx.eval(script));
+	}
 }
 
 

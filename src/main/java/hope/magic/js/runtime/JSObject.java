@@ -196,6 +196,12 @@ public class JSObject {
 
 	/** 当原型链对象曾被挂载过数字下标 / NaN / Infinity 属性时置位（用于守护稀疏数组读取快速加法）。 */
 	public static volatile boolean PROTO_NUMERIC_KEY_DIRTY = false;
+	/** 当曾对已分配原型的对象调用 Object.setPrototypeOf 改写 prototype 时置位，关闭纯 shape 唯一性假设。 */
+	public static volatile boolean ANY_CUSTOM_PROTOTYPE    = false;
+
+	public boolean hasUniqueProtoKeyedShape() {
+		return shape.rootShape != JSShape.ROOT && !ANY_CUSTOM_PROTOTYPE;
+	}
 
 	public boolean isArrayPrototype() {
 		return isArrayPrototype;
@@ -267,6 +273,9 @@ public class JSObject {
 				}
 				cur = cur.getPrototype();
 			}
+		}
+		if (this.shape != null && this.shape.rootShape != JSShape.ROOT) {
+			ANY_CUSTOM_PROTOTYPE = true;
 		}
 		this.prototype = prototype;
 		onStructuralOrPropertyChange();
