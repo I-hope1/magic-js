@@ -301,7 +301,7 @@ public class JSContext {
 		return importedPackages;
 	}
 
-	public static class JSMathFunction implements JSFunction {
+	public static class JSMathFunction extends JSObject implements JSFunction {
 		public static final int OP_ABS    = 0;
 		public static final int OP_SQRT   = 1;
 		public static final int OP_FLOOR  = 2;
@@ -333,7 +333,16 @@ public class JSContext {
 		private static final double LN2 = 0.6931471805599453; // Math.log(2)
 
 		private final int op;
-		public JSMathFunction(int op) { this.op = op; }
+		public JSMathFunction(int op) {
+			super((JSObject) null);
+			this.op = op;
+		}
+
+		@Override
+		public JSObject getPrototype() {
+			JSObject p = super.getPrototype();
+			return p != null ? p : LazyFunction.FUNCTION_PROTOTYPE;
+		}
 
 		@Override
 		public Object call(JSContext cx, Object thisObj, Object[] args) {
@@ -907,6 +916,7 @@ public class JSContext {
 					put(String.valueOf(i), v != null ? v : JSUndefined.INSTANCE);
 				}
 			}
+			put(JSSymbol.ITERATOR, LazyArray.VALUES_FN);
 		}
 	}
 
@@ -1023,15 +1033,15 @@ public class JSContext {
 
 		private static JSObject createJavaObject() {
 			JSObject javaObj = new JSObject();
-			javaObj.put("type", (JSFunction) (cx, thisObj, args) -> {
+			javaObj.put("type", makeMethod("type", 1, (cx, thisObj, args) -> {
 				if (args.length == 0 || args[0] == null) {
 					throw new IllegalArgumentException("Java.type() requires a class name");
 				}
 				String className = JSOps.toStr(args[0]);
 				return resolveJavaType(className);
-			});
+			}));
 
-			javaObj.put("from", (JSFunction) (cx, thisObj, args) -> {
+			javaObj.put("from", makeMethod("from", 1, (cx, thisObj, args) -> {
 				if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
 					return JSUndefined.INSTANCE;
 				}
@@ -1081,9 +1091,9 @@ public class JSContext {
 					return jsArr;
 				}
 				return arg;
-			});
+			}));
 
-			javaObj.put("to", (JSFunction) (cx, thisObj, args) -> {
+			javaObj.put("to", makeMethod("to", 2, (cx, thisObj, args) -> {
 				if (args.length == 0) return JSUndefined.INSTANCE;
 				Object   jsVal       = args[0];
 				Class<?> targetClass = Object[].class;
@@ -1118,9 +1128,9 @@ public class JSContext {
 				Object arr = Array.newInstance(comp, 1);
 				Array.set(arr, 0, JSOps.castValue(jsVal, comp));
 				return arr;
-			});
+			}));
 
-			javaObj.put("extend", (JSFunction) (cx, thisObj, args) -> {
+			javaObj.put("extend", makeMethod("extend", 2, (cx, thisObj, args) -> {
 				if (args.length == 0 || !(args[0] instanceof Class<?> targetClass)) {
 					throw new IllegalArgumentException("Java.extend() requires a Java Class as the first argument");
 				}
@@ -1134,7 +1144,7 @@ public class JSContext {
 					}
 				}
 				return JavaClassExtender.createClassConstructor(cx, targetClass, methods, null);
-			});
+			}));
 
 			return javaObj;
 		}
@@ -1395,7 +1405,7 @@ public class JSContext {
 			ctor.put("is", JSObjectIsFunction.INSTANCE);
 
 			// 元编程静态方法
-			ctor.put("getPrototypeOf", (JSFunction) (cx, thisObj, args) -> {
+			ctor.put("getPrototypeOf", makeMethod("getPrototypeOf", 1, (cx, thisObj, args) -> {
 				if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
 					throw new RuntimeException("TypeError: Cannot convert undefined or null to object");
 				}
@@ -1403,9 +1413,9 @@ public class JSContext {
 					return jsObj.getPrototype();
 				}
 				return null;
-			});
+			}));
 
-			ctor.put("setPrototypeOf", (JSFunction) (cx, thisObj, args) -> {
+			ctor.put("setPrototypeOf", makeMethod("setPrototypeOf", 2, (cx, thisObj, args) -> {
 				if (args.length < 2 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
 					throw new RuntimeException("TypeError: Object.setPrototypeOf called on null or undefined");
 				}
@@ -1417,9 +1427,9 @@ public class JSContext {
 					jsObj.setPrototype(p == null || p == JSUndefined.INSTANCE ? null : (JSObject) p);
 				}
 				return args[0];
-			});
+			}));
 
-			ctor.put("create", (JSFunction) (cx, thisObj, args) -> {
+			ctor.put("create", makeMethod("create", 2, (cx, thisObj, args) -> {
 				if (args.length == 0) throw new RuntimeException("TypeError: Object.create requires at least 1 argument");
 				Object p = args[0];
 				if (p != null && p != JSUndefined.INSTANCE && !(p instanceof JSObject)) {
@@ -1432,9 +1442,9 @@ public class JSContext {
 					}
 				}
 				return res;
-			});
+			}));
 
-			ctor.put("getOwnPropertyNames", (JSFunction) (cx, thisObj, args) -> {
+			ctor.put("getOwnPropertyNames", makeMethod("getOwnPropertyNames", 1, (cx, thisObj, args) -> {
 				if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
 					throw new RuntimeException("TypeError: Cannot convert undefined or null to object");
 				}
@@ -1446,9 +1456,9 @@ public class JSContext {
 					return arr;
 				}
 				return new JSArray();
-			});
+			}));
 
-			ctor.put("keys", (JSFunction) (cx, thisObj, args) -> {
+			ctor.put("keys", makeMethod("keys", 1, (cx, thisObj, args) -> {
 				if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
 					throw new RuntimeException("TypeError: Cannot convert undefined or null to object");
 				}
@@ -1460,16 +1470,16 @@ public class JSContext {
 					return arr;
 				}
 				return new JSArray();
-			});
+			}));
 
-			ctor.put("defineProperty", (JSFunction) (cx, thisObj, args) -> {
+			ctor.put("defineProperty", makeMethod("defineProperty", 3, (cx, thisObj, args) -> {
 				Object target = args.length > 0 ? args[0] : null;
 				Object prop   = args.length > 1 ? args[1] : null;
 				Object desc   = args.length > 2 ? args[2] : null;
 				return definePropertyCore(cx, target, prop, desc);
-			});
+			}));
 
-			ctor.put("defineProperties", (JSFunction) (cx, thisObj, args) -> {
+			ctor.put("defineProperties", makeMethod("defineProperties", 2, (cx, thisObj, args) -> {
 				if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
 					throw new RuntimeException("TypeError: Object.defineProperties called on non-object");
 				}
@@ -1482,15 +1492,15 @@ public class JSContext {
 					definePropertyCore(cx, target, k, props.get(k));
 				}
 				return target;
-			});
+			}));
 
-			ctor.put("getOwnPropertyDescriptor", (JSFunction) (cx, thisObj, args) -> {
+			ctor.put("getOwnPropertyDescriptor", makeMethod("getOwnPropertyDescriptor", 2, (cx, thisObj, args) -> {
 				Object target = args.length > 0 ? args[0] : null;
 				Object prop   = args.length > 1 ? args[1] : null;
 				return getOwnPropertyDescriptorCore(cx, target, prop);
-			});
+			}));
 
-			ctor.put("getOwnPropertyDescriptors", (JSFunction) (cx, thisObj, args) -> {
+			ctor.put("getOwnPropertyDescriptors", makeMethod("getOwnPropertyDescriptors", 1, (cx, thisObj, args) -> {
 				if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
 					throw new RuntimeException("TypeError: Cannot convert undefined or null to object");
 				}
@@ -1514,9 +1524,9 @@ public class JSContext {
 					}
 				}
 				return res;
-			});
+			}));
 
-			ctor.put("getOwnPropertySymbols", (JSFunction) (cx, thisObj, args) -> {
+			ctor.put("getOwnPropertySymbols", makeMethod("getOwnPropertySymbols", 1, (cx, thisObj, args) -> {
 				if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
 					throw new RuntimeException("TypeError: Cannot convert undefined or null to object");
 				}
@@ -1531,7 +1541,7 @@ public class JSContext {
 					}
 				}
 				return res;
-			});
+			}));
 
 			return ctor;
 		}
@@ -1865,6 +1875,7 @@ public class JSContext {
 		 (byte) (JSShape.TYPE_OBJECT | JSShape.FLAG_NOT_ENUMERABLE),
 		 };
 
+		static final JSObject           VALUES_FN       = makeMethod("values", 0, (cx, thisObj, args) -> new JSArrayIterator(toObject(thisObj)));
 		static final JSArray            ARRAY_PROTOTYPE = createArrayPrototype(LazyObject.OBJECT_PROTOTYPE);
 		static final JSArrayConstructor ARRAY           = createArrayConstructor(ARRAY_PROTOTYPE);
 
@@ -2684,12 +2695,8 @@ public class JSContext {
 				return "[object Array]";
 			}));
 
-			JSObject valuesFn = makeMethod("values", 0, (cx, thisObj, args) -> {
-				Object O = toObject(thisObj);
-				return new JSArrayIterator(O);
-			});
-			proto.put("values", valuesFn);
-			proto.put(JSSymbol.ITERATOR, valuesFn);
+			proto.put("values", VALUES_FN);
+			proto.put(JSSymbol.ITERATOR, VALUES_FN);
 		}
 
 		/**
@@ -2932,13 +2939,31 @@ public class JSContext {
 		}
 
 		private static void appendConcatItem(JSArray result, Object item) {
-			if (item instanceof JSArray arr) {
-				long len = arr.length();
-				for (long k = 0; k < len; k++) {
-					if (arr.hasElement(k)) {
-						result.push(arr.getElement(k));
-					} else {
-						result.push(JSArray.HOLE);
+			boolean spreadable;
+			if (item instanceof JSObject jo) {
+				Object prop = jo.get(JSSymbol.IS_CONCAT_SPREADABLE);
+				spreadable = (prop != JSUndefined.INSTANCE) ? JSOps.isTruthy(prop) : (item instanceof JSArray);
+			} else {
+				spreadable = false;
+			}
+			if (spreadable) {
+				if (item instanceof JSArray arr) {
+					long len = arr.length();
+					for (long k = 0; k < len; k++) {
+						if (arr.hasElement(k)) {
+							result.push(arr.getElement(k));
+						} else {
+							result.push(JSArray.HOLE);
+						}
+					}
+				} else {
+					long len = toLength(item);
+					for (long k = 0; k < len; k++) {
+						if (hasProperty(item, k)) {
+							result.push(getProperty(item, k));
+						} else {
+							result.push(JSArray.HOLE);
+						}
 					}
 				}
 			} else {
@@ -3174,13 +3199,13 @@ public class JSContext {
 		public static final JSObject EVAL_ERROR      = createErrorConstructor("EvalError");
 
 		static {
-			ERROR.put("captureStackTrace", (JSFunction) (cx, thisObj, args) -> {
+			ERROR.put("captureStackTrace", makeMethod("captureStackTrace", 2, (cx, thisObj, args) -> {
 				if (args.length > 0 && args[0] instanceof JSObject target) {
 					Object ctorOpt = args.length > 1 ? args[1] : null;
 					JSStackTrace.captureStackTrace(target, ctorOpt);
 				}
 				return JSUndefined.INSTANCE;
-			});
+			}));
 			ERROR.put("stackTraceLimit", JSStackTrace.DEFAULT_STACK_TRACE_LIMIT);
 		}
 
@@ -3200,7 +3225,7 @@ public class JSContext {
 			JSObject proto = new JSObject();
 			proto.put("name", errorName);
 			proto.put("message", "");
-			proto.put("toString", (JSFunction) (cx, thisObj, args) -> {
+			proto.put("toString", makeMethod("toString", 0, (cx, thisObj, args) -> {
 				if (thisObj instanceof JSObject o) {
 					Object n       = o.get("name");
 					Object m       = o.get("message");
@@ -3209,7 +3234,7 @@ public class JSContext {
 					return msgStr.isEmpty() ? nameStr : nameStr + ": " + msgStr;
 				}
 				return errorName;
-			});
+			}));
 
 			class JSErrorConstructor extends JSObject implements JSFunction {
 				public JSErrorConstructor() {
@@ -3309,15 +3334,23 @@ public class JSContext {
 		public static final JSObject PROXY = new ProxyConstructor();
 	}
 
+	static final int MAX_APPLY_ARGS = 131072;
+
 	/** ECMA-262 §7.3.19 CreateListFromArrayLike: supports JSArray, Object[], JSArguments, and arbitrary array-like JSObjects. */
 	private static Object[] createListFromArrayLike(Object argArray, boolean allowNullOrUndefined) {
 		if (allowNullOrUndefined && (argArray == null || argArray == JSUndefined.INSTANCE)) {
 			return JSFunction.EMPTY_ARGS;
 		}
 		if (argArray instanceof JSArray arr) {
+			if (arr.length() > MAX_APPLY_ARGS) {
+				throw makeRangeError("Maximum call stack size exceeded");
+			}
 			return arr.toArray();
 		}
 		if (argArray instanceof Object[] oa) {
+			if (oa.length > MAX_APPLY_ARGS) {
+				throw makeRangeError("Maximum call stack size exceeded");
+			}
 			return oa;
 		}
 		if (argArray instanceof JSObject jo) {
@@ -3325,8 +3358,10 @@ public class JSContext {
 			if (Double.isNaN(rawLen) || rawLen <= 0) {
 				return JSFunction.EMPTY_ARGS;
 			}
-			long capped = (long) Math.min(rawLen, 0x1_000_000L);
-			int  len    = (int) capped;
+			if (rawLen > MAX_APPLY_ARGS) {
+				throw makeRangeError("Maximum call stack size exceeded");
+			}
+			int      len = (int) rawLen;
 			Object[] out = new Object[len];
 			for (int i = 0; i < len; i++) {
 				out[i] = jo.get(JSOps.fastIntToString(i));
@@ -4021,6 +4056,23 @@ public class JSContext {
 				double newT = (double) cal.getTimeInMillis();
 				d.setTime(newT);
 				return newT;
+			}));
+			proto.put(JSSymbol.TO_PRIMITIVE, makeMethod("[Symbol.toPrimitive]", 1, (cx, thisObj, args) -> {
+				if (!(thisObj instanceof JSObject jo)) {
+					throw makeTypeError("Date.prototype[Symbol.toPrimitive] requires that 'this' be an Object");
+				}
+				if (args.length == 0 || !(args[0] instanceof String hintStr)) {
+					throw makeTypeError("Invalid hint");
+				}
+				boolean preferString;
+				if ("string".equals(hintStr) || "default".equals(hintStr)) {
+					preferString = true;
+				} else if ("number".equals(hintStr)) {
+					preferString = false;
+				} else {
+					throw makeTypeError("Invalid hint: " + hintStr);
+				}
+				return JSOps.ordinaryToPrimitive(jo, preferString);
 			}));
 			return proto;
 		}

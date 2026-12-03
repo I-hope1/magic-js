@@ -351,6 +351,9 @@ public class ConstantFolder {
 			return new Node.ObjectLiteralExpr(newEntries, objLit.line, objLit.column);
 		}
 
+		if (node instanceof Node.SpreadExpr se) {
+			return new Node.SpreadExpr(foldNode(se.expr), se.line, se.column);
+		}
 		if (node instanceof Node.ArrayLiteralExpr arrLit) {
 			List<Node> newElems = new ArrayList<>();
 			for (var e : arrLit.elements) {
@@ -798,6 +801,8 @@ public class ConstantFolder {
 				if (e.isComputed()) scanProgramMutationsAndUnsafe(e.keyExpr(), mutated, topDecls, unsafe, false);
 				scanProgramMutationsAndUnsafe(e.value(), mutated, topDecls, unsafe, false);
 			}
+		} else if (node instanceof Node.SpreadExpr se) {
+			scanProgramMutationsAndUnsafe(se.expr, mutated, topDecls, unsafe, false);
 		} else if (node instanceof Node.ArrayLiteralExpr al) {
 			for (Node e : al.elements) scanProgramMutationsAndUnsafe(e, mutated, topDecls, unsafe, false);
 		} else if (node instanceof Node.ExportDecl ed) {
@@ -956,6 +961,7 @@ public class ConstantFolder {
 		if (node instanceof Node.TernaryExpr t) return containsCallOrThrow(t.condition) || containsCallOrThrow(t.thenExpr) || containsCallOrThrow(t.elseExpr);
 		if (node instanceof Node.MemberAccessExpr m) return containsCallOrThrow(m.target);
 		if (node instanceof Node.IndexAccessExpr ia) return containsCallOrThrow(ia.target) || containsCallOrThrow(ia.index);
+		if (node instanceof Node.SpreadExpr se) return containsCallOrThrow(se.expr);
 		if (node instanceof Node.ArrayLiteralExpr al) {
 			for (Node e : al.elements) if (containsCallOrThrow(e)) return true;
 			return false;
@@ -1135,6 +1141,9 @@ public class ConstantFolder {
 			for (Node a : ne.arguments) args.add(substNode(a, shadowed, consts, sawCall, changed, usedOut));
 			sawCall[0] = true;
 			return new Node.NewExpr(ctor, args, ne.line, ne.column);
+		}
+		if (node instanceof Node.SpreadExpr se) {
+			return new Node.SpreadExpr(substNode(se.expr, shadowed, consts, sawCall, changed, usedOut), se.line, se.column);
 		}
 		if (node instanceof Node.ArrayLiteralExpr al) {
 			List<Node> elems = new ArrayList<>(al.elements.size());

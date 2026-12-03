@@ -453,6 +453,8 @@ public class JSOps {
 	}
 
 	public static boolean isLt(Object a, Object b) {
+		if (a instanceof JSObject) a = toPrimitive(a, "number");
+		if (b instanceof JSObject) b = toPrimitive(b, "number");
 		if (a instanceof CharSequence sa && b instanceof CharSequence sb) {
 			return sa.toString().compareTo(sb.toString()) < 0;
 		}
@@ -462,6 +464,8 @@ public class JSOps {
 	}
 
 	public static boolean isLte(Object a, Object b) {
+		if (a instanceof JSObject) a = toPrimitive(a, "number");
+		if (b instanceof JSObject) b = toPrimitive(b, "number");
 		if (a instanceof CharSequence sa && b instanceof CharSequence sb) {
 			return sa.toString().compareTo(sb.toString()) <= 0;
 		}
@@ -471,6 +475,8 @@ public class JSOps {
 	}
 
 	public static boolean isGt(Object a, Object b) {
+		if (a instanceof JSObject) a = toPrimitive(a, "number");
+		if (b instanceof JSObject) b = toPrimitive(b, "number");
 		if (a instanceof CharSequence sa && b instanceof CharSequence sb) {
 			return sa.toString().compareTo(sb.toString()) > 0;
 		}
@@ -480,6 +486,8 @@ public class JSOps {
 	}
 
 	public static boolean isGte(Object a, Object b) {
+		if (a instanceof JSObject) a = toPrimitive(a, "number");
+		if (b instanceof JSObject) b = toPrimitive(b, "number");
 		if (a instanceof CharSequence sa && b instanceof CharSequence sb) {
 			return sa.toString().compareTo(sb.toString()) >= 0;
 		}
@@ -990,7 +998,10 @@ public class JSOps {
 		// ES6 7.1.1 ToPrimitive: check @@toPrimitive method first
 		if (jo.has(JSSymbol.TO_PRIMITIVE)) {
 			Object toPrim = jo.get(JSSymbol.TO_PRIMITIVE);
-			if (toPrim instanceof JSFunction fn) {
+			if (toPrim != null && toPrim != JSUndefined.INSTANCE) {
+				if (!(toPrim instanceof JSFunction fn)) {
+					throw JSContext.makeTypeError("Symbol.toPrimitive is not a function");
+				}
 				try {
 					Object res = fn.call1(cx, jo, hint != null ? hint : "default");
 					if (!(res instanceof JSObject)) return res;
@@ -1003,8 +1014,13 @@ public class JSOps {
 			}
 		}
 
-		String first  = preferString ? "toString" : "valueOf";
-		String second = preferString ? "valueOf" : "toString";
+		return ordinaryToPrimitive(jo, preferString);
+	}
+
+	public static Object ordinaryToPrimitive(JSObject jo, boolean preferString) {
+		JSContext cx     = JSContext.CURRENT.get();
+		String    first  = preferString ? "toString" : "valueOf";
+		String    second = preferString ? "valueOf" : "toString";
 
 		Object m1 = jo.get(first);
 		if (m1 instanceof JSFunction fn) {
@@ -1035,7 +1051,53 @@ public class JSOps {
 			return preferString ? toStr(prim) : prim;
 		}
 
-		throw new RuntimeException("TypeError: Cannot convert object to primitive value");
+		throw JSContext.makeTypeError("Cannot convert object to primitive value");
+	}
+
+	/** Marker wrapper for evaluated spread expressions passed into spread runtime helpers. */
+	public static final class SpreadArg {
+		public final Object value;
+		public SpreadArg(Object value) { this.value = value; }
+	}
+
+	public static SpreadArg spread(Object value) {
+		return new SpreadArg(value);
+	}
+
+	public static Object[] flattenSpreadArgs(JSContext cx, Object[] raw) {
+		List<Object> flat = new ArrayList<>(raw.length);
+		for (Object item : raw) {
+			if (item instanceof SpreadArg sa) {
+				Iterator<?> it = toIterator(cx, sa.value);
+				while (it.hasNext()) {
+					if (flat.size() >= JSContext.MAX_APPLY_ARGS) {
+						throw JSContext.makeRangeError("Maximum call stack size exceeded");
+					}
+					flat.add(it.next());
+				}
+			} else {
+				if (flat.size() >= JSContext.MAX_APPLY_ARGS) {
+					throw JSContext.makeRangeError("Maximum call stack size exceeded");
+				}
+				flat.add(item);
+			}
+		}
+		return flat.toArray();
+	}
+
+	public static JSArray buildSpreadArray(JSContext cx, Object[] raw) {
+		JSArray out = new JSArray();
+		for (Object item : raw) {
+			if (item instanceof SpreadArg sa) {
+				Iterator<?> it = toIterator(cx, sa.value);
+				while (it.hasNext()) {
+					out.push(it.next());
+				}
+			} else {
+				out.push(item);
+			}
+		}
+		return out;
 	}
 
 	/** MagicJIT是直接调用{@link #castValue(Object, Class)} */

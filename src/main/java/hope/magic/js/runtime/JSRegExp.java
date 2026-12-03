@@ -7,20 +7,20 @@ public class JSRegExp extends JSObject {
 	public static final JSObject REGEXP_PROTOTYPE = new JSObject();
 
 	static {
-		REGEXP_PROTOTYPE.put("test", (JSFunction) (cx, thisObj, args) -> {
+		REGEXP_PROTOTYPE.put("test", JSContext.makeMethod("test", 1, (cx, thisObj, args) -> {
 			if (thisObj instanceof JSRegExp r) {
 				String str = args.length > 0 && args[0] != null ? JSOps.toStr(args[0]) : "";
 				return r.test(str);
 			}
 			return false;
-		});
-		REGEXP_PROTOTYPE.put("exec", (JSFunction) (cx, thisObj, args) -> {
+		}));
+		REGEXP_PROTOTYPE.put("exec", JSContext.makeMethod("exec", 1, (cx, thisObj, args) -> {
 			if (thisObj instanceof JSRegExp r) {
 				String str = args.length > 0 && args[0] != null ? JSOps.toStr(args[0]) : "";
 				return r.exec(str);
 			}
 			return null;
-		});
+		}));
 	}
 
 	private final String pattern;

@@ -54,6 +54,7 @@ public abstract class Node {
 		default R visitImportDecl(ImportDecl node, C context) { return null; }
 		default R visitExportDecl(ExportDecl node, C context) { return null; }
 		default R visitDynamicImportExpr(DynamicImportExpr node, C context) { return null; }
+		default R visitSpreadExpr(SpreadExpr node, C context) { return null; }
 	}
 
 	//region 语句 Statements
@@ -616,6 +617,20 @@ public abstract class Node {
 		@Override
 		public <R, C> R accept(ASTVisitor<R, C> visitor, C context) {
 			return visitor.visitArrayLiteralExpr(this, context);
+		}
+	}
+
+	public static class SpreadExpr extends Node {
+		public final Node expr;
+
+		public SpreadExpr(Node expr, int line, int column) {
+			super(line, column);
+			this.expr = expr;
+		}
+
+		@Override
+		public <R, C> R accept(ASTVisitor<R, C> visitor, C context) {
+			return visitor.visitSpreadExpr(this, context);
 		}
 	}
 

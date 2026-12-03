@@ -2019,7 +2019,7 @@ public class JSLinker {
 					JSContext                  cx      = JSContext.current();
 					JSContext.ScriptConstState cs      = func.getScriptConstState();
 					int                        csEpoch = (cs != null) ? cs.tryRegisterSite(site, cx) : -1;
-					MethodHandle               exactCall = getDirectFuncDoubleMH(func, arity, cx, csEpoch >= 0);
+					MethodHandle               exactCall = getDirectFuncDoubleMH(func, arity, site.type(), cx, csEpoch >= 0);
 
 					// MethodHandles.explicitCastArguments 能够自动处理 Object 到 double 的转换
 					exactCall = MethodHandles.explicitCastArguments(exactCall, site.type());
@@ -2078,7 +2078,19 @@ public class JSLinker {
 		}
 	}
 
-	private static MethodHandle getDirectFuncDoubleMH(JSFunction func, int arity, JSContext cx, boolean useFastConstVariant) {
+	private static MethodHandle getDirectFuncDoubleMH(JSFunction func, int arity, MethodType siteType, JSContext cx, boolean useFastConstVariant) {
+		boolean allDoubleParams = true;
+		for (int i = 1; i <= arity && i < siteType.parameterCount(); i++) {
+			if (siteType.parameterType(i) != double.class) {
+				allDoubleParams = false;
+				break;
+			}
+		}
+		if (arity > 0 && !allDoubleParams) {
+			// Call site passes non-double (e.g. JSObject) parameters: call Object-arg variant and convert return via toDouble
+			// so explicitCastArguments never tries to unbox JSObject parameters to double.
+			return MethodHandles.filterReturnValue(getDirectFuncMH(func, arity, useFastConstVariant), MH_TO_DOUBLE);
+		}
 		try {
 			Class<?> clazz  = func.getClass();
 			String   suffix = useFastConstVariant ? "Fast" : "";
@@ -2098,7 +2110,7 @@ public class JSLinker {
 			};
 		} catch (Throwable ignored) {
 			if (useFastConstVariant) {
-				return getDirectFuncDoubleMH(func, arity, cx, false);
+				return getDirectFuncDoubleMH(func, arity, siteType, cx, false);
 			}
 			MethodHandle exact = switch (arity) {
 				case 0 -> JSFuncMH.CALL0_DOUBLE.bindTo(func);

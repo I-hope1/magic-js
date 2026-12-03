@@ -1115,9 +1115,28 @@ public class BugVerificationTest {
 		Assertions.assertEquals(42.0, ((Number) cx.eval("var s = new Date(5000); var e = new Date(5042); e - s;")).doubleValue(), 1e-9);
 		Assertions.assertEquals(1234.0, ((Number) cx.eval("+new Date(1234);")).doubleValue(), 1e-9);
 		Assertions.assertEquals(1234.0, ((Number) cx.eval("Number(new Date(1234));")).doubleValue(), 1e-9);
-		Assertions.assertEquals(true, cx.eval("new Date(1000) < new Date(2000);"));
+		Assertions.assertEquals(true, cx.eval("new Date(1000) < new Date(2000) && !(new Date(2000) < new Date(1000));"));
 		Assertions.assertEquals(false, cx.eval("new Date(1000) == 1000;"));
-		Assertions.assertEquals(true, cx.eval("var d = new Date(0); ('' + d) === d.toString();"));
+		Assertions.assertEquals(true, cx.eval("var d = new Date(1000); d == d.toString() && (typeof (d + 1) === 'string') && (d + 1 === d.toString() + '1') && ('' + d === d.toString());"));
+		Assertions.assertEquals(true, cx.eval("""
+		 var d = new Date(1000);
+		 var symOk = (typeof d[Symbol.toPrimitive] === 'function')
+		     && (d[Symbol.toPrimitive]('number') === 1000)
+		     && (d[Symbol.toPrimitive]('default') === d.toString())
+		     && (d[Symbol.toPrimitive]('string') === d.toString());
+		 var badHint = false;
+		 try { d[Symbol.toPrimitive]('bad'); } catch (e) { badHint = e.name === 'TypeError'; }
+		 var hints = [];
+		 var co = {};
+		 co[Symbol.toPrimitive] = function(hint) { hints.push(hint); return hint === 'string' ? '7' : 7; };
+		 var coOk = (co - 0 === 7) && (+co === 7) && (co < 10) && (co + 1 === 8) && (co == 7)
+		     && hints.join('|') === 'number|number|number|default|default';
+		 var badSym = {};
+		 badSym[Symbol.toPrimitive] = 123;
+		 var nonCallableThrew = false;
+		 try { badSym + 1; } catch (e) { nonCallableThrew = e.name === 'TypeError'; }
+		 symOk && badHint && coOk && nonCallableThrew;
+		 """));
 	}
 
 	@Test
@@ -1140,7 +1159,66 @@ public class BugVerificationTest {
 		 var p1 = Reflect.construct(Pair, { length: 2, 0: 4, 1: 5 });
 		 function wrap() { return Reflect.construct(Pair, arguments); }
 		 var p2 = wrap(6, 7);
-		 b.world.locked === false && b.def.id === 7 && r1 === 60 && p1.sum === 45 && p2.sum === 67;
+
+		 function checkAll(a, b, c) {
+		     var callOk = (function(x, y, z) { return x + ':' + y + ':' + z; }).call(null, arguments[0], arguments[1], arguments[2]) === '1:3:2';
+		     var bound = (function(p, x, y, z) { return p + ':' + x + ':' + y + ':' + z; }).bind(null, 99);
+		     var bindOk = bound.apply(null, arguments) === '99:1:3:2';
+		     var sliceOk = Array.prototype.slice.call(arguments).join(',') === '1,3,2';
+		     var conc = [9].concat(arguments);
+		     var concatOk = conc.length === 2 && conc[1] === arguments && !Array.isArray(conc[1]);
+		     arguments[Symbol.isConcatSpreadable] = true;
+		     var spreadableConcatOk = [9].concat(arguments).join(',') === '9,1,3,2';
+		     var fromOk = Array.from(arguments).join(',') === '1,3,2';
+		     var spreadArrOk = [0, ...arguments, 4].join(',') === '0,1,3,2,4';
+		     var fn3 = function(x, y, z) { return x * 100 + y * 10 + z; };
+		     var spreadCallOk = fn3(...arguments) === 132;
+		     var holder = { k: 1000, add: function(x, y, z) { return this.k + x + y + z; } };
+		     var spreadMemberOk = holder.add(...arguments) === 1006;
+		     var [firstArg, ...restArgs] = arguments;
+		     var destrOk = firstArg === 1 && restArgs.join(',') === '3,2';
+		     var mathMaxOk = Math.max.apply(null, arguments) === 3 && Math.max.call(null, 4, 8, 2) === 8 && Math.max.bind(null, 50)(7, 9) === 50;
+		     return callOk && bindOk && sliceOk && concatOk && spreadableConcatOk && fromOk
+		         && spreadArrOk && spreadCallOk && spreadMemberOk && destrOk && mathMaxOk;
+		 }
+		 var edgeOk = true;
+		 var recv = function() { return Array.prototype.slice.call(arguments).join(','); };
+		 edgeOk = edgeOk && recv.apply(null, null) === '' && recv.apply(null, undefined) === '';
+		 var errs = 0;
+		 try { recv.apply(null, 123); } catch (e) { if (e.name === 'TypeError') errs++; }
+		 try { recv.apply(null, 'abc'); } catch (e) { if (e.name === 'TypeError') errs++; }
+		 try { Reflect.construct(Pair, null); } catch (e) { if (e.name === 'TypeError') errs++; }
+		 try { Reflect.construct(Pair, undefined); } catch (e) { if (e.name === 'TypeError') errs++; }
+		 try { Reflect.construct(Pair, 123); } catch (e) { if (e.name === 'TypeError') errs++; }
+		 try { recv.apply(null, { length: 1e9 }); } catch (e) { if (e.name === 'RangeError') errs++; }
+		 var log = [];
+		 var getterRes = recv.apply(null, {
+		     get length() { log.push('len'); return 2; },
+		     get 0() { log.push('0'); return 'x'; },
+		     get 1() { log.push('1'); return 'y'; }
+		 });
+		 b.world.locked === false && b.def.id === 7 && r1 === 60 && p1.sum === 45 && p2.sum === 67
+		     && checkAll(1, 3, 2) && edgeOk && errs === 6 && getterRes === 'x,y' && log.join(',') === 'len,0,1';
+		 """;
+		Assertions.assertEquals(true, cx.eval(script));
+	}
+
+	@Test
+	public void testBox2DRelationalObjectsNumericThisAndInvokeDouble() {
+		JSContext cx = new JSContext();
+		String script = """
+		 var a = {}, c = {};
+		 var relOk = (a < c) === false && (a >= c) === true && ({ [Symbol.toPrimitive]: function() { return 'a'; } } < 'b');
+		 function Vec(x, y) { this.x = x; this.y = y; }
+		 Vec.prototype.len = function() { return Math.sqrt(this.x * this.x + this.y * this.y); };
+		 var v1 = new Vec(3, 4);
+		 var mathObj = { cross: function(p, q) { return p.x * q.y - p.y * q.x; } };
+		 var v2 = new Vec(1, 5);
+		 var crossPositive = false;
+		 for (var i = 0; i < 20; i++) {
+		     crossPositive = mathObj.cross(v1, v2) > 0;
+		 }
+		 relOk && v1.len() === 5 && crossPositive;
 		 """;
 		Assertions.assertEquals(true, cx.eval(script));
 	}

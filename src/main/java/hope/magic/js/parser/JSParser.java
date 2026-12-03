@@ -852,7 +852,12 @@ public class JSParser {
 				List<Node> args = new ArrayList<>();
 				if (!check(TokenType.RPAREN)) {
 					do {
-						args.add(parseExpression());
+						if (match(TokenType.ELLIPSIS)) {
+							Token el = previous();
+							args.add(new Node.SpreadExpr(parseExpression(), el.line, el.column));
+						} else {
+							args.add(parseExpression());
+						}
 					} while (match(TokenType.COMMA));
 				}
 				Token rparen = consume(TokenType.RPAREN, "Expected ')' after arguments");
@@ -877,7 +882,12 @@ public class JSParser {
 			if (match(TokenType.LPAREN)) {
 				if (!check(TokenType.RPAREN)) {
 					do {
-						args.add(parseExpression());
+						if (match(TokenType.ELLIPSIS)) {
+							Token el = previous();
+							args.add(new Node.SpreadExpr(parseExpression(), el.line, el.column));
+						} else {
+							args.add(parseExpression());
+						}
 					} while (match(TokenType.COMMA));
 				}
 				consume(TokenType.RPAREN, "Expected ')' after arguments");
@@ -1170,7 +1180,12 @@ public class JSParser {
 			if (!check(TokenType.RBRACKET)) {
 				do {
 					if (check(TokenType.RBRACKET)) break;
-					elements.add(parseExpression());
+					if (match(TokenType.ELLIPSIS)) {
+						Token el = previous();
+						elements.add(new Node.SpreadExpr(parseExpression(), el.line, el.column));
+					} else {
+						elements.add(parseExpression());
+					}
 				} while (match(TokenType.COMMA));
 			}
 			consume(TokenType.RBRACKET, "Expected ']' after array literal");
@@ -1568,6 +1583,8 @@ public class JSParser {
 				pattern.elements.add(new ArrayPattern.Element(id.name, null, null, false, false));
 			} else if (elem instanceof Node.AssignExpr assign && assign.target instanceof Node.IdentifierExpr id) {
 				pattern.elements.add(new ArrayPattern.Element(id.name, null, assign.value, false, false));
+			} else if (elem instanceof Node.SpreadExpr se && se.expr instanceof Node.IdentifierExpr id) {
+				pattern.elements.add(new ArrayPattern.Element(id.name, null, null, true, false));
 			} else if (elem instanceof Node.ArrayLiteralExpr nestedArr) {
 				pattern.elements.add(new ArrayPattern.Element(null, convertArrayLiteralToPattern(nestedArr), null, false, false));
 			} else if (elem instanceof Node.ObjectLiteralExpr nestedObj) {

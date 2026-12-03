@@ -693,6 +693,7 @@ public class JSCompiler {
 			return false;
 		}
 		if (node instanceof Node.CallExpr call) {
+			for (Node a : call.arguments) if (a instanceof Node.SpreadExpr) return false;
 			if (call.callee instanceof Node.MemberAccessExpr member
 			    && member.target instanceof Node.IdentifierExpr targetIdent
 			    && targetIdent.name.equals("Math")) {
@@ -1603,6 +1604,8 @@ public class JSCompiler {
 			action.accept(ternary.elseExpr);
 		} else if (node instanceof Node.ArrayLiteralExpr arr) {
 			for (Node el : arr.elements) action.accept(el);
+		} else if (node instanceof Node.SpreadExpr se) {
+			action.accept(se.expr);
 		} else if (node instanceof Node.ObjectLiteralExpr obj) {
 			for (Node.ObjectLiteralExpr.Entry e : obj.entries) {
 				if (e.isComputed()) action.accept(e.keyExpr());
@@ -2292,6 +2295,10 @@ public class JSCompiler {
 			compileObjectLiteral(objLit, ctx, needResult);
 		} else if (node instanceof ArrayLiteralExpr arrLit) {
 			compileArrayLiteral(arrLit, ctx, needResult);
+		} else if (node instanceof SpreadExpr se) {
+			compileNode(se.expr, ctx, true);
+			mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "spread", "(Ljava/lang/Object;)L" + IN_JSOps + "$SpreadArg;", false);
+			if (!needResult) mv.visitInsn(Opcodes.POP);
 		} else if (node instanceof RegExpLiteral regLit) {
 			compileRegExp(regLit, ctx, needResult);
 		} else if (node instanceof FunctionExpr funcExpr) {
@@ -4561,6 +4568,26 @@ public class JSCompiler {
 		return desc.toString();
 	}
 
+	private static boolean hasSpreadArg(List<Node> nodes) {
+		if (nodes == null) return false;
+		for (Node n : nodes) if (n instanceof Node.SpreadExpr) return true;
+		return false;
+	}
+
+	private static void compileFlattenedSpreadArgs(List<Node> args, CompileContext ctx) {
+		MethodVisitor mv = ctx.mv;
+		mv.visitVarInsn(Opcodes.ALOAD, 1); // cx
+		pushInt(mv, args.size());
+		mv.visitTypeInsn(Opcodes.ANEWARRAY, "java/lang/Object");
+		for (int i = 0; i < args.size(); i++) {
+			mv.visitInsn(Opcodes.DUP);
+			pushInt(mv, i);
+			compileNode(args.get(i), ctx, true);
+			mv.visitInsn(Opcodes.AASTORE);
+		}
+		mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "flattenSpreadArgs", "(L" + IN_JSContext + ";[Ljava/lang/Object;)[Ljava/lang/Object;", false);
+	}
+
 	private static void compileCall(Node.CallExpr call, CompileContext ctx, boolean needResult) {
 		MethodVisitor mv = ctx.mv;
 		if (isMathCall(call, ctx)) {
@@ -4570,6 +4597,38 @@ public class JSCompiler {
 			} else {
 				mv.visitInsn(Opcodes.POP2);
 			}
+			return;
+		}
+		if (hasSpreadArg(call.arguments)) {
+			if (call.callee instanceof Node.SuperExpr) {
+				mv.visitVarInsn(Opcodes.ALOAD, 1); // cx
+				compileIdentifier(new Node.IdentifierExpr("this", call.line, call.column), ctx);
+				compileFlattenedSpreadArgs(call.arguments, ctx);
+				mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSLinker, "callSuperConstructor",
+				 "(L" + IN_JSContext + ";Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;", false);
+			} else if (call.callee instanceof Node.IndexAccessExpr idx) {
+				compileNode(idx.target, ctx, true);
+				compileNode(idx.index, ctx, true);
+				compileFlattenedSpreadArgs(call.arguments, ctx);
+				mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSLinker, "invokeIndex",
+				 "(Ljava/lang/Object;Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;", false);
+			} else {
+				boolean isMember = (call.callee instanceof Node.MemberAccessExpr);
+				Node    target   = isMember ? ((Node.MemberAccessExpr) call.callee).target : call.callee;
+				String  name     = isMember ? ((Node.MemberAccessExpr) call.callee).property : "$invoke$";
+				if (target instanceof Node.SuperExpr) {
+					compileIdentifier(new Node.IdentifierExpr("this", call.line, call.column), ctx);
+					compileFlattenedSpreadArgs(call.arguments, ctx);
+					mv.visitLdcInsn("__magic_super_" + name);
+				} else {
+					compileNode(target, ctx, true);
+					compileFlattenedSpreadArgs(call.arguments, ctx);
+					mv.visitLdcInsn(name);
+				}
+				mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSLinker, "invokeGeneric",
+				 "(Ljava/lang/Object;[Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;", false);
+			}
+			if (!needResult) mv.visitInsn(Opcodes.POP);
 			return;
 		}
 		if (call.callee instanceof Node.SuperExpr) {
@@ -4682,6 +4741,13 @@ public class JSCompiler {
 	private static void compileNew(Node.NewExpr newExpr, CompileContext ctx, boolean needResult) {
 		MethodVisitor mv = ctx.mv;
 		compileNode(newExpr.constructor, ctx, true);
+		if (hasSpreadArg(newExpr.arguments)) {
+			compileFlattenedSpreadArgs(newExpr.arguments, ctx);
+			mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSLinker, "newGeneric",
+			 "(Ljava/lang/Object;[Ljava/lang/Object;)Ljava/lang/Object;", false);
+			if (!needResult) mv.visitInsn(Opcodes.POP);
+			return;
+		}
 		String desc = compileArgsAndGetDesc(newExpr.arguments, ctx);
 		mv.visitInvokeDynamicInsn("new", desc, BSM_NEW);
 		if (!needResult) mv.visitInsn(Opcodes.POP);
@@ -4837,6 +4903,21 @@ public class JSCompiler {
 			mv.visitTypeInsn(Opcodes.NEW, IN_JSArray);
 			mv.visitInsn(Opcodes.DUP);
 			mv.visitMethodInsn(Opcodes.INVOKESPECIAL, IN_JSArray, "<init>", "()V", false);
+			if (!needResult) mv.visitInsn(Opcodes.POP);
+			return;
+		}
+
+		if (hasSpreadArg(arrLit.elements)) {
+			mv.visitVarInsn(Opcodes.ALOAD, 1); // cx
+			pushInt(mv, size);
+			mv.visitTypeInsn(Opcodes.ANEWARRAY, "java/lang/Object");
+			for (int i = 0; i < size; i++) {
+				mv.visitInsn(Opcodes.DUP);
+				pushInt(mv, i);
+				compileNode(arrLit.elements.get(i), ctx, true);
+				mv.visitInsn(Opcodes.AASTORE);
+			}
+			mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "buildSpreadArray", "(L" + IN_JSContext + ";[Ljava/lang/Object;)L" + IN_JSArray + ";", false);
 			if (!needResult) mv.visitInsn(Opcodes.POP);
 			return;
 		}
@@ -5368,6 +5449,7 @@ public class JSCompiler {
 		if (node instanceof Node.TernaryExpr ter) {
 			return usesArguments(ter.condition) || usesArguments(ter.thenExpr) || usesArguments(ter.elseExpr);
 		}
+		if (node instanceof Node.SpreadExpr se) return usesArguments(se.expr);
 		if (node instanceof Node.ArrayLiteralExpr arr) {
 			for (Node elem : arr.elements) if (usesArguments(elem)) return true;
 			return false;
@@ -5878,6 +5960,7 @@ public class JSCompiler {
 		CompileContext primCtx      = createCompileContext(primMv, funcClassName, fakeProgPrim, functionName, true);
 		primCtx.isFunction = true;
 		primCtx.paramNames.addAll(params);
+		primCtx.locals.put("this", new LocalVar(2, VarType.OBJECT));
 		if (selfExprName != null) {
 			primCtx.selfRefName = selfExprName;
 			primCtx.locals.put(selfExprName, new LocalVar(0, VarType.OBJECT));
@@ -7781,6 +7864,9 @@ public class JSCompiler {
 		}
 		if (node instanceof Node.TernaryExpr te) {
 			return new Node.TernaryExpr(rewriteNode(te.condition, scope, idGen), rewriteNode(te.thenExpr, scope, idGen), rewriteNode(te.elseExpr, scope, idGen), te.line, te.column);
+		}
+		if (node instanceof Node.SpreadExpr se) {
+			return new Node.SpreadExpr(rewriteNode(se.expr, scope, idGen), se.line, se.column);
 		}
 		if (node instanceof Node.ArrayLiteralExpr al) {
 			List<Node> newElems = new ArrayList<>(al.elements.size());
