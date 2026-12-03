@@ -1119,6 +1119,31 @@ public class BugVerificationTest {
 		Assertions.assertEquals(false, cx.eval("new Date(1000) == 1000;"));
 		Assertions.assertEquals(true, cx.eval("var d = new Date(0); ('' + d) === d.toString();"));
 	}
+
+	@Test
+	public void testApplyAndReflectConstructArrayLike() {
+		JSContext cx = new JSContext();
+		String script = """
+		 function Body() {
+		     Body.init.apply(this, arguments);
+		     this.constructor === Body && this.protoInit.apply(this, arguments);
+		 }
+		 Body.init = function() { this.world = null; };
+		 Body.prototype.protoInit = function(def, world) {
+		     this.def = def;
+		     this.world = world;
+		 };
+		 var b = new Body({ id: 7 }, { locked: false });
+		 function sum3(a, b, c) { return a + b + c; }
+		 var r1 = sum3.apply(null, { length: 3, 0: 10, 1: 20, 2: 30 });
+		 function Pair(x, y) { this.sum = x * 10 + y; }
+		 var p1 = Reflect.construct(Pair, { length: 2, 0: 4, 1: 5 });
+		 function wrap() { return Reflect.construct(Pair, arguments); }
+		 var p2 = wrap(6, 7);
+		 b.world.locked === false && b.def.id === 7 && r1 === 60 && p1.sum === 45 && p2.sum === 67;
+		 """;
+		Assertions.assertEquals(true, cx.eval(script));
+	}
 }
 
 

@@ -3309,6 +3309,33 @@ public class JSContext {
 		public static final JSObject PROXY = new ProxyConstructor();
 	}
 
+	/** ECMA-262 §7.3.19 CreateListFromArrayLike: supports JSArray, Object[], JSArguments, and arbitrary array-like JSObjects. */
+	private static Object[] createListFromArrayLike(Object argArray, boolean allowNullOrUndefined) {
+		if (allowNullOrUndefined && (argArray == null || argArray == JSUndefined.INSTANCE)) {
+			return JSFunction.EMPTY_ARGS;
+		}
+		if (argArray instanceof JSArray arr) {
+			return arr.toArray();
+		}
+		if (argArray instanceof Object[] oa) {
+			return oa;
+		}
+		if (argArray instanceof JSObject jo) {
+			double rawLen = JSOps.toDouble(jo.get("length"));
+			if (Double.isNaN(rawLen) || rawLen <= 0) {
+				return JSFunction.EMPTY_ARGS;
+			}
+			long capped = (long) Math.min(rawLen, 0x1_000_000L);
+			int  len    = (int) capped;
+			Object[] out = new Object[len];
+			for (int i = 0; i < len; i++) {
+				out[i] = jo.get(JSOps.fastIntToString(i));
+			}
+			return out;
+		}
+		throw makeTypeError("CreateListFromArrayLike called on non-object");
+	}
+
 	public static class LazyReflect {
 		public static final JSObject REFLECT = createReflect();
 
@@ -3324,14 +3351,7 @@ public class JSContext {
 				if (newTarget instanceof JSBuiltinMethod || !(newTarget instanceof JSFunction)) {
 					throw makeTypeError("newTarget is not a constructor");
 				}
-				Object[] constructArgs;
-				if (args[1] instanceof JSArray arr) {
-					constructArgs = arr.toArray();
-				} else if (args[1] instanceof Object[] oa) {
-					constructArgs = oa;
-				} else {
-					constructArgs = JSFunction.EMPTY_ARGS;
-				}
+				Object[] constructArgs = createListFromArrayLike(args[1], false);
 				try {
 					return JSLinker.newGeneric(target, constructArgs, newTarget);
 				} catch (Throwable t) {
@@ -4088,18 +4108,9 @@ public class JSContext {
 					throw new RuntimeException("TypeError: Function.prototype.apply called on non-function");
 				}
 				Object   newThis = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
-				Object[] newArgs;
-				if (args.length > 1 && args[1] != null && args[1] != JSUndefined.INSTANCE) {
-					if (args[1] instanceof JSArray arr) {
-						newArgs = arr.toArray();
-					} else if (args[1] instanceof Object[] oa) {
-						newArgs = oa;
-					} else {
-						newArgs = JSFunction.EMPTY_ARGS;
-					}
-				} else {
-					newArgs = JSFunction.EMPTY_ARGS;
-				}
+				Object[] newArgs = (args.length > 1)
+				 ? createListFromArrayLike(args[1], true)
+				 : JSFunction.EMPTY_ARGS;
 				return fn.call(cx, newThis, newArgs);
 			}));
 			proto.put("bind", makeMethod("bind", 1, (cx, thisObj, args) -> {
