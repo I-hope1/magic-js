@@ -980,7 +980,8 @@ public class JSOps {
 	public static Object toPrimitive(Object val, String hint) {
 		if (!(val instanceof JSObject jo)) return val;
 		boolean preferString = "string".equals(hint);
-		if (jo instanceof JSContext.JSDate && !preferString) {
+		if (jo instanceof JSContext.JSDate && (hint == null || "default".equals(hint))) {
+			// ECMA-262 Date.prototype[@@toPrimitive]: "default" acts like "string", but "number" must invoke valueOf().
 			preferString = true;
 		}
 

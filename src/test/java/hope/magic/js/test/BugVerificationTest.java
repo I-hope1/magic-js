@@ -1107,6 +1107,18 @@ public class BugVerificationTest {
 			JSCompiler.CLASS_DUMP_HOOK = null;
 		}
 	}
+
+	@Test
+	public void testDateToNumberAndArithmetic() {
+		JSContext cx = new JSContext();
+		Assertions.assertEquals(750.0, ((Number) cx.eval("new Date(1000) - new Date(250);")).doubleValue(), 1e-9);
+		Assertions.assertEquals(42.0, ((Number) cx.eval("var s = new Date(5000); var e = new Date(5042); e - s;")).doubleValue(), 1e-9);
+		Assertions.assertEquals(1234.0, ((Number) cx.eval("+new Date(1234);")).doubleValue(), 1e-9);
+		Assertions.assertEquals(1234.0, ((Number) cx.eval("Number(new Date(1234));")).doubleValue(), 1e-9);
+		Assertions.assertEquals(true, cx.eval("new Date(1000) < new Date(2000);"));
+		Assertions.assertEquals(false, cx.eval("new Date(1000) == 1000;"));
+		Assertions.assertEquals(true, cx.eval("var d = new Date(0); ('' + d) === d.toString();"));
+	}
 }
 
 
