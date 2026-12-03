@@ -9,6 +9,7 @@ import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.reflect.Method;
 import java.util.*;
+import java.util.concurrent.atomic.LongAdder;
 
 import static hope.magic.js.runtime.JSLinker.MH_IS_EXACT_SHAPE;
 import static hope.magic.js.runtime.SlotMH.*;
@@ -26,6 +27,32 @@ public final class JSPolyGuards {
 	private static final MethodHandle MH_IS_MATCH_PROP_INLINE;
 	private static final MethodHandle MH_IS_MATCH_PROP_AND_BASE_TYPE_INLINE;
 	private static final MethodHandle MH_IS_MATCH_PROP_AND_BASE_TYPE;
+	private static final LongAdder CENSUS_ADAPTIVE_UNDER64    = ChainedCallSite.CENSUS ? new LongAdder() : null;
+	private static final LongAdder CENSUS_ADAPTIVE_OVER64_MEGA = ChainedCallSite.CENSUS ? new LongAdder() : null;
+	private static final LongAdder CENSUS_POLY_GET_MISS        = ChainedCallSite.CENSUS ? new LongAdder() : null;
+	private static final LongAdder CENSUS_POLY_SET_MISS        = ChainedCallSite.CENSUS ? new LongAdder() : null;
+	private static final LongAdder CENSUS_SWITCH_GET_MISS      = ChainedCallSite.CENSUS ? new LongAdder() : null;
+	private static final LongAdder CENSUS_SWITCH_SET_MISS      = ChainedCallSite.CENSUS ? new LongAdder() : null;
+	private static final LongAdder CENSUS_SWITCH_INVOKE_MISS   = ChainedCallSite.CENSUS ? new LongAdder() : null;
+	private static final MethodHandle MH_COUNT_SWITCH_GET_MISS;
+	private static final MethodHandle MH_COUNT_SWITCH_SET_MISS;
+	private static final MethodHandle MH_COUNT_SWITCH_INVOKE_MISS;
+
+	public static void countSwitchGetMiss()    { if (CENSUS_SWITCH_GET_MISS != null) CENSUS_SWITCH_GET_MISS.increment(); }
+	public static void countSwitchSetMiss()    { if (CENSUS_SWITCH_SET_MISS != null) CENSUS_SWITCH_SET_MISS.increment(); }
+	public static void countSwitchInvokeMiss() { if (CENSUS_SWITCH_INVOKE_MISS != null) CENSUS_SWITCH_INVOKE_MISS.increment(); }
+
+	public static String formatCensusCounters() {
+		if (!ChainedCallSite.CENSUS) return "{}";
+		return String.format("{adaptiveUnder64=%d, adaptiveOver64Mega=%d, polyGetMiss=%d, polySetMiss=%d, switchGetMiss=%d, switchSetMiss=%d, switchInvokeMiss=%d}",
+		 CENSUS_ADAPTIVE_UNDER64.sum(), CENSUS_ADAPTIVE_OVER64_MEGA.sum(),
+		 CENSUS_POLY_GET_MISS.sum(), CENSUS_POLY_SET_MISS.sum(),
+		 CENSUS_SWITCH_GET_MISS.sum(), CENSUS_SWITCH_SET_MISS.sum(), CENSUS_SWITCH_INVOKE_MISS.sum());
+	}
+
+	private static MethodHandle wrapSwitchCensus(MethodHandle fallback, MethodHandle counter) {
+		return (ChainedCallSite.CENSUS && counter != null) ? MethodHandles.foldArguments(fallback, counter) : fallback;
+	}
 
 	static {
 		boolean ok = false;
@@ -52,6 +79,15 @@ public final class JSPolyGuards {
 			 "isMatchPropAndBaseTypeAt",
 			 MethodType.methodType(boolean.class, int.class, int.class, byte.class, Object.class)
 			);
+			if (ChainedCallSite.CENSUS) {
+				MH_COUNT_SWITCH_GET_MISS = LOOKUP.findStatic(JSPolyGuards.class, "countSwitchGetMiss", MethodType.methodType(void.class));
+				MH_COUNT_SWITCH_SET_MISS = LOOKUP.findStatic(JSPolyGuards.class, "countSwitchSetMiss", MethodType.methodType(void.class));
+				MH_COUNT_SWITCH_INVOKE_MISS = LOOKUP.findStatic(JSPolyGuards.class, "countSwitchInvokeMiss", MethodType.methodType(void.class));
+			} else {
+				MH_COUNT_SWITCH_GET_MISS = null;
+				MH_COUNT_SWITCH_SET_MISS = null;
+				MH_COUNT_SWITCH_INVOKE_MISS = null;
+			}
 		} catch (Throwable t) {
 			throw new ExceptionInInitializerError(t);
 		}
@@ -74,6 +110,7 @@ public final class JSPolyGuards {
 	 * 构建异槽多态扁平 Switch 守卫（Object getter 版）。
 	 */
 	public static MethodHandle buildFlatPolySwitchObject(PolySnapshot snap, MethodHandle fallback) {
+		if (ChainedCallSite.CENSUS) fallback = wrapSwitchCensus(fallback, MH_COUNT_SWITCH_GET_MISS);
 		JSShape[] shapes = snap.shapes();
 		int       n      = shapes.length;
 		if (n == 0) return fallback;
@@ -147,6 +184,7 @@ public final class JSPolyGuards {
 
 	/** 构建异槽多态扁平 Switch 守卫（double getter 版）。签名 {@code (Object) -> double}。 */
 	public static MethodHandle buildFlatPolySwitchDouble(PolySnapshot snap, MethodHandle fallback) {
+		if (ChainedCallSite.CENSUS) fallback = wrapSwitchCensus(fallback, MH_COUNT_SWITCH_GET_MISS);
 		JSShape[] shapes = snap.shapes();
 		int       n      = shapes.length;
 		if (n == 0) return fallback;
@@ -219,6 +257,7 @@ public final class JSPolyGuards {
 
 	/** 构建异槽多态扁平 Switch 守卫（int getter 版）。签名 {@code (Object) -> int}。 */
 	public static MethodHandle buildFlatPolySwitchInt(PolySnapshot snap, MethodHandle fallback) {
+		if (ChainedCallSite.CENSUS) fallback = wrapSwitchCensus(fallback, MH_COUNT_SWITCH_GET_MISS);
 		JSShape[] shapes = snap.shapes();
 		int       n      = shapes.length;
 		if (n == 0) return fallback;
@@ -283,6 +322,7 @@ public final class JSPolyGuards {
 
 	/** 构建异槽多态扁平 Switch 守卫（long getter 版）。签名 {@code (Object) -> long}。 */
 	public static MethodHandle buildFlatPolySwitchLong(PolySnapshot snap, MethodHandle fallback) {
+		if (ChainedCallSite.CENSUS) fallback = wrapSwitchCensus(fallback, MH_COUNT_SWITCH_GET_MISS);
 		JSShape[] shapes = snap.shapes();
 		int       n      = shapes.length;
 		if (n == 0) return fallback;
@@ -445,6 +485,7 @@ public final class JSPolyGuards {
 
 	/** 构建异槽多态扁平 Switch 守卫（Object setter 版）。签名 {@code (Object, Object) -> void}。 */
 	public static MethodHandle buildFlatPolySwitchSetterObject(PolySnapshot snap, MethodHandle fallback) {
+		if (ChainedCallSite.CENSUS) fallback = wrapSwitchCensus(fallback, MH_COUNT_SWITCH_SET_MISS);
 		JSShape[] shapes  = snap.shapes();
 		int[]     offsets = snap.offsets();
 		byte[]    types   = snap.types();
@@ -496,6 +537,7 @@ public final class JSPolyGuards {
 
 	/** 构建异槽多态扁平 Switch 守卫（double setter 版）。签名 {@code (Object, double) -> void}。 */
 	public static MethodHandle buildFlatPolySwitchSetterDouble(PolySnapshot snap, MethodHandle fallback) {
+		if (ChainedCallSite.CENSUS) fallback = wrapSwitchCensus(fallback, MH_COUNT_SWITCH_SET_MISS);
 		JSShape[] shapes  = snap.shapes();
 		int[]     offsets = snap.offsets();
 		int       n       = shapes.length;
@@ -571,6 +613,7 @@ public final class JSPolyGuards {
 	 */
 	public static MethodHandle buildFlatPolyInvoke(JSShape[] shapes, MethodHandle[] entryTargets, int n,
 	                                               MethodHandle fallback) {
+		if (ChainedCallSite.CENSUS) fallback = wrapSwitchCensus(fallback, MH_COUNT_SWITCH_INVOKE_MISS);
 		if (n <= 0) return fallback;
 		MethodType siteType = fallback.type();
 		if (SUPPORTS_TABLE_SWITCH) {
@@ -624,6 +667,7 @@ public final class JSPolyGuards {
 				if (s == shapes[i]) return jsObj.getSlot(offsets[i]);
 			}
 		}
+		if (ChainedCallSite.CENSUS) CENSUS_POLY_GET_MISS.increment();
 		return fallback.invoke(target);
 	}
 
@@ -635,6 +679,7 @@ public final class JSPolyGuards {
 				if (s == shapes[i]) return jsObj.getDoubleSlot(offsets[i]);
 			}
 		}
+		if (ChainedCallSite.CENSUS) CENSUS_POLY_GET_MISS.increment();
 		return (double) fallback.invoke(target);
 	}
 
@@ -649,6 +694,7 @@ public final class JSPolyGuards {
 				}
 			}
 		}
+		if (ChainedCallSite.CENSUS) CENSUS_POLY_GET_MISS.increment();
 		return (int) fallback.invoke(target);
 	}
 
@@ -660,6 +706,7 @@ public final class JSPolyGuards {
 				if (s == shapes[i]) return JSOps.toLong(jsObj.getSlot(offsets[i]));
 			}
 		}
+		if (ChainedCallSite.CENSUS) CENSUS_POLY_GET_MISS.increment();
 		return (long) fallback.invoke(target);
 	}
 
@@ -717,6 +764,7 @@ public final class JSPolyGuards {
 				}
 			}
 		}
+		if (ChainedCallSite.CENSUS) CENSUS_POLY_SET_MISS.increment();
 		fallback.invoke(target, value);
 	}
 
@@ -731,6 +779,7 @@ public final class JSPolyGuards {
 				}
 			}
 		}
+		if (ChainedCallSite.CENSUS) CENSUS_POLY_SET_MISS.increment();
 		fallback.invoke(target, value);
 	}
 
@@ -878,6 +927,13 @@ public final class JSPolyGuards {
 	}
 
 	public static MethodHandle getAdaptiveFallback(ChainedCallSite site) {
+		if (ChainedCallSite.CENSUS) {
+			if (site.getPolyCount() < 64 && site.getInitialFallback() != null) {
+				CENSUS_ADAPTIVE_UNDER64.increment();
+			} else {
+				CENSUS_ADAPTIVE_OVER64_MEGA.increment();
+			}
+		}
 		return (site.getPolyCount() < 64 && site.getInitialFallback() != null)
 		 ? site.getInitialFallback()
 		 : (site.getMegamorphicTarget() != null ? site.getMegamorphicTarget() : site.getTarget());

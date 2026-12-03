@@ -274,6 +274,7 @@ public class JSLinker {
 	) {
 		String          sym  = SymbolTable.symbol(propName);
 		ChainedCallSite site = new ChainedCallSite(type, null);
+		if (ChainedCallSite.CENSUS) site.setCensusTag("getProp", sym);
 		site.setPropId(SymbolTable.id(sym));
 		MethodHandle megamorphic = MethodHandles.insertArguments(PropMH.GET_MEGAMORPHIC, 2, sym).bindTo(site);
 		site.setMegamorphicTarget(megamorphic);
@@ -292,6 +293,7 @@ public class JSLinker {
 	) {
 		String          sym  = SymbolTable.symbol(propName);
 		ChainedCallSite site = new ChainedCallSite(type, null);
+		if (ChainedCallSite.CENSUS) site.setCensusTag("getPropInt", sym);
 		site.setPropId(SymbolTable.id(sym));
 		MethodHandle megamorphic = MethodHandles.insertArguments(PropMH.GET_INT_MEGAMORPHIC, 2, sym).bindTo(site);
 		site.setMegamorphicTarget(megamorphic);
@@ -310,6 +312,7 @@ public class JSLinker {
 	) {
 		String          sym  = SymbolTable.symbol(propName);
 		ChainedCallSite site = new ChainedCallSite(type, null);
+		if (ChainedCallSite.CENSUS) site.setCensusTag("getPropDouble", sym);
 		site.setPropId(SymbolTable.id(sym));
 		MethodHandle megamorphic = MethodHandles.insertArguments(PropMH.GET_DOUBLE_MEGAMORPHIC, 2, sym).bindTo(site);
 		site.setMegamorphicTarget(megamorphic);
@@ -328,6 +331,7 @@ public class JSLinker {
 	) {
 		String          sym  = SymbolTable.symbol(propName);
 		ChainedCallSite site = new ChainedCallSite(type, null);
+		if (ChainedCallSite.CENSUS) site.setCensusTag("getPropLong", sym);
 		site.setPropId(SymbolTable.id(sym));
 		MethodHandle megamorphic = MethodHandles.insertArguments(PropMH.GET_LONG_MEGAMORPHIC, 2, sym).bindTo(site);
 		site.setMegamorphicTarget(megamorphic);
@@ -346,6 +350,7 @@ public class JSLinker {
 	) {
 		String          sym  = SymbolTable.symbol(propName);
 		ChainedCallSite site = new ChainedCallSite(type, null);
+		if (ChainedCallSite.CENSUS) site.setCensusTag("setProp", sym);
 		site.setPropId(SymbolTable.id(sym));
 		MethodHandle megamorphic = MethodHandles.insertArguments(PropMH.SET_MEGAMORPHIC, 3, sym).bindTo(site);
 		site.setMegamorphicTarget(megamorphic);
@@ -364,6 +369,7 @@ public class JSLinker {
 	) {
 		String          sym  = SymbolTable.symbol(propName);
 		ChainedCallSite site = new ChainedCallSite(type, null);
+		if (ChainedCallSite.CENSUS) site.setCensusTag("setPropDouble", sym);
 		site.setPropId(SymbolTable.id(sym));
 		MethodHandle megamorphic = MethodHandles.insertArguments(PropMH.SET_DOUBLE_MEGAMORPHIC, 3, sym).bindTo(site);
 		site.setMegamorphicTarget(megamorphic);
@@ -383,6 +389,7 @@ public class JSLinker {
 		MethodHandle megamorphic = MethodHandles.insertArguments(InvokeMH.INVOKE_GENERIC, 2, methodName)
 		 .asCollector(1, Object[].class, type.parameterCount() - 1);
 		ChainedCallSite site = new ChainedCallSite(type, megamorphic);
+		if (ChainedCallSite.CENSUS) site.setCensusTag("invoke", methodName);
 		MethodHandle fallback = MethodHandles.insertArguments(InvokeMH.INVOKE_FALLBACK, 3, methodName)
 		 .bindTo(site).asCollector(1, Object[].class, type.parameterCount() - 1);
 		MethodHandle fbTyped = fallback.asType(type);
@@ -399,6 +406,7 @@ public class JSLinker {
 		MethodHandle megamorphic = MethodHandles.insertArguments(InvokeMH.INVOKE_DOUBLE_GENERIC, 2, methodName)
 		 .asCollector(1, Object[].class, type.parameterCount() - 1);
 		ChainedCallSite site = new ChainedCallSite(type, megamorphic);
+		if (ChainedCallSite.CENSUS) site.setCensusTag("invokeDouble", methodName);
 		MethodHandle fallback = MethodHandles.insertArguments(InvokeMH.INVOKE_DOUBLE_FALLBACK, 3, methodName)
 		 .bindTo(site).asCollector(1, Object[].class, type.parameterCount() - 1);
 		MethodHandle fbTyped = fallback.asType(type);
@@ -414,6 +422,7 @@ public class JSLinker {
 	) {
 		MethodHandle    megamorphic = InvokeMH.NEW_GENERIC.asCollector(1, Object[].class, type.parameterCount() - 1);
 		ChainedCallSite site        = new ChainedCallSite(type, megamorphic);
+		if (ChainedCallSite.CENSUS) site.setCensusTag("new", "new");
 		MethodHandle fallback = InvokeMH.NEW_FALLBACK.bindTo(site)
 		 .asCollector(1, Object[].class, type.parameterCount() - 1);
 		MethodHandle fbTyped = fallback.asType(type);
@@ -462,6 +471,7 @@ public class JSLinker {
 		int             propId  = SymbolTable.id(sym);
 		boolean         strict  = strictFlag != 0;
 		ChainedCallSite site    = new ChainedCallSite(type, null);
+		if (ChainedCallSite.CENSUS) site.setCensusTag("propEq", sym);
 		MethodHandle    mega    = MethodHandles.insertArguments(UnboxedICMH.EQ_PROP_GENERIC, 0, sym, strict).asType(type);
 		site.setMegamorphicTarget(mega);
 		MethodHandle fallback = MethodHandles.insertArguments(UnboxedICMH.EQ_PROP_FALLBACK, 1, propId, sym, strict).bindTo(site).asType(type);
@@ -481,6 +491,7 @@ public class JSLinker {
 		int             propId  = SymbolTable.id(sym);
 		boolean         strict  = strictFlag != 0;
 		ChainedCallSite site    = new ChainedCallSite(type, null);
+		if (ChainedCallSite.CENSUS) site.setCensusTag("propEqDouble", sym);
 		MethodHandle    mega    = MethodHandles.insertArguments(UnboxedICMH.EQ_PROP_DOUBLE_GENERIC, 0, sym, strict).asType(type);
 		site.setMegamorphicTarget(mega);
 		MethodHandle fallback = MethodHandles.insertArguments(UnboxedICMH.EQ_PROP_DOUBLE_FALLBACK, 1, propId, sym, strict).bindTo(site).asType(type);
@@ -539,6 +550,7 @@ public class JSLinker {
 		String          sym     = SymbolTable.symbol(propName);
 		int             propId  = SymbolTable.id(sym);
 		ChainedCallSite site    = new ChainedCallSite(type, null);
+		if (ChainedCallSite.CENSUS) site.setCensusTag("getIndexProp", sym);
 		MethodHandle    mega    = MethodHandles.insertArguments(UnboxedICMH.GET_INDEX_PROP_GENERIC, 0, sym).asType(type);
 		site.setMegamorphicTarget(mega);
 		MethodHandle fallback = MethodHandles.insertArguments(UnboxedICMH.GET_INDEX_PROP_FALLBACK, 1, propId, sym).bindTo(site).asType(type);
@@ -557,6 +569,7 @@ public class JSLinker {
 		int             propId  = SymbolTable.id(sym);
 		boolean         intIdx  = type.parameterType(1) == int.class;
 		ChainedCallSite site    = new ChainedCallSite(type, null);
+		if (ChainedCallSite.CENSUS) site.setCensusTag("setIndexFromProp", sym);
 		MethodHandle    megaMH  = intIdx ? UnboxedICMH.SET_INDEX_INT_FROM_PROP_GENERIC : UnboxedICMH.SET_INDEX_FROM_PROP_GENERIC;
 		MethodHandle    fbMH    = intIdx ? UnboxedICMH.SET_INDEX_INT_FROM_PROP_FALLBACK : UnboxedICMH.SET_INDEX_FROM_PROP_FALLBACK;
 		MethodHandle    mega    = MethodHandles.insertArguments(megaMH, 0, sym).asType(type);

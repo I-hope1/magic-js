@@ -48,6 +48,38 @@ public class ChainedCallSite extends MutableCallSite {
 	public static final LongAdder STATS_HITS   = new LongAdder();
 	public static final LongAdder STATS_MISSES = new LongAdder();
 
+	public static final boolean CENSUS = Boolean.getBoolean("magic.js.ic.census");
+	private static final java.util.concurrent.ConcurrentLinkedQueue<WeakReference<ChainedCallSite>> CENSUS_SITES =
+	 CENSUS ? new java.util.concurrent.ConcurrentLinkedQueue<>() : null;
+
+	static {
+		if (CENSUS) {
+			Runtime.getRuntime().addShutdownHook(new Thread(ChainedCallSite::dumpCensus, "magic-ic-census"));
+		}
+	}
+
+	private String censusKind;
+	private String censusName;
+
+	public void setCensusTag(String kind, String name) {
+		if (CENSUS) {
+			this.censusKind = kind;
+			this.censusName = name;
+		}
+	}
+
+	public synchronized int getPolyInvokeCount() {
+		return polyInvokeCount;
+	}
+
+	public synchronized long[] getRecordedEntriesCopy() {
+		return Arrays.copyOf(recordedEntries, polyCount);
+	}
+
+	public synchronized JSShape[] getPolyInvokeShapesCopy() {
+		return (polyInvokeShapes != null) ? Arrays.copyOf(polyInvokeShapes, polyInvokeCount) : new JSShape[0];
+	}
+
 	/** 极速 32 位黄金比例散列：单条 imul + 单条 shr 汇编指令 */
 	public static int cacheIndex(int shapeId) {
 		return (shapeId * PHI_32) >>> CACHE_SHIFT;
@@ -75,6 +107,9 @@ public class ChainedCallSite extends MutableCallSite {
 	public ChainedCallSite(MethodType type, MethodHandle megamorphicTarget) {
 		super(type);
 		this.megamorphicTarget = megamorphicTarget;
+		if (CENSUS) {
+			CENSUS_SITES.add(new WeakReference<>(this));
+		}
 	}
 
 	public void setMegamorphicTarget(MethodHandle target) {
@@ -529,5 +564,103 @@ public class ChainedCallSite extends MutableCallSite {
 	 */
 	public synchronized void installFlatPolyGuard(MethodHandle flatSwitch) {
 		if (!megamorphic) setTarget(flatSwitch.asType(type()));
+	}
+
+	private static String censusTypeName(byte t) {
+		return switch (t & JSShape.TYPE_MASK) {
+			case JSShape.TYPE_DOUBLE -> "D";
+			case JSShape.TYPE_INT -> "I";
+			case JSShape.TYPE_OBJECT -> "O";
+			default -> String.valueOf(t);
+		};
+	}
+
+	public static void dumpCensus() {
+		if (!CENSUS || CENSUS_SITES == null) return;
+		List<ChainedCallSite> alive = new ArrayList<>();
+		for (WeakReference<ChainedCallSite> ref : CENSUS_SITES) {
+			ChainedCallSite s = ref.get();
+			if (s != null) alive.add(s);
+		}
+		Map<String, int[]> byKind = new TreeMap<>();
+		Map<Integer, Integer> relinkHist = new TreeMap<>();
+		List<String> notable = new ArrayList<>();
+		int[] total = new int[5]; // [unlinked, mono, offsetEqPoly, flatPoly, mega]
+
+		for (ChainedCallSite s : alive) {
+			String kind = s.censusKind != null ? s.censusKind : "other";
+			int[] arr = byKind.computeIfAbsent(kind, k -> new int[6]); // +total at idx 5
+			arr[5]++;
+
+			boolean mega = s.isMegamorphic();
+			int depth = s.getChainDepth();
+			int pCount = s.getPolyCount();
+			int piCount = s.getPolyInvokeCount();
+			int relink = s.getRelinkCount();
+			boolean offEq = s.isOffsetEquivalent();
+			relinkHist.merge(relink, 1, Integer::sum);
+
+			int bucket;
+			String stateLabel;
+			if (mega) {
+				bucket = 4;
+				stateLabel = "mega";
+			} else if (depth >= 2 || pCount >= 2 || piCount >= 2) {
+				if ((kind.startsWith("getProp") || kind.startsWith("setProp")) && offEq && pCount >= 2) {
+					bucket = 2;
+					stateLabel = "offsetEqPoly";
+				} else {
+					bucket = 3;
+					stateLabel = "flatPoly";
+				}
+			} else if (depth == 1 || pCount == 1 || piCount == 1) {
+				bucket = 1;
+				stateLabel = "mono";
+			} else {
+				bucket = 0;
+				stateLabel = "unlinked";
+			}
+			total[bucket]++;
+			arr[bucket]++;
+
+			String name = s.censusName != null ? s.censusName : "";
+			boolean interestingName = name.equals("determinedBy") || name.equals("currentId") || name.equals("currentTcb") || name.equals("fn");
+			if (bucket >= 2 || relink > 0 || interestingName) {
+				long[] entries = s.getRecordedEntriesCopy();
+				JSShape[] piShapes = s.getPolyInvokeShapesCopy();
+				StringBuilder sb = new StringBuilder();
+				if (entries.length > 0) {
+					sb.append("shapes=[");
+					for (int i = 0; i < entries.length; i++) {
+						if (i > 0) sb.append(",");
+						sb.append(unpackShapeId(entries[i])).append(":").append(censusTypeName(unpackType(entries[i]))).append("@").append(unpackOffset(entries[i]));
+					}
+					sb.append("]");
+				} else if (piShapes.length > 0) {
+					sb.append("invokeShapes=[");
+					for (int i = 0; i < piShapes.length; i++) {
+						if (i > 0) sb.append(",");
+						sb.append(piShapes[i].id);
+					}
+					sb.append("]");
+				}
+				notable.add(String.format("  %-14s %-18s state=%-12s depth=%d poly=%d inv=%d offEq=%s relink=%d %s",
+				 kind, name, stateLabel, depth, pCount, piCount, offEq, relink, sb.toString()));
+			}
+		}
+
+		System.out.println("=== IC_CENSUS_BEGIN ===");
+		System.out.printf("TOTAL sites=%d unlinked=%d mono=%d offsetEqPoly=%d flatPoly=%d mega=%d%n",
+		 alive.size(), total[0], total[1], total[2], total[3], total[4]);
+		for (var e : byKind.entrySet()) {
+			int[] a = e.getValue();
+			System.out.printf("  kind=%-15s total=%4d unlinked=%4d mono=%4d offsetEqPoly=%3d flatPoly=%3d mega=%3d%n",
+			 e.getKey(), a[5], a[0], a[1], a[2], a[3], a[4]);
+		}
+		System.out.println("RELINK_HIST=" + relinkHist);
+		System.out.println("JSPOLYGUARDS=" + JSPolyGuards.formatCensusCounters());
+		System.out.println("NOTABLE_SITES (count=" + notable.size() + "):");
+		notable.stream().sorted().limit(80).forEach(System.out::println);
+		System.out.println("=== IC_CENSUS_END ===");
 	}
 }
