@@ -247,29 +247,34 @@ public class JSObjectPrototypeSwitchPointTest {
 	public void testProtectedSingletonMethodCallSiteSwitchPointAndDeopt() throws Throwable {
 		JSContext            cx     = new JSContext();
 		JSObject             math   = (JSObject) cx.eval("Math");
+		Object               origAbs = math.get("abs");
 		MethodHandles.Lookup lookup = MethodHandles.lookup();
 		MethodType           type   = MethodType.methodType(Object.class, Object.class, Object.class);
 
 		CallSite        callSite = JSLinker.bootstrapInvoke(lookup, "abs", type, "abs");
 		ChainedCallSite site     = (ChainedCallSite) callSite;
 
-		// 1. 首次调用受保护单例方法 Math.abs(-42)
-		Object res1 = site.dynamicInvoker().invokeExact((Object) math, (Object) (-42));
-		Assertions.assertEquals(42.0, ((Number) res1).doubleValue(), 0.0001);
-		Assertions.assertEquals(1, site.getChainDepth());
+		try {
+			// 1. 首次调用受保护单例方法 Math.abs(-42)
+			Object res1 = site.dynamicInvoker().invokeExact((Object) math, (Object) (-42));
+			Assertions.assertEquals(42.0, ((Number) res1).doubleValue(), 0.0001);
+			Assertions.assertEquals(1, site.getChainDepth());
 
-		SwitchPoint sp = math.getProtoSwitchPoint();
-		Assertions.assertNotNull(sp);
-		Assertions.assertFalse(sp.hasBeenInvalidated());
+			SwitchPoint sp = math.getProtoSwitchPoint();
+			Assertions.assertNotNull(sp);
+			Assertions.assertFalse(sp.hasBeenInvalidated());
 
-		// 2. 篡改单例方法 (Monkey patching Math.abs)
-		math.put("abs", (JSFunction) (ctx, thisObj, args) -> 999.0);
-		Assertions.assertTrue(sp.hasBeenInvalidated(), "SwitchPoint must be invalidated when Math is monkey-patched");
+			// 2. 篡改单例方法 (Monkey patching Math.abs)
+			math.put("abs", (JSFunction) (ctx, thisObj, args) -> 999.0);
+			Assertions.assertTrue(sp.hasBeenInvalidated(), "SwitchPoint must be invalidated when Math is monkey-patched");
 
-		// 3. 再次调用：触发 Deopt 并执行新方法
-		Object res2 = site.dynamicInvoker().invokeExact((Object) math, (Object) (-42));
-		Assertions.assertEquals(999.0, ((Number) res2).doubleValue(), 0.0001);
-		Assertions.assertEquals(1, site.getChainDepth(), "Site should self-heal and reset depth to 1");
+			// 3. 再次调用：触发 Deopt 并执行新方法
+			Object res2 = site.dynamicInvoker().invokeExact((Object) math, (Object) (-42));
+			Assertions.assertEquals(999.0, ((Number) res2).doubleValue(), 0.0001);
+			Assertions.assertEquals(1, site.getChainDepth(), "Site should self-heal and reset depth to 1");
+		} finally {
+			math.put("abs", origAbs);
+		}
 	}
 
 	@Test

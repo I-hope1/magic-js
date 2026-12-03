@@ -1297,6 +1297,278 @@ public class BugVerificationTest {
 		 """;
 		Assertions.assertEquals(true, cx.eval(script));
 	}
+
+	@Test
+	public void testBuiltinMathAndGlobalOverrideProtection() {
+		// BuiltinProtector shares static singletons across contexts; save and restore mutated members.
+		JSContext setupCx = new JSContext();
+		Object origSin = setupCx.eval("Math.sin");
+		Object origMax = setupCx.eval("Math.max");
+		Object origAbs = setupCx.eval("Math.abs");
+		Object origTan = setupCx.eval("Math.tan");
+		Object origIsArray = setupCx.eval("Array.isArray");
+		try {
+			// 1. Override Math.sin / Math.max AFTER warming up compiled functions (including double-specialized path)
+			JSContext cx1 = new JSContext();
+			String script1 = """
+			 function fSin(x) { return Math.sin(x); }
+			 function fMax(a, b) { return Math.max(a, b); }
+			 function fDoubleSpec(x) { return Math.sin(x) + 1.0; }
+			 var before = [fSin(0), fMax(2, 5), fDoubleSpec(0)];
+			 for (var i = 0; i < 200; i++) { fSin(0); fMax(2, 5); fDoubleSpec(0); }
+			 Math.sin = function(x) { return x + 100; };
+			 Math.max = function(a, b) { return a + b; };
+			 var after1 = [fSin(3), fMax(2, 5), fDoubleSpec(3)];
+			 function fAfter(x) { return Math.sin(x); }
+			 var after2 = fAfter(7);
+			 before[0] === 0 && before[1] === 5 && before[2] === 1
+			  && after1[0] === 103 && after1[1] === 7 && after1[2] === 104 && after2 === 107;
+			 """;
+			Assertions.assertEquals(true, cx1.eval(script1));
+
+			// 2. Object.defineProperty & delete on Math
+			JSContext cx2 = new JSContext();
+			String script2 = """
+			 function callAbs(x) { return Math.abs(x); }
+			 var a0 = callAbs(-5);
+			 Object.defineProperty(Math, "abs", { value: function(x) { return -999; }, writable: true, configurable: true });
+			 var a1 = callAbs(-5);
+			 var threw = false;
+			 try {
+			   delete Math.tan;
+			   Math.tan(0);
+			 } catch (e) {
+			   threw = true;
+			 }
+			 a0 === 5 && a1 === -999 && threw;
+			 """;
+			Assertions.assertEquals(true, cx2.eval(script2));
+
+			// 3. Reassign global Math and Array.isArray after warmup
+			JSContext cx3 = new JSContext();
+			String script3 = """
+			 function sq(x) { return Math.sqrt(x); }
+			 function isA(x) { return Array.isArray(x); }
+			 var preSq = sq(9);
+			 var preIsA = isA([1, 2]);
+			 Math = { sqrt: function(x) { return x * 10; } };
+			 Array.isArray = function(x) { return "OVERRIDDEN"; };
+			 preSq === 3 && preIsA === true && sq(4) === 40 && isA([1, 2]) === "OVERRIDDEN";
+			 """;
+			Assertions.assertEquals(true, cx3.eval(script3));
+		} finally {
+			JSContext restoreCx = new JSContext();
+			JSObject math = (JSObject) restoreCx.eval("Math");
+			math.put("sin", origSin);
+			math.put("max", origMax);
+			math.put("abs", origAbs);
+			math.put("tan", origTan);
+			JSObject arrCtor = (JSObject) restoreCx.eval("Array");
+			arrCtor.put("isArray", origIsArray);
+		}
+	}
+
+	@Test
+	public void testNewGenericPolyCtorsAndSetPrototypeOf() {
+		JSContext cx = new JSContext();
+		String script = """
+		 var ctors = [];
+		 for (var i = 0; i < 10; i++) {
+		   (function(tag) {
+		     function C(x, y) { this.x = x; this.y = y; }
+		     C.prototype.tag = function() { return tag * 100 + this.x + this.y; };
+		     ctors.push(C);
+		   })(i);
+		 }
+		 function make(Ctor, a, b) { return new Ctor(a, b); }
+		 var sum = 0;
+		 for (var i = 0; i < 100; i++) {
+		   var idx = i % 10;
+		   var obj = make(ctors[idx], 1, 2);
+		   sum += obj.tag();
+		 }
+		 // expected: 10 cycles * sum_{tag=0..9}(tag*100 + 3) = 10 * (4500 + 30) = 45300
+
+		 // Object.setPrototypeOf after instance creation and warmup (mono + mega)
+		 function P1() { this.v = 10; }
+		 P1.prototype.getV = function() { return this.v + 1; };
+		 var newProto = { getV: function() { return this.v + 200; } };
+		 var inst1 = new P1();
+		 var inst2 = new P1();
+		 function callGetV(o) { return o.getV(); }
+		 var pre = 0;
+		 for (var k = 0; k < 50; k++) pre += callGetV(inst1);
+		 Object.setPrototypeOf(inst1, newProto);
+		 var postChanged = callGetV(inst1);
+		 var postUnchanged = callGetV(inst2);
+
+		 sum === 45300 && pre === 550 && postChanged === 210 && postUnchanged === 11;
+		 """;
+		Assertions.assertEquals(true, cx.eval(script));
+	}
+
+	@Test
+	public void testPrototypeDeleteDefinePropertyAndAccessorConversion() {
+		JSContext cx = new JSContext();
+		String script = """
+		 var base = { m: function() { return this.v + 1000; } };
+		 var sub = Object.create(base);
+		 sub.m = function() { return this.v + 1; };
+		 var other1 = { v: 10, m: function() { return 1; } };
+		 var other2 = { v: 10, m: function() { return 2; } };
+		 var other3 = { v: 10, m: function() { return 3; } };
+		 var other4 = { v: 10, m: function() { return 4; } };
+		 var o = Object.create(sub);
+		 o.v = 5;
+		 function callM(x) { return x.m(); }
+		 // Warm through mono/flatPoly into mega
+		 for (var i = 0; i < 60; i++) {
+		   callM(o); callM(other1); callM(other2); callM(other3); callM(other4);
+		 }
+		 var v1 = callM(o); // 6
+		 delete sub.m;
+		 var v2 = callM(o); // 1005 (falls back to base)
+		 Object.defineProperty(sub, "m", {
+		   value: function() { return this.v + 70; },
+		   configurable: true,
+		   writable: true
+		 });
+		 var v3 = callM(o); // 75
+		 Object.defineProperty(sub, "m", {
+		   get: function() { return function() { return this.v + 80; }; },
+		   configurable: true
+		 });
+		 var v4 = callM(o); // 85
+		 v1 === 6 && v2 === 1005 && v3 === 75 && v4 === 85;
+		 """;
+		Assertions.assertEquals(true, cx.eval(script));
+	}
+
+	@Test
+	public void testProxyInPrototypeChainAndRevocable() {
+		JSContext cx = new JSContext();
+		String script = """
+		 var target = {
+		   m: function(delta) { return this.x + delta; },
+		   toString: function() { return "proxy:" + this.x; }
+		 };
+		 var traps = 0;
+		 var proxy = new Proxy(target, {
+		   get: function(t, k, r) {
+		     traps++;
+		     return t[k];
+		   }
+		 });
+		 var child = Object.create(proxy);
+		 child.x = 10;
+		 var d1 = { x: 1, m: function(d) { return d + 100; } };
+		 var d2 = { x: 2, m: function(d) { return d + 200; } };
+		 var d3 = { x: 3, m: function(d) { return d + 300; } };
+		 var d4 = { x: 4, m: function(d) { return d + 400; } };
+		 function invokeM(o, d) { return o.m(d); }
+		 function invokeToStr(o) { return o.toString(); }
+		 var mSum = 0;
+		 var tsOk = true;
+		 for (var i = 0; i < 120; i++) {
+		   invokeM(d1, 1); invokeM(d2, 1); invokeM(d3, 1); invokeM(d4, 1);
+		   mSum += invokeM(child, 5);
+		   if (invokeToStr(child) !== "proxy:10") tsOk = false;
+		 }
+		 var rev = Proxy.revocable({ m: function() { return 42; } }, {});
+		 var revChild = Object.create(rev.proxy);
+		 var beforeRev = revChild.m();
+		 rev.revoke();
+		 var threw = false;
+		 try {
+		   revChild.m();
+		 } catch (e) {
+		   threw = true;
+		 }
+		 mSum === 120 * 15 && traps >= 240 && tsOk && beforeRev === 42 && threw;
+		 """;
+		Assertions.assertEquals(true, cx.eval(script));
+	}
+
+	@Test
+	public void testMegaInvokeCacheOver32ShapesCollision() {
+		JSContext cx = new JSContext();
+		String script = """
+		 var objs = [];
+		 for (var i = 0; i < 48; i++) {
+		   (function(id) {
+		     function F(v) { this["p" + id] = v; }
+		     F.prototype.calc = function(d) { return this["p" + id] + id * 10 + d; };
+		     objs.push(new F(id));
+		   })(i);
+		 }
+		 function runSite(o, d) { return o.calc(d); }
+		 var total = 0;
+		 for (var r = 0; r < 200; r++) {
+		   for (var i = 0; i < 48; i++) {
+		     total += runSite(objs[i], 1);
+		   }
+		 }
+		 // per round: sum_{i=0..47}(11*i + 1) = 11 * 1128 + 48 = 12456
+		 total === 200 * 12456;
+		 """;
+		Assertions.assertEquals(true, cx.eval(script));
+	}
+
+	@Test
+	public void testConcurrentMultiThreadMegaInvoke() throws Exception {
+		JSContext cx = new JSContext();
+		cx.eval("""
+		 var mtObjs = [];
+		 var mtExpected = [];
+		 for (var i = 0; i < 12; i++) {
+		   (function(id) {
+		     function K(v) { this["k" + id] = v; }
+		     K.prototype.compute = function(x) { return id * 100 + this["k" + id] + x; };
+		     mtObjs.push(new K(id * 2));
+		     mtExpected.push(id * 100 + id * 2);
+		   })(i);
+		 }
+		 function sharedMegaCall(o, x) { return o.compute(x); }
+		 // Warm into mega before parallel execution and keep racing on cache misses/fills
+		 for (var i = 0; i < 6; i++) sharedMegaCall(mtObjs[i], 1);
+		 """);
+		Object[] objs = (Object[]) ((hope.magic.js.runtime.JSArray) cx.eval("mtObjs;")).toArray();
+		JSFunction fn = (JSFunction) cx.eval("sharedMegaCall;");
+
+		int threadCount = 4;
+		int opsPerThread = 10_000;
+		java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(threadCount);
+		java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+		java.util.concurrent.CountDownLatch done = new java.util.concurrent.CountDownLatch(threadCount);
+		java.util.concurrent.atomic.AtomicBoolean failed = new java.util.concurrent.atomic.AtomicBoolean(false);
+		for (int t = 0; t < threadCount; t++) {
+			final int tid = t;
+			pool.submit(() -> {
+				try {
+					start.await();
+					for (int i = 0; i < opsPerThread; i++) {
+						int idx = (i + tid * 3) % objs.length;
+						int x = (i & 7);
+						Number res = (Number) fn.call2(cx, null, objs[idx], (double) x);
+						double expected = idx * 102.0 + x;
+						if (res == null || Double.compare(res.doubleValue(), expected) != 0) {
+							failed.set(true);
+							break;
+						}
+					}
+				} catch (Throwable ex) {
+					ex.printStackTrace();
+					failed.set(true);
+				} finally {
+					done.countDown();
+				}
+			});
+		}
+		start.countDown();
+		Assertions.assertTrue(done.await(30, java.util.concurrent.TimeUnit.SECONDS));
+		pool.shutdown();
+		Assertions.assertFalse(failed.get(), "Concurrent mega invocation produced wrong result or threw");
+	}
 }
 
 

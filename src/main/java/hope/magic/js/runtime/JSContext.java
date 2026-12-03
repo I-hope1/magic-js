@@ -1305,6 +1305,7 @@ public class JSContext {
 			math.put("imul", new JSMathFunction(JSMathFunction.OP_IMUL));
 			math.put("clz32", new JSMathFunction(JSMathFunction.OP_CLZ32));
 			math.put("fround", new JSMathFunction(JSMathFunction.OP_FROUND));
+			math.isProtectedMathObject = true;
 			return math;
 		}
 	}
@@ -3285,11 +3286,68 @@ public class JSContext {
 			this.handler = handler;
 		}
 
+		private static Object callTrap(JSFunction trapFn, Object thisArg, Object[] args) {
+			try {
+				return trapFn.call(JSContext.current(), thisArg, args);
+			} catch (RuntimeException | Error e) {
+				throw e;
+			} catch (Throwable t) {
+				throw new RuntimeException(t);
+			}
+		}
+
+		private Object proxyGet(String key, Object receiver) {
+			if (revoked) throw makeTypeError("Cannot perform 'get' on a revoked proxy");
+			if (handler instanceof JSObject h) {
+				Object trap = h.get("get");
+				if (trap instanceof JSFunction trapFn) {
+					return callTrap(trapFn, h, new Object[]{ target, key, receiver });
+				}
+			}
+			if (target instanceof JSObject jo) return jo.get(key, receiver);
+			return super.get(key, receiver);
+		}
+
 		@Override
 		public Object get(String key) {
+			return proxyGet(key, this);
+		}
+
+		@Override
+		public Object get(String key, Object receiver) {
+			return proxyGet(key, receiver);
+		}
+
+		@Override
+		public Object get(int propId, Object receiver) {
+			String name = SymbolTable.name(propId);
+			if (name != null) return proxyGet(name, receiver);
 			if (revoked) throw makeTypeError("Cannot perform 'get' on a revoked proxy");
-			if (target instanceof JSObject jo) return jo.get(key);
-			return super.get(key);
+			return target instanceof JSObject jo ? jo.get(propId, receiver) : super.get(propId, receiver);
+		}
+
+		private boolean proxyHas(String name) {
+			if (revoked) throw makeTypeError("Cannot perform 'has' on a revoked proxy");
+			if (name != null && handler instanceof JSObject h) {
+				Object trap = h.get("has");
+				if (trap instanceof JSFunction trapFn) {
+					return JSOps.toBoolean(callTrap(trapFn, h, new Object[]{ target, name }));
+				}
+			}
+			return target instanceof JSObject jo ? jo.has(name) : super.has(name);
+		}
+
+		@Override
+		public boolean has(int propId) {
+			String name = SymbolTable.name(propId);
+			if (name != null) return proxyHas(name);
+			if (revoked) throw makeTypeError("Cannot perform 'has' on a revoked proxy");
+			return target instanceof JSObject jo ? jo.has(propId) : super.has(propId);
+		}
+
+		@Override
+		public boolean has(String key) {
+			return proxyHas(key);
 		}
 	}
 

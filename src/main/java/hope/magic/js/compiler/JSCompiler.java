@@ -60,7 +60,9 @@ public class JSCompiler {
 	 BSM_CMP_PROPS       = createBSM("bootstrapCmpProps", BSM_TYPE_TWO_PROPS_INT),
 	 BSM_GET_INDEX_PROP      = createBSM("bootstrapGetIndexProp"),
 	 BSM_SET_INDEX_FROM_PROP = createBSM("bootstrapSetIndexFromProp"),
-	 BSM_GET_SCOPE_OR_GLOBAL = createBSM("bootstrapGetScopeOrGlobal", BSM_TYPE_PROP_BOOL);
+	 BSM_GET_SCOPE_OR_GLOBAL = createBSM("bootstrapGetScopeOrGlobal", BSM_TYPE_PROP_BOOL),
+	 BSM_MATH_CALL           = createBSM("bootstrapMathCall", BSM_TYPE_BASE),
+	 BSM_MATH_CALL_DOUBLE    = createBSM("bootstrapMathCallDouble", BSM_TYPE_BASE);
 
 	public static volatile boolean                    ENABLE_LOOP_INVARIANT_HOISTING    = true;
 	public static volatile boolean                    ENABLE_INTEGER_MOD_SPECIALIZATION = false;
@@ -691,7 +693,7 @@ public class JSCompiler {
 	}
 
 	private static boolean isMathCall(Node node, CompileContext ctx) {
-		if (!BuiltinProtector.isGlobalSlotValid(JSContext.SLOT_MATH)) {
+		if (!BuiltinProtector.isMathProtectorValid()) {
 			return false;
 		}
 		if (isMathShadowed(ctx)) {
@@ -4596,11 +4598,20 @@ public class JSCompiler {
 	private static void compileCall(Node.CallExpr call, CompileContext ctx, boolean needResult) {
 		MethodVisitor mv = ctx.mv;
 		if (isMathCall(call, ctx)) {
-			compileNodeAsDouble(call, ctx);
-			if (needResult) {
-				boxDouble(mv);
-			} else {
-				mv.visitInsn(Opcodes.POP2);
+			Node.MemberAccessExpr member     = (Node.MemberAccessExpr) call.callee;
+			String                mathMethod = member.property;
+			int                   argc       = call.arguments.size();
+			mv.visitVarInsn(Opcodes.ALOAD, 1); // cx
+			compileNode(call.arguments.get(0), ctx, true);
+			if (argc == 2) {
+				compileNode(call.arguments.get(1), ctx, true);
+			}
+			String desc = (argc == 1)
+			 ? "(L" + IN_JSContext + ";Ljava/lang/Object;)Ljava/lang/Object;"
+			 : "(L" + IN_JSContext + ";Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;";
+			mv.visitInvokeDynamicInsn(mathMethod, desc, BSM_MATH_CALL);
+			if (!needResult) {
+				mv.visitInsn(Opcodes.POP);
 			}
 			return;
 		}
@@ -5309,7 +5320,7 @@ public class JSCompiler {
 			return params.contains(ident.name);
 		}
 		if (node instanceof Node.MemberAccessExpr mem) {
-			return mem.target instanceof Node.IdentifierExpr t && t.name.equals("Math");
+			return BuiltinProtector.isMathProtectorValid() && mem.target instanceof Node.IdentifierExpr t && t.name.equals("Math");
 		}
 		if (node instanceof Node.BinaryExpr bin) {
 			if (isNumericBinaryOp(bin.op)) {
@@ -5337,7 +5348,7 @@ public class JSCompiler {
 			if (call.callee instanceof Node.IdentifierExpr ident && ident.name.equals(functionName)) {
 				return true;
 			}
-			return call.callee instanceof Node.MemberAccessExpr mem && mem.target instanceof Node.IdentifierExpr t && t.name.equals("Math");
+			return BuiltinProtector.isMathProtectorValid() && call.callee instanceof Node.MemberAccessExpr mem && mem.target instanceof Node.IdentifierExpr t && t.name.equals("Math");
 		}
 		if (node instanceof Node.TernaryExpr ternary) {
 			return isNumericReturnExpr(ternary.thenExpr, params, functionName)
@@ -5365,7 +5376,7 @@ public class JSCompiler {
 			if (functionName != null && call.callee instanceof Node.IdentifierExpr ident && ident.name.equals(functionName)) {
 				return true;
 			}
-			return call.callee instanceof Node.MemberAccessExpr mem && mem.target instanceof Node.IdentifierExpr t && t.name.equals("Math");
+			return BuiltinProtector.isMathProtectorValid() && call.callee instanceof Node.MemberAccessExpr mem && mem.target instanceof Node.IdentifierExpr t && t.name.equals("Math");
 		}
 		return false;
 	}
@@ -6719,44 +6730,17 @@ public class JSCompiler {
 					mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/Math", "random", "()D", false);
 					return;
 				}
-				if (argc == 1) {
-					switch (mathMethod) {
-						case "abs", "sqrt", "floor", "ceil", "sin", "cos", "tan", "asin", "acos", "atan", "exp", "log", "log10",
-						     "cbrt" -> {
-							compileNodeAsDouble(call.arguments.get(0), ctx);
-							mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/Math", mathMethod, "(D)D", false);
-							return;
-						}
-						case "round" -> {
-							compileNodeAsDouble(call.arguments.get(0), ctx);
-							mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "mathRound", "(D)D", false);
-							return;
-						}
-						case "sign" -> {
-							compileNodeAsDouble(call.arguments.get(0), ctx);
-							mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/Math", "signum", "(D)D", false);
-							return;
-						}
-						case "trunc" -> {
-							compileNodeAsDouble(call.arguments.get(0), ctx);
-							mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "trunc", "(D)D", false);
-							return;
-						}
-						case "log2" -> {
-							compileNodeAsDouble(call.arguments.get(0), ctx);
-							mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "log2", "(D)D", false);
-							return;
-						}
+				if (argc == 1 || argc == 2) {
+					mv.visitVarInsn(Opcodes.ALOAD, 1); // cx
+					compileNodeAsDouble(call.arguments.get(0), ctx);
+					if (argc == 2) {
+						compileNodeAsDouble(call.arguments.get(1), ctx);
 					}
-				} else if (argc == 2) {
-					switch (mathMethod) {
-						case "min", "max", "pow", "atan2", "hypot" -> {
-							compileNodeAsDouble(call.arguments.get(0), ctx);
-							compileNodeAsDouble(call.arguments.get(1), ctx);
-							mv.visitMethodInsn(Opcodes.INVOKESTATIC, "java/lang/Math", mathMethod, "(DD)D", false);
-							return;
-						}
-					}
+					String desc = (argc == 1)
+					 ? "(L" + IN_JSContext + ";D)D"
+					 : "(L" + IN_JSContext + ";DD)D";
+					mv.visitInvokeDynamicInsn(mathMethod, desc, BSM_MATH_CALL_DOUBLE);
+					return;
 				}
 			}
 

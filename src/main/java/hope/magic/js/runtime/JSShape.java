@@ -682,4 +682,14 @@ public final class JSShape {
 		}
 		return next;
 	}
+
+	/** Detaches a prototype-keyed shape onto {@link #ROOT}, preserving all slot indices and types. */
+	public JSShape detachToRoot() {
+		if (rootShape == ROOT) return this;
+		JSShape cur = ROOT;
+		for (int i = 0; i < propertyCount; i++) {
+			cur = cur.addProperty(getKeyId(i), getSlotType(i));
+		}
+		return cur;
+	}
 }

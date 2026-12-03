@@ -95,7 +95,7 @@ public class ChainedCallSite extends MutableCallSite {
 	}
 
 	public synchronized JSFunction resolveAndCacheMegaProtoFunc(JSObject jsObj, String methodName) {
-		if (jsObj == null || methodName == null || jsObj.shape.getOffset(methodName) >= 0) {
+		if (jsObj == null || methodName == null || jsObj instanceof JSContext.JSProxy || jsObj.shape.getOffset(methodName) >= 0) {
 			return null;
 		}
 		JSObject proto = jsObj.getPrototype();
@@ -103,6 +103,9 @@ public class ChainedCallSite extends MutableCallSite {
 		JSFunction foundFunc = null;
 		JSObject   cur       = proto;
 		while (cur != null) {
+			if (cur instanceof JSContext.JSProxy) {
+				return null;
+			}
 			cur.registerProtoSite(this);
 			int off = cur.shape.getOffset(methodName);
 			if (off >= 0 && !cur.isDoubleSlot(off)) {

@@ -1130,6 +1130,9 @@ public class JSLinker {
 			if (target instanceof JSContext.JSGlobalThis globalThis) {
 				return globalThis.get(propName);
 			}
+			if (target instanceof JSContext.JSProxy proxy) {
+				return proxy.get(propName);
+			}
 			if (target instanceof JSArray jsArr && "length".equals(propName)) {
 				MethodHandle test = MH_IS_EXACT_CLASS.bindTo(JSArray.class);
 				site.installGuardOrSwitchMegamorphic(test, MH_JS_ARRAY_LENGTH_OBJ.asType(site.type()));
@@ -1397,7 +1400,7 @@ public class JSLinker {
 		if (target == null || target == JSUndefined.INSTANCE) return;
 
 		if (target instanceof JSObject jsObj) {
-			boolean isPrototype = jsObj.getProtoSwitchPoint() != null || jsObj.isArrayPrototype();
+			boolean isPrototype = jsObj.getProtoSwitchPoint() != null || jsObj.isArrayPrototype() || jsObj.isProtectedMathObject;
 			if (isPrototype) {
 				jsObj.put(propName, value);
 				return;
@@ -1666,7 +1669,7 @@ public class JSLinker {
 		if (target == null || target == JSUndefined.INSTANCE) return;
 
 		if (target instanceof JSObject jsObj) {
-			boolean isPrototype = jsObj.getProtoSwitchPoint() != null || jsObj.isArrayPrototype();
+			boolean isPrototype = jsObj.getProtoSwitchPoint() != null || jsObj.isArrayPrototype() || jsObj.isProtectedMathObject;
 			if (isPrototype) {
 				jsObj.putDouble(propName, value);
 				return;
@@ -1995,6 +1998,13 @@ public class JSLinker {
 		}
 
 		if (target instanceof JSObject jsObj) {
+			if (jsObj instanceof JSContext.JSProxy proxy) {
+				Object member = proxy.get(methodName);
+				if (member instanceof JSFunction func) {
+					return JSOps.toDouble(func.call(JSContext.current(), proxy, args));
+				}
+				return JSOps.toDouble(invokeGeneric(proxy, args, methodName));
+			}
 			int    ownEpoch = jsObj.getProtoEpoch();
 			Object member   = jsObj.get(methodName);
 			if (member instanceof JSFunction func) {
@@ -2140,6 +2150,9 @@ public class JSLinker {
 		int[]          epochBuf   = new int[8];
 		int            epochCount = 0;
 		while (current != null) {
+			if (current instanceof JSContext.JSProxy) {
+				return new ProtoLookupTrace(null, -1, watched, Arrays.copyOf(epochBuf, epochCount));
+			}
 			int curEpoch = current.getProtoEpoch();
 			int pOff     = (propId >= 0) ? current.shape.getOffset(propId) : current.shape.getOffset(propName);
 			if (epochCount == epochBuf.length) {
@@ -2173,8 +2186,6 @@ public class JSLinker {
 				} else {
 					site.installProtoSiteGuard(trace.watched(), trace.epochs(), test, typedCall, effectiveCs, csEpoch);
 				}
-			} else {
-				site.installGuardWithConstState(test, typedCall, effectiveCs, csEpoch);
 			}
 		} else {
 			site.installProtoSiteGuard(Collections.singletonList(jsObj), new int[]{ownEpoch}, test, typedCall, effectiveCs, csEpoch);
@@ -2280,6 +2291,13 @@ public class JSLinker {
 		}
 
 		if (target instanceof JSObject jsObj) {
+			if (jsObj instanceof JSContext.JSProxy proxy) {
+				Object member = proxy.get(methodName);
+				if (member instanceof JSFunction func) {
+					return func.call(JSContext.current(), proxy, args);
+				}
+				return invokeGeneric(proxy, args, methodName);
+			}
 			int    ownEpoch = jsObj.getProtoEpoch();
 			Object member   = jsObj.get(methodName);
 			if (member instanceof JSFunction func) {
@@ -2681,6 +2699,89 @@ public class JSLinker {
 			return current.getSlotFast(slot);
 		}
 		return JSUndefined.INSTANCE;
+	}
+
+	private static MethodHandle resolveJavaMathMH(String mathMethod, int argc) throws Throwable {
+		MethodType mt1 = MethodType.methodType(double.class, double.class);
+		MethodType mt2 = MethodType.methodType(double.class, double.class, double.class);
+		if (argc == 1) {
+			return switch (mathMethod) {
+				case "round" -> LOOKUP.findStatic(JSOps.class, "mathRound", mt1);
+				case "sign" -> LOOKUP.findStatic(Math.class, "signum", mt1);
+				case "trunc" -> LOOKUP.findStatic(JSOps.class, "trunc", mt1);
+				case "log2" -> LOOKUP.findStatic(JSOps.class, "log2", mt1);
+				default -> LOOKUP.findStatic(Math.class, mathMethod, mt1);
+			};
+		}
+		return LOOKUP.findStatic(Math.class, mathMethod, mt2);
+	}
+
+	public static Object invokeMathFallback1(JSContext cx, String method, Object a0) throws Throwable {
+		return invokeMathFallback(cx, method, new Object[]{ a0 });
+	}
+
+	public static Object invokeMathFallback2(JSContext cx, String method, Object a0, Object a1) throws Throwable {
+		return invokeMathFallback(cx, method, new Object[]{ a0, a1 });
+	}
+
+	public static double invokeMathFallbackDouble1(JSContext cx, String method, double a0) throws Throwable {
+		return JSOps.toDouble(invokeMathFallback(cx, method, new Object[]{ a0 }));
+	}
+
+	public static double invokeMathFallbackDouble2(JSContext cx, String method, double a0, double a1) throws Throwable {
+		return JSOps.toDouble(invokeMathFallback(cx, method, new Object[]{ a0, a1 }));
+	}
+
+	private static Object invokeMathFallback(JSContext cx, String method, Object[] args) throws Throwable {
+		JSContext effCx   = (cx != null) ? cx : JSContext.current();
+		Object    mathObj = (effCx != null) ? effCx.get("Math") : JSContext.LazyMath.MATH;
+		if (mathObj instanceof JSObject mo) {
+			Object fn = mo.get(method);
+			if (fn instanceof JSFunction jsFn) {
+				return jsFn.call(effCx, mo, args);
+			}
+		}
+		return invokeGeneric(mathObj, args, method);
+	}
+
+	public static CallSite bootstrapMathCall(MethodHandles.Lookup lookup, String mathMethod, MethodType type) throws Throwable {
+		int argc = type.parameterCount() - 1;
+		MethodHandle fallback = MethodHandles.insertArguments(
+		 LOOKUP.findStatic(JSLinker.class, argc == 1 ? "invokeMathFallback1" : "invokeMathFallback2",
+		  argc == 1 ? MethodType.methodType(Object.class, JSContext.class, String.class, Object.class)
+		            : MethodType.methodType(Object.class, JSContext.class, String.class, Object.class, Object.class)),
+		 1, mathMethod
+		).asType(type);
+		SwitchPoint sp = BuiltinProtector.getMathProtectorSwitchPoint();
+		if (BuiltinProtector.isMathProtectorValid()) {
+			MethodHandle raw = resolveJavaMathMH(mathMethod, argc);
+			MethodHandle withDoubleArgs = (argc == 1)
+			 ? MethodHandles.filterArguments(raw, 0, MH_TO_DOUBLE)
+			 : MethodHandles.filterArguments(raw, 0, MH_TO_DOUBLE, MH_TO_DOUBLE);
+			MethodHandle boxed = MethodHandles.filterReturnValue(
+			 withDoubleArgs, LOOKUP.findStatic(Double.class, "valueOf", MethodType.methodType(Double.class, double.class))
+			);
+			MethodHandle fast = MethodHandles.dropArguments(boxed, 0, JSContext.class).asType(type);
+			return new ConstantCallSite(sp.guardWithTest(fast, fallback));
+		}
+		return new ConstantCallSite(fallback);
+	}
+
+	public static CallSite bootstrapMathCallDouble(MethodHandles.Lookup lookup, String mathMethod, MethodType type) throws Throwable {
+		int argc = type.parameterCount() - 1;
+		MethodHandle fallback = MethodHandles.insertArguments(
+		 LOOKUP.findStatic(JSLinker.class, argc == 1 ? "invokeMathFallbackDouble1" : "invokeMathFallbackDouble2",
+		  argc == 1 ? MethodType.methodType(double.class, JSContext.class, String.class, double.class)
+		            : MethodType.methodType(double.class, JSContext.class, String.class, double.class, double.class)),
+		 1, mathMethod
+		).asType(type);
+		SwitchPoint sp = BuiltinProtector.getMathProtectorSwitchPoint();
+		if (BuiltinProtector.isMathProtectorValid()) {
+			MethodHandle raw  = resolveJavaMathMH(mathMethod, argc);
+			MethodHandle fast = MethodHandles.dropArguments(raw, 0, JSContext.class).asType(type);
+			return new ConstantCallSite(sp.guardWithTest(fast, fallback));
+		}
+		return new ConstantCallSite(fallback);
 	}
 
 	public static void setScopeOrGlobal(JSObject scope, JSContext cx, String name, int slot, Object value) {
@@ -3259,6 +3360,9 @@ public class JSLinker {
 			if (target instanceof JSContext.JSGlobalThis globalThis) {
 				return JSOps.toInt(globalThis.get(propName));
 			}
+			if (target instanceof JSContext.JSProxy proxy) {
+				return JSOps.toInt(proxy.get(propName));
+			}
 			if (target instanceof JSArray jsArr && "length".equals(propName)) {
 				MethodHandle test = MH_IS_EXACT_CLASS.bindTo(JSArray.class);
 				site.installGuardOrSwitchMegamorphic(test, MH_JS_ARRAY_LENGTH_INT.asType(site.type()));
@@ -3322,6 +3426,10 @@ public class JSLinker {
 					List<JSObject> chain        = null;
 
 					while (current != null) {
+						if (current instanceof JSContext.JSProxy) {
+							holder = null;
+							break;
+						}
 						int pOff = (propId >= 0) ? current.shape.getOffset(propId) : current.shape.getOffset(propName);
 						if (pOff >= 0 && (current.isDoubleSlot(pOff) || current.getRawObjectSlot(pOff) != JSObject.NOT_FOUND)) {
 							holder = current;
@@ -3461,6 +3569,9 @@ public class JSLinker {
 			if (target instanceof JSContext.JSGlobalThis globalThis) {
 				return JSOps.toDouble(globalThis.get(propName));
 			}
+			if (target instanceof JSContext.JSProxy proxy) {
+				return JSOps.toDouble(proxy.get(propName));
+			}
 			if (target instanceof JSArray jsArr && "length".equals(propName)) {
 				MethodHandle test = MH_IS_EXACT_CLASS.bindTo(JSArray.class);
 				site.installGuardOrSwitchMegamorphic(test, MH_JS_ARRAY_LENGTH_DOUBLE.asType(site.type()));
@@ -3531,6 +3642,10 @@ public class JSLinker {
 					List<JSObject> chain        = null;
 
 					while (current != null) {
+						if (current instanceof JSContext.JSProxy) {
+							holder = null;
+							break;
+						}
 						int pOff = (propId >= 0) ? current.shape.getOffset(propId) : current.shape.getOffset(propName);
 						if (pOff >= 0 && (current.isDoubleSlot(pOff) || current.getRawObjectSlot(pOff) != JSObject.NOT_FOUND)) {
 							holder = current;
@@ -3672,6 +3787,9 @@ public class JSLinker {
 			if (target instanceof JSContext.JSGlobalThis globalThis) {
 				return JSOps.toLong(globalThis.get(propName));
 			}
+			if (target instanceof JSContext.JSProxy proxy) {
+				return JSOps.toLong(proxy.get(propName));
+			}
 			if (target instanceof JSArray jsArr && "length".equals(propName)) {
 				MethodHandle test = MH_IS_EXACT_CLASS.bindTo(JSArray.class);
 				site.installGuardOrSwitchMegamorphic(test, MH_JS_ARRAY_LENGTH_LONG.asType(site.type()));
@@ -3725,6 +3843,10 @@ public class JSLinker {
 					List<JSObject> chain        = null;
 
 					while (current != null) {
+						if (current instanceof JSContext.JSProxy) {
+							holder = null;
+							break;
+						}
 						int pOff = (propId >= 0) ? current.shape.getOffset(propId) : current.shape.getOffset(propName);
 						if (pOff >= 0 && (current.isDoubleSlot(pOff) || current.getRawObjectSlot(pOff) != JSObject.NOT_FOUND)) {
 							holder = current;

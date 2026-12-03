@@ -49,6 +49,7 @@ public class JSObject {
 	public JSContext realm;
 	public long      doubleFieldMask/*  = 0L */; // 记录哪些 offset 槽位存储的是 double (低 64 位)
 	public long[]    overflowDoubleMask;
+	public boolean   isProtectedMathObject;
 
 	public final boolean isDoubleSlot64Bit(int offset) {
 		return (doubleFieldMask & (1L << offset)) != 0L;
@@ -238,6 +239,9 @@ public class JSObject {
 			BuiltinProtector.invalidateIteratorProtector();
 			BuiltinProtector.invalidateArraySpeciesProtector();
 		}
+		if (this.isProtectedMathObject) {
+			BuiltinProtector.invalidateMathProtector();
+		}
 		// 引发循环类加载死锁的静态引用
 		/* if (this == JSContext.LazyArray.ARRAY) {
 			BuiltinProtector.invalidateArraySpeciesProtector();
@@ -275,6 +279,7 @@ public class JSObject {
 			}
 		}
 		if (this.shape != null && this.shape.rootShape != JSShape.ROOT) {
+			this.shape = this.shape.detachToRoot();
 			ANY_CUSTOM_PROTOTYPE = true;
 		}
 		this.prototype = prototype;

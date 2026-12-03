@@ -23,6 +23,9 @@ public final class BuiltinProtector {
 	private static final SwitchPoint[]   GLOBAL_SLOT_SWITCH_POINTS = new SwitchPoint[64];
 	private static final Object[]        GLOBAL_CONSTANTS          = new Object[64];
 
+	// 3b. Math 单例与成员保护器 (防止 Math 对象属性被覆写/删除/重定义后仍走静态折叠)
+	private static volatile SwitchPoint mathProtectorSwitchPoint = new SwitchPoint();
+
 	static {
 		long mask = 0L;
 		int[] slots = {
@@ -135,6 +138,25 @@ public final class BuiltinProtector {
 			if (sp != null && !sp.hasBeenInvalidated()) {
 				SwitchPoint.invalidateAll(new SwitchPoint[]{ sp });
 			}
+		}
+		if (slot == JSContext.SLOT_MATH) {
+			invalidateMathProtector();
+		}
+	}
+
+	public static SwitchPoint getMathProtectorSwitchPoint() {
+		return mathProtectorSwitchPoint;
+	}
+
+	public static boolean isMathProtectorValid() {
+		SwitchPoint sp = mathProtectorSwitchPoint;
+		return isGlobalSlotValid(JSContext.SLOT_MATH) && sp != null && !sp.hasBeenInvalidated();
+	}
+
+	public static synchronized void invalidateMathProtector() {
+		SwitchPoint sp = mathProtectorSwitchPoint;
+		if (sp != null && !sp.hasBeenInvalidated()) {
+			SwitchPoint.invalidateAll(new SwitchPoint[]{ sp });
 		}
 	}
 
@@ -254,5 +276,11 @@ public final class BuiltinProtector {
 			SwitchPoint.invalidateAll(new SwitchPoint[]{ spPromise });
 		}
 		promiseSpeciesSwitchPoint = new SwitchPoint();
+
+		SwitchPoint spMath = mathProtectorSwitchPoint;
+		if (spMath != null && !spMath.hasBeenInvalidated()) {
+			SwitchPoint.invalidateAll(new SwitchPoint[]{ spMath });
+		}
+		mathProtectorSwitchPoint = new SwitchPoint();
 	}
 }
