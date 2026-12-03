@@ -301,7 +301,7 @@ public class JSContext {
 		return importedPackages;
 	}
 
-	public static class JSMathFunction extends JSObject implements JSFunction {
+	public static class JSMathFunction extends JSCallableObject {
 		public static final int OP_ABS    = 0;
 		public static final int OP_SQRT   = 1;
 		public static final int OP_FLOOR  = 2;
@@ -768,7 +768,7 @@ public class JSContext {
 
 	public static volatile Consumer<JSContext> realmCreatedListener;
 
-	public static class JSBuiltinMethod extends JSObject implements JSFunction {
+	public static class JSBuiltinMethod extends JSCallableObject {
 		private static final List<String> BUILTIN_METHOD_PROPS = List.of("name", "length");
 		private static final JSShape      METHOD_SHAPE         = JSShape.createStaticPrototypeShape(
 		 BUILTIN_METHOD_PROPS,
@@ -868,7 +868,7 @@ public class JSContext {
 		return new JSBuiltinMethod(name, length, fn);
 	}
 
-	public static class BoundFunction extends JSObject implements JSFunction {
+	public static class BoundFunction extends JSCallableObject {
 		private final JSFunction target;
 		private final Object     boundThis;
 		private final Object[]   boundArgs;

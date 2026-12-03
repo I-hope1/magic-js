@@ -1569,6 +1569,68 @@ public class BugVerificationTest {
 		pool.shutdown();
 		Assertions.assertFalse(failed.get(), "Concurrent mega invocation produced wrong result or threw");
 	}
+
+	@Test
+	public void testNestedFanoutLimiterDowngradesDeepNestingOrderIndependently() {
+		// Verify both parent-first and child-first link orders produce exact results with default nested fanout limit (6).
+		String jsTemplate = """
+		 // Shallow 4-way dispatch (Richards pattern: 4 leaf callees => fanout 4 <= 6)
+		 function Leaf0(x) { this.x = x; } Leaf0.prototype.step = function(d) { return this.x + d; };
+		 function Leaf1(x) { this.x = x; } Leaf1.prototype.step = function(d) { return this.x * 2 + d; };
+		 function Leaf2(x) { this.x = x; } Leaf2.prototype.step = function(d) { return this.x + 10 + d; };
+		 function Leaf3(x) { this.x = x; } Leaf3.prototype.step = function(d) { return this.x - d; };
+		 function runShallow(arr, reps) {
+		   var acc = 0;
+		   for (var r = 0; r < reps; r++) {
+		     for (var i = 0; i < arr.length; i++) acc += arr[i].step(1);
+		   }
+		   return acc;
+		 }
+		 var shallow = [new Leaf0(1), new Leaf1(2), new Leaf2(3), new Leaf3(4)];
+		 // Nested 4x4 dispatch (DeltaBlue pattern: outer -> inner -> leaf => fanout > 6)
+		 function InnerA(v) { this.v = v; }
+		 InnerA.prototype.exec = function(k) { return this.v.step(k) + 1; };
+		 function InnerB(v) { this.v = v; }
+		 InnerB.prototype.exec = function(k) { return this.v.step(k) + 2; };
+		 function InnerC(v) { this.v = v; }
+		 InnerC.prototype.exec = function(k) { return this.v.step(k) + 3; };
+		 function InnerD(v) { this.v = v; }
+		 InnerD.prototype.exec = function(k) { return this.v.step(k) + 4; };
+		 function runOuter(holders, arr, reps) {
+		   var acc = 0;
+		   for (var r = 0; r < reps; r++) {
+		     for (var i = 0; i < holders.length; i++) {
+		       holders[i].v = arr[(r + i) & 3];
+		       acc += holders[i].exec(1);
+		     }
+		   }
+		   return acc;
+		 }
+		 var holders = [new InnerA(shallow[0]), new InnerB(shallow[1]), new InnerC(shallow[2]), new InnerD(shallow[3])];
+		 """;
+
+		// Order 1: shallow warmed first, then outer
+		JSContext cx1 = new JSContext();
+		Object r1 = cx1.eval(jsTemplate + """
+		 var a1 = runShallow(shallow, 10);
+		 var b1 = runOuter(holders, shallow, 20);
+		 a1 + "," + b1;
+		 """);
+
+		// Order 2: outer receives 2 inner types first, then inner fans out cleanly, triggering ancestor relink check
+		JSContext cx2 = new JSContext();
+		Object r2 = cx2.eval(jsTemplate + """
+		 holders[0].exec(1); holders[1].exec(1);
+		 var a2 = runShallow(shallow, 10);
+		 var b2 = runOuter(holders, shallow, 20);
+		 a2 + "," + b2;
+		 """);
+
+		Assertions.assertEquals(r1, r2);
+		// shallow per rep = (1+1) + (4+1) + (13+1) + (4-1) = 24 => 240
+		// outer per rep = sum_leaves(step(1)) + (1+2+3+4) = 24 + 10 = 34 => 680
+		Assertions.assertEquals("240,680", r1);
+	}
 }
 
 

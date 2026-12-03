@@ -275,6 +275,7 @@ public class JSLinker {
 		String          sym  = SymbolTable.symbol(propName);
 		ChainedCallSite site = new ChainedCallSite(type, null);
 		if (ChainedCallSite.CENSUS) site.setCensusTag("getProp", sym);
+		site.setOwnerClass(caller.lookupClass());
 		site.setPropId(SymbolTable.id(sym));
 		MethodHandle megamorphic = MethodHandles.insertArguments(PropMH.GET_MEGAMORPHIC, 2, sym).bindTo(site);
 		site.setMegamorphicTarget(megamorphic);
@@ -294,6 +295,7 @@ public class JSLinker {
 		String          sym  = SymbolTable.symbol(propName);
 		ChainedCallSite site = new ChainedCallSite(type, null);
 		if (ChainedCallSite.CENSUS) site.setCensusTag("getPropInt", sym);
+		site.setOwnerClass(caller.lookupClass());
 		site.setPropId(SymbolTable.id(sym));
 		MethodHandle megamorphic = MethodHandles.insertArguments(PropMH.GET_INT_MEGAMORPHIC, 2, sym).bindTo(site);
 		site.setMegamorphicTarget(megamorphic);
@@ -313,6 +315,7 @@ public class JSLinker {
 		String          sym  = SymbolTable.symbol(propName);
 		ChainedCallSite site = new ChainedCallSite(type, null);
 		if (ChainedCallSite.CENSUS) site.setCensusTag("getPropDouble", sym);
+		site.setOwnerClass(caller.lookupClass());
 		site.setPropId(SymbolTable.id(sym));
 		MethodHandle megamorphic = MethodHandles.insertArguments(PropMH.GET_DOUBLE_MEGAMORPHIC, 2, sym).bindTo(site);
 		site.setMegamorphicTarget(megamorphic);
@@ -332,6 +335,7 @@ public class JSLinker {
 		String          sym  = SymbolTable.symbol(propName);
 		ChainedCallSite site = new ChainedCallSite(type, null);
 		if (ChainedCallSite.CENSUS) site.setCensusTag("getPropLong", sym);
+		site.setOwnerClass(caller.lookupClass());
 		site.setPropId(SymbolTable.id(sym));
 		MethodHandle megamorphic = MethodHandles.insertArguments(PropMH.GET_LONG_MEGAMORPHIC, 2, sym).bindTo(site);
 		site.setMegamorphicTarget(megamorphic);
@@ -351,6 +355,7 @@ public class JSLinker {
 		String          sym  = SymbolTable.symbol(propName);
 		ChainedCallSite site = new ChainedCallSite(type, null);
 		if (ChainedCallSite.CENSUS) site.setCensusTag("setProp", sym);
+		site.setOwnerClass(caller.lookupClass());
 		site.setPropId(SymbolTable.id(sym));
 		MethodHandle megamorphic = MethodHandles.insertArguments(PropMH.SET_MEGAMORPHIC, 3, sym).bindTo(site);
 		site.setMegamorphicTarget(megamorphic);
@@ -370,6 +375,7 @@ public class JSLinker {
 		String          sym  = SymbolTable.symbol(propName);
 		ChainedCallSite site = new ChainedCallSite(type, null);
 		if (ChainedCallSite.CENSUS) site.setCensusTag("setPropDouble", sym);
+		site.setOwnerClass(caller.lookupClass());
 		site.setPropId(SymbolTable.id(sym));
 		MethodHandle megamorphic = MethodHandles.insertArguments(PropMH.SET_DOUBLE_MEGAMORPHIC, 3, sym).bindTo(site);
 		site.setMegamorphicTarget(megamorphic);
@@ -390,6 +396,8 @@ public class JSLinker {
 		 .asCollector(1, Object[].class, type.parameterCount() - 1);
 		ChainedCallSite site = new ChainedCallSite(type, megamorphic);
 		site.setInvokeMethodName(methodName);
+		site.setOwnerClass(caller.lookupClass());
+		site.setInvokeCallerInfo(caller, methodName);
 		if (ChainedCallSite.CENSUS) site.setCensusTag("invoke", methodName);
 		MethodHandle fallback = MethodHandles.insertArguments(InvokeMH.INVOKE_FALLBACK, 3, methodName)
 		 .bindTo(site).asCollector(1, Object[].class, type.parameterCount() - 1);
@@ -408,6 +416,8 @@ public class JSLinker {
 		 .asCollector(1, Object[].class, type.parameterCount() - 1);
 		ChainedCallSite site = new ChainedCallSite(type, megamorphic);
 		site.setInvokeMethodName(methodName);
+		site.setOwnerClass(caller.lookupClass());
+		site.setInvokeCallerInfo(caller, methodName);
 		if (ChainedCallSite.CENSUS) site.setCensusTag("invokeDouble", methodName);
 		MethodHandle fallback = MethodHandles.insertArguments(InvokeMH.INVOKE_DOUBLE_FALLBACK, 3, methodName)
 		 .bindTo(site).asCollector(1, Object[].class, type.parameterCount() - 1);
@@ -474,6 +484,7 @@ public class JSLinker {
 		boolean         strict  = strictFlag != 0;
 		ChainedCallSite site    = new ChainedCallSite(type, null);
 		if (ChainedCallSite.CENSUS) site.setCensusTag("propEq", sym);
+		site.setOwnerClass(caller.lookupClass());
 		MethodHandle    mega    = MethodHandles.insertArguments(UnboxedICMH.EQ_PROP_GENERIC, 0, sym, strict).asType(type);
 		site.setMegamorphicTarget(mega);
 		MethodHandle fallback = MethodHandles.insertArguments(UnboxedICMH.EQ_PROP_FALLBACK, 1, propId, sym, strict).bindTo(site).asType(type);
@@ -494,6 +505,7 @@ public class JSLinker {
 		boolean         strict  = strictFlag != 0;
 		ChainedCallSite site    = new ChainedCallSite(type, null);
 		if (ChainedCallSite.CENSUS) site.setCensusTag("propEqDouble", sym);
+		site.setOwnerClass(caller.lookupClass());
 		MethodHandle    mega    = MethodHandles.insertArguments(UnboxedICMH.EQ_PROP_DOUBLE_GENERIC, 0, sym, strict).asType(type);
 		site.setMegamorphicTarget(mega);
 		MethodHandle fallback = MethodHandles.insertArguments(UnboxedICMH.EQ_PROP_DOUBLE_FALLBACK, 1, propId, sym, strict).bindTo(site).asType(type);
@@ -2037,7 +2049,7 @@ public class JSLinker {
 					exactCall = MethodHandles.explicitCastArguments(exactCall, site.type());
 
 					// 直接通过原型链登记 site 失效回调，消除 SwitchPoint.guardWithTest 嵌套与额外 CountingWrapper
-					installProtoInvokeGuard(site, jsObj, proto, ownOffset, ownEpoch, methodName, test, exactCall, cs, csEpoch);
+					installProtoInvokeGuard(site, jsObj, proto, ownOffset, ownEpoch, methodName, test, exactCall, cs, csEpoch, func.getClass());
 				}
 
 				// 本次 Fallback 的即时执行
@@ -2176,13 +2188,14 @@ public class JSLinker {
 	private static void installProtoInvokeGuard(ChainedCallSite site, JSObject jsObj, JSObject proto,
 	                                            int ownOffset, int ownEpoch, String methodName,
 	                                            MethodHandle test, MethodHandle typedCall,
-	                                            JSContext.ScriptConstState cs, int csEpoch) {
+	                                            JSContext.ScriptConstState cs, int csEpoch,
+	                                            Class<?> targetFuncClass) {
 		JSContext.ScriptConstState effectiveCs = (csEpoch >= 0) ? cs : null;
 		if (ownOffset < 0 && proto != null) {
 			ProtoLookupTrace trace = traceProtoLookup(proto, -1, methodName);
 			if (trace.holder() != null) {
 				if (jsObj.hasUniqueProtoKeyedShape()) {
-					site.installPolyProtoInvokeDirect(jsObj.shape, trace.watched(), trace.epochs(), test, typedCall, effectiveCs, csEpoch);
+					site.installPolyProtoInvokeDirect(jsObj.shape, trace.watched(), trace.epochs(), test, typedCall, effectiveCs, csEpoch, targetFuncClass);
 				} else {
 					site.installProtoSiteGuard(trace.watched(), trace.epochs(), test, typedCall, effectiveCs, csEpoch);
 				}
@@ -2360,7 +2373,7 @@ public class JSLinker {
 							}
 							exactFuncCall = getDirectFuncMH(func, arity, csEpoch >= 0);
 						}
-						installProtoInvokeGuard(site, jsObj, proto, ownOffset, ownEpoch, methodName, test, exactFuncCall.asType(site.type()), cs, csEpoch);
+						installProtoInvokeGuard(site, jsObj, proto, ownOffset, ownEpoch, methodName, test, exactFuncCall.asType(site.type()), cs, csEpoch, func.getClass());
 					}
 				} else if (/* ownOffset >= 0 &&  */(jsObj.shape.getSlotType(ownOffset) & JSShape.FLAG_ACCESSOR) == 0 && site.getChainDepth() < 3) {
 					int arity = args.length;

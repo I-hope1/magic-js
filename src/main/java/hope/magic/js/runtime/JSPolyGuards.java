@@ -96,76 +96,159 @@ public final class JSPolyGuards {
 				MH_COUNT_SWITCH_INVOKE_MISS = null;
 			}
 			MH_MEGA_INVOKE_0 = LOOKUP.findStatic(JSPolyGuards.class, "megaInvoke0",
-			 MethodType.methodType(Object.class, ChainedCallSite.class, String.class, Object.class));
+			 MethodType.methodType(Object.class, ChainedCallSite.class, String.class, ChainedCallSite.MegaEntry[].class, Object.class));
 			MH_MEGA_INVOKE_1 = LOOKUP.findStatic(JSPolyGuards.class, "megaInvoke1",
-			 MethodType.methodType(Object.class, ChainedCallSite.class, String.class, Object.class, Object.class));
+			 MethodType.methodType(Object.class, ChainedCallSite.class, String.class, ChainedCallSite.MegaEntry[].class, Object.class, Object.class));
 			MH_MEGA_INVOKE_2 = LOOKUP.findStatic(JSPolyGuards.class, "megaInvoke2",
-			 MethodType.methodType(Object.class, ChainedCallSite.class, String.class, Object.class, Object.class, Object.class));
+			 MethodType.methodType(Object.class, ChainedCallSite.class, String.class, ChainedCallSite.MegaEntry[].class, Object.class, Object.class, Object.class));
 			MH_MEGA_INVOKE_3 = LOOKUP.findStatic(JSPolyGuards.class, "megaInvoke3",
-			 MethodType.methodType(Object.class, ChainedCallSite.class, String.class, Object.class, Object.class, Object.class, Object.class));
+			 MethodType.methodType(Object.class, ChainedCallSite.class, String.class, ChainedCallSite.MegaEntry[].class, Object.class, Object.class, Object.class, Object.class));
 			MH_MEGA_INVOKE_4 = LOOKUP.findStatic(JSPolyGuards.class, "megaInvoke4",
-			 MethodType.methodType(Object.class, ChainedCallSite.class, String.class, Object.class, Object.class, Object.class, Object.class, Object.class));
+			 MethodType.methodType(Object.class, ChainedCallSite.class, String.class, ChainedCallSite.MegaEntry[].class, Object.class, Object.class, Object.class, Object.class, Object.class));
 			MH_MEGA_INVOKE_N = LOOKUP.findStatic(JSPolyGuards.class, "megaInvokeN",
-			 MethodType.methodType(Object.class, ChainedCallSite.class, String.class, Object.class, Object[].class));
+			 MethodType.methodType(Object.class, ChainedCallSite.class, String.class, ChainedCallSite.MegaEntry[].class, Object.class, Object[].class));
 		} catch (Throwable t) {
 			throw new ExceptionInInitializerError(t);
 		}
 	}
 
-	private static JSFunction lookupOrResolveMegaFunc(ChainedCallSite site, String methodName, Object target) {
+	private static ChainedCallSite.MegaEntry lookupOrResolveMegaEntry(ChainedCallSite site, String methodName, Object target) {
 		if (target instanceof JSObject jsObj) {
+			JSShape shape = jsObj.shape;
+			if (ChainedCallSite.MEGA_MRU) {
+				ChainedCallSite.MegaEntry mru = site.mruMegaEntry;
+				if (mru != null && mru.shape == shape
+				    && (mru.expectedProto == null || mru.expectedProto == jsObj.getPrototype())) {
+					return mru;
+				}
+			}
 			ChainedCallSite.MegaEntry[] cache = site.megaInvokeCache;
 			if (cache != null) {
-				JSShape                   shape = jsObj.shape;
 				ChainedCallSite.MegaEntry entry = cache[(shape.id * ChainedCallSite.PHI_32) >>> 27];
 				if (entry != null && entry.shape == shape
 				    && (entry.expectedProto == null || entry.expectedProto == jsObj.getPrototype())) {
-					return entry.func;
+					if (ChainedCallSite.MEGA_MRU) {
+						site.mruMegaEntry = entry;
+					}
+					return entry;
 				}
 			}
-			return site.resolveAndCacheMegaProtoFunc(jsObj, methodName);
+			return site.resolveAndCacheMegaProtoEntry(jsObj, methodName);
 		}
 		return null;
 	}
 
-	public static Object megaInvoke0(ChainedCallSite site, String methodName, Object target) throws Throwable {
-		JSFunction fn = lookupOrResolveMegaFunc(site, methodName, target);
-		if (fn != null) return fn.call0(null, target);
+	private static Object megaInvokeSlow0(ChainedCallSite site, String methodName, Object target) throws Throwable {
+		ChainedCallSite.MegaEntry entry = lookupOrResolveMegaEntry(site, methodName, target);
+		if (entry != null) {
+			JSCallableObject co = entry.callable;
+			return co != null ? co.call0(null, target) : entry.func.call0(null, target);
+		}
 		return JSLinker.invokeGeneric(target, NO_ARGS, methodName);
 	}
 
-	public static Object megaInvoke1(ChainedCallSite site, String methodName, Object target, Object a0) throws Throwable {
-		JSFunction fn = lookupOrResolveMegaFunc(site, methodName, target);
-		if (fn != null) return fn.call1(null, target, a0);
+	private static Object megaInvokeSlow1(ChainedCallSite site, String methodName, Object target, Object a0) throws Throwable {
+		ChainedCallSite.MegaEntry entry = lookupOrResolveMegaEntry(site, methodName, target);
+		if (entry != null) {
+			JSCallableObject co = entry.callable;
+			return co != null ? co.call1(null, target, a0) : entry.func.call1(null, target, a0);
+		}
 		return JSLinker.invokeGeneric(target, new Object[]{a0}, methodName);
 	}
 
-	public static Object megaInvoke2(ChainedCallSite site, String methodName, Object target, Object a0, Object a1) throws Throwable {
-		JSFunction fn = lookupOrResolveMegaFunc(site, methodName, target);
-		if (fn != null) return fn.call2(null, target, a0, a1);
+	private static Object megaInvokeSlow2(ChainedCallSite site, String methodName, Object target, Object a0, Object a1) throws Throwable {
+		ChainedCallSite.MegaEntry entry = lookupOrResolveMegaEntry(site, methodName, target);
+		if (entry != null) {
+			JSCallableObject co = entry.callable;
+			return co != null ? co.call2(null, target, a0, a1) : entry.func.call2(null, target, a0, a1);
+		}
 		return JSLinker.invokeGeneric(target, new Object[]{a0, a1}, methodName);
 	}
 
-	public static Object megaInvoke3(ChainedCallSite site, String methodName, Object target, Object a0, Object a1, Object a2) throws Throwable {
-		JSFunction fn = lookupOrResolveMegaFunc(site, methodName, target);
-		if (fn != null) return fn.call3(null, target, a0, a1, a2);
+	private static Object megaInvokeSlow3(ChainedCallSite site, String methodName, Object target, Object a0, Object a1, Object a2) throws Throwable {
+		ChainedCallSite.MegaEntry entry = lookupOrResolveMegaEntry(site, methodName, target);
+		if (entry != null) {
+			JSCallableObject co = entry.callable;
+			return co != null ? co.call3(null, target, a0, a1, a2) : entry.func.call3(null, target, a0, a1, a2);
+		}
 		return JSLinker.invokeGeneric(target, new Object[]{a0, a1, a2}, methodName);
 	}
 
-	public static Object megaInvoke4(ChainedCallSite site, String methodName, Object target, Object a0, Object a1, Object a2, Object a3) throws Throwable {
-		JSFunction fn = lookupOrResolveMegaFunc(site, methodName, target);
-		if (fn != null) return fn.call4(null, target, a0, a1, a2, a3);
+	private static Object megaInvokeSlow4(ChainedCallSite site, String methodName, Object target, Object a0, Object a1, Object a2, Object a3) throws Throwable {
+		ChainedCallSite.MegaEntry entry = lookupOrResolveMegaEntry(site, methodName, target);
+		if (entry != null) {
+			JSCallableObject co = entry.callable;
+			return co != null ? co.call4(null, target, a0, a1, a2, a3) : entry.func.call4(null, target, a0, a1, a2, a3);
+		}
 		return JSLinker.invokeGeneric(target, new Object[]{a0, a1, a2, a3}, methodName);
 	}
 
-	public static Object megaInvokeN(ChainedCallSite site, String methodName, Object target, Object[] args) throws Throwable {
-		JSFunction fn = lookupOrResolveMegaFunc(site, methodName, target);
-		if (fn != null) return fn.call(null, target, args);
+	public static Object megaInvoke0(ChainedCallSite site, String methodName, ChainedCallSite.MegaEntry[] cache, Object target) throws Throwable {
+		if (target instanceof JSObject jsObj) {
+			JSShape shape = jsObj.shape;
+			ChainedCallSite.MegaEntry e = cache[(shape.id * ChainedCallSite.PHI_32) >>> 27];
+			if (e != null && e.shape == shape && e.expectedProto == null && e.callable != null) {
+				return e.callable.call0(null, target);
+			}
+		}
+		return megaInvokeSlow0(site, methodName, target);
+	}
+
+	public static Object megaInvoke1(ChainedCallSite site, String methodName, ChainedCallSite.MegaEntry[] cache, Object target, Object a0) throws Throwable {
+		if (target instanceof JSObject jsObj) {
+			JSShape shape = jsObj.shape;
+			ChainedCallSite.MegaEntry e = cache[(shape.id * ChainedCallSite.PHI_32) >>> 27];
+			if (e != null && e.shape == shape && e.expectedProto == null && e.callable != null) {
+				return e.callable.call1(null, target, a0);
+			}
+		}
+		return megaInvokeSlow1(site, methodName, target, a0);
+	}
+
+	public static Object megaInvoke2(ChainedCallSite site, String methodName, ChainedCallSite.MegaEntry[] cache, Object target, Object a0, Object a1) throws Throwable {
+		if (target instanceof JSObject jsObj) {
+			JSShape shape = jsObj.shape;
+			ChainedCallSite.MegaEntry e = cache[(shape.id * ChainedCallSite.PHI_32) >>> 27];
+			if (e != null && e.shape == shape && e.expectedProto == null && e.callable != null) {
+				return e.callable.call2(null, target, a0, a1);
+			}
+		}
+		return megaInvokeSlow2(site, methodName, target, a0, a1);
+	}
+
+	public static Object megaInvoke3(ChainedCallSite site, String methodName, ChainedCallSite.MegaEntry[] cache, Object target, Object a0, Object a1, Object a2) throws Throwable {
+		if (target instanceof JSObject jsObj) {
+			JSShape shape = jsObj.shape;
+			ChainedCallSite.MegaEntry e = cache[(shape.id * ChainedCallSite.PHI_32) >>> 27];
+			if (e != null && e.shape == shape && e.expectedProto == null && e.callable != null) {
+				return e.callable.call3(null, target, a0, a1, a2);
+			}
+		}
+		return megaInvokeSlow3(site, methodName, target, a0, a1, a2);
+	}
+
+	public static Object megaInvoke4(ChainedCallSite site, String methodName, ChainedCallSite.MegaEntry[] cache, Object target, Object a0, Object a1, Object a2, Object a3) throws Throwable {
+		if (target instanceof JSObject jsObj) {
+			JSShape shape = jsObj.shape;
+			ChainedCallSite.MegaEntry e = cache[(shape.id * ChainedCallSite.PHI_32) >>> 27];
+			if (e != null && e.shape == shape && e.expectedProto == null && e.callable != null) {
+				return e.callable.call4(null, target, a0, a1, a2, a3);
+			}
+		}
+		return megaInvokeSlow4(site, methodName, target, a0, a1, a2, a3);
+	}
+
+	public static Object megaInvokeN(ChainedCallSite site, String methodName, ChainedCallSite.MegaEntry[] cache, Object target, Object[] args) throws Throwable {
+		ChainedCallSite.MegaEntry entry = lookupOrResolveMegaEntry(site, methodName, target);
+		if (entry != null) {
+			JSCallableObject co = entry.callable;
+			return co != null ? co.call(null, target, args) : entry.func.call(null, target, args);
+		}
 		return JSLinker.invokeGeneric(target, args, methodName);
 	}
 
 	/**
-	 * 构建共享超态调用分派器：统一通过 JSFunction.call* invokeinterface 派发，避免继续按形态展开 switch 触发 C2 内联膨胀。
+	 * 构建共享超态调用分派器：统一通过 JSCallableObject.call* invokevirtual 派发，避免继续按形态展开 switch 触发 C2 内联膨胀。
 	 */
 	public static MethodHandle buildPolyInvokeMega(ChainedCallSite site, String methodName, MethodType siteType) {
 		int arity = siteType.parameterCount() - 1;
@@ -175,9 +258,9 @@ public final class JSPolyGuards {
 			case 2 -> MH_MEGA_INVOKE_2;
 			case 3 -> MH_MEGA_INVOKE_3;
 			case 4 -> MH_MEGA_INVOKE_4;
-			default -> MH_MEGA_INVOKE_N.asCollector(3, Object[].class, arity);
+			default -> MH_MEGA_INVOKE_N.asCollector(4, Object[].class, arity);
 		};
-		MethodHandle bound = MethodHandles.insertArguments(raw, 0, site, methodName);
+		MethodHandle bound = MethodHandles.insertArguments(raw, 0, site, methodName, site.getOrCreateMegaInvokeCache());
 		if (siteType.returnType() == double.class) {
 			bound = MethodHandles.filterReturnValue(bound, JSLinker.MH_TO_DOUBLE);
 		}

@@ -28,7 +28,8 @@ public class JSCompiler {
 	 IN_JSOps       = Type.getInternalName(JSOps.class),
 	 IN_JSScript    = Type.getInternalName(JSScript.class),
 	 IN_JSUndefined = Type.getInternalName(JSUndefined.class),
-	 IN_JSObject    = Type.getInternalName(JSObject.class),
+	 IN_JSObject         = Type.getInternalName(JSObject.class),
+	 IN_JSCallableObject = Type.getInternalName(JSCallableObject.class),
 	 IN_JSArray          = Type.getInternalName(JSArray.class),
 	 IN_JSIndexOps       = Type.getInternalName(JSIndexOps.class),
 	 IN_JSShape          = Type.getInternalName(JSShape.class),
@@ -5554,14 +5555,14 @@ public class JSCompiler {
 			}
 			String sourceFile = CURRENT_SOURCE_FILE.get();
 			if (sourceFile == null || sourceFile.isEmpty()) sourceFile = "eval.js";
-			if (ChainedCallSite.CENSUS) {
+			if (ChainedCallSite.TRACK_CALLER_META) {
 				ChainedCallSite.recordCensusFunction(dotClassName, functionName, sourceFile, body != null ? body.line : -1);
 			}
 			ClassWriter cw = new FastClassWriter(ClassWriter.COMPUTE_FRAMES | ClassWriter.COMPUTE_MAXS);
 			cw.visitSource(sourceFile, null);
-			cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL, funcClassName, null, IN_JSObject, isAsync
-			 ? new String[]{Type.getInternalName(JSFunction.class), "hope/magic/js/runtime/JSLinker$AsyncJSFunction"}
-			 : new String[]{Type.getInternalName(JSFunction.class)});
+			cw.visit(Opcodes.V1_8, Opcodes.ACC_PUBLIC | Opcodes.ACC_FINAL, funcClassName, null, IN_JSCallableObject, isAsync
+			 ? new String[]{"hope/magic/js/runtime/JSLinker$AsyncJSFunction"}
+			 : null);
 
 			// public JSContext cx;
 			cw.visitField(Opcodes.ACC_PUBLIC, "cx", "L" + IN_JSContext + ";", null, null).visitEnd();
@@ -5572,7 +5573,7 @@ public class JSCompiler {
 			MethodVisitor initCxScopeMv = cw.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "(L" + IN_JSContext + ";L" + IN_JSObject + ";)V", null, null);
 			initCxScopeMv.visitCode();
 			initCxScopeMv.visitVarInsn(Opcodes.ALOAD, 0);
-			initCxScopeMv.visitMethodInsn(Opcodes.INVOKESPECIAL, IN_JSObject, "<init>", "()V", false);
+			initCxScopeMv.visitMethodInsn(Opcodes.INVOKESPECIAL, IN_JSCallableObject, "<init>", "()V", false);
 			initCxScopeMv.visitVarInsn(Opcodes.ALOAD, 0);
 			initCxScopeMv.visitVarInsn(Opcodes.ALOAD, 1);
 			initCxScopeMv.visitFieldInsn(Opcodes.PUTFIELD, funcClassName, "cx", "L" + IN_JSContext + ";");

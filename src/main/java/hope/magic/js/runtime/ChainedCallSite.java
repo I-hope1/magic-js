@@ -14,13 +14,13 @@ public class ChainedCallSite extends MutableCallSite {
 	private static int clampCap(int val) {
 		return (val < 0) ? 0 : Math.min(val, MAX_CHAIN_DEPTH);
 	}
-	private             int          chainDepth      = 0;
+	private volatile    int          chainDepth      = 0;
 	private volatile    boolean      megamorphic     = false;
 	private             MethodHandle megamorphicTarget;
 
 	private final List<WeakReference<Class<?>>> recordedClasses = new ArrayList<>(4);
 
-	private       int       polyCount       = 0;
+	private volatile int       polyCount       = 0;
 	private final JSShape[] recordedShapes  = new JSShape[MAX_CHAIN_DEPTH];
 	private final long[]    recordedEntries = new long[MAX_CHAIN_DEPTH];
 	public static long packCacheEntry(int shapeId, byte type, int offset) {
@@ -53,17 +53,57 @@ public class ChainedCallSite extends MutableCallSite {
 	public static final LongAdder STATS_HITS   = new LongAdder();
 	public static final LongAdder STATS_MISSES = new LongAdder();
 
+	public static final int NESTED_FANOUT_LIMIT = Integer.getInteger("magic.js.nested.fanout.limit", 6);
 	public static final boolean CENSUS = Boolean.getBoolean("magic.js.ic.census");
+	public static final String  FORCE_MEGA_SPEC = System.getProperty("magic.js.force.mega.sites", "").trim();
+	public static final boolean TRACK_CALLER_META = CENSUS || !FORCE_MEGA_SPEC.isEmpty();
 	private static final java.util.concurrent.ConcurrentLinkedQueue<WeakReference<ChainedCallSite>> CENSUS_SITES =
 	 CENSUS ? new java.util.concurrent.ConcurrentLinkedQueue<>() : null;
 	private static final java.util.concurrent.ConcurrentHashMap<String, String> CENSUS_FUNCTIONS =
 	 CENSUS ? new java.util.concurrent.ConcurrentHashMap<>() : null;
+	private static final java.util.concurrent.ConcurrentHashMap<String, CallerMeta> CALLER_META_MAP =
+	 TRACK_CALLER_META ? new java.util.concurrent.ConcurrentHashMap<>() : null;
+
+	private record CallerMeta(String name, int line) {}
+
+	private record ForceRule(String selector, String method, int cap) {}
+
+	private static final List<ForceRule> FORCE_MEGA_RULES = parseForceMegaRules(FORCE_MEGA_SPEC);
+
+	private static List<ForceRule> parseForceMegaRules(String spec) {
+		if (spec == null || spec.isEmpty()) return Collections.emptyList();
+		List<ForceRule> rules = new ArrayList<>();
+		for (String raw : spec.split(",")) {
+			String tok = raw.trim();
+			if (tok.isEmpty()) continue;
+			int cap = 2;
+			int slash = tok.lastIndexOf('/');
+			if (slash > 0 && slash < tok.length() - 1) {
+				try {
+					cap = Math.max(0, Math.min(MAX_CHAIN_DEPTH, Integer.parseInt(tok.substring(slash + 1).trim())));
+					tok = tok.substring(0, slash).trim();
+				} catch (NumberFormatException ignored) { }
+			}
+			int colon = tok.indexOf(':');
+			if (colon > 0) {
+				rules.add(new ForceRule(tok.substring(0, colon).trim(), tok.substring(colon + 1).trim(), cap));
+			} else {
+				rules.add(new ForceRule("*", tok, cap));
+			}
+		}
+		return rules;
+	}
 
 	public static void recordCensusFunction(String dotClassName, String name, String sourceFile, int line) {
-		if (!CENSUS || CENSUS_FUNCTIONS == null) return;
+		if (!TRACK_CALLER_META) return;
 		String label = (name != null && !name.isEmpty()) ? name : "<anonymous>";
-		String loc = (sourceFile != null ? sourceFile : "eval.js") + ":" + line;
-		CENSUS_FUNCTIONS.put(dotClassName, label + " @ " + loc);
+		if (CALLER_META_MAP != null) {
+			CALLER_META_MAP.put(dotClassName, new CallerMeta(label, line));
+		}
+		if (CENSUS && CENSUS_FUNCTIONS != null) {
+			String loc = (sourceFile != null ? sourceFile : "eval.js") + ":" + line;
+			CENSUS_FUNCTIONS.put(dotClassName, label + " @ " + loc);
+		}
 	}
 
 	static {
@@ -72,23 +112,208 @@ public class ChainedCallSite extends MutableCallSite {
 		}
 	}
 
-	private String censusKind;
-	private String censusName;
-	private String invokeMethodName;
+	private String             censusKind;
+	private String             censusName;
+	private String             invokeMethodName;
+	private String             callerMetaDesc;
+	private int                forcedInvokeCap = -1;
+	private Class<?>           ownerClass;
+	private volatile Class<?>[] polyInvokeTargetClasses;
+
+	private static final class CallerGraphNode {
+		final Class<?>                             fnClass;
+		final List<WeakReference<ChainedCallSite>> ownedSites       = new ArrayList<>(8);
+		final List<WeakReference<ChainedCallSite>> dependentCallers = new ArrayList<>(4);
+
+		CallerGraphNode(Class<?> fnClass) {
+			this.fnClass = fnClass;
+		}
+
+		synchronized void addOwnedSite(ChainedCallSite site) {
+			compactAndAdd(ownedSites, site);
+		}
+
+		synchronized void addDependentCaller(ChainedCallSite site) {
+			compactAndAdd(dependentCallers, site);
+		}
+
+		synchronized List<ChainedCallSite> snapshotOwned() {
+			return snapshotList(ownedSites);
+		}
+
+		synchronized List<ChainedCallSite> snapshotDependents() {
+			return snapshotList(dependentCallers);
+		}
+
+		private static void compactAndAdd(List<WeakReference<ChainedCallSite>> list, ChainedCallSite site) {
+			for (int i = list.size() - 1; i >= 0; i--) {
+				ChainedCallSite existing = list.get(i).get();
+				if (existing == null) {
+					list.remove(i);
+				} else if (existing == site) {
+					return;
+				}
+			}
+			list.add(new WeakReference<>(site));
+		}
+
+		private static List<ChainedCallSite> snapshotList(List<WeakReference<ChainedCallSite>> list) {
+			if (list.isEmpty()) return Collections.emptyList();
+			List<ChainedCallSite> out = new ArrayList<>(list.size());
+			for (int i = list.size() - 1; i >= 0; i--) {
+				ChainedCallSite s = list.get(i).get();
+				if (s == null) {
+					list.remove(i);
+				} else {
+					out.add(s);
+				}
+			}
+			return out;
+		}
+	}
+
+	private static final ClassValue<CallerGraphNode> CALLER_GRAPH = new ClassValue<>() {
+		@Override
+		protected CallerGraphNode computeValue(Class<?> type) {
+			return new CallerGraphNode(type);
+		}
+	};
+
+	public void setOwnerClass(Class<?> cls) {
+		if (NESTED_FANOUT_LIMIT <= 0 || cls == null) return;
+		this.ownerClass = cls;
+		CALLER_GRAPH.get(cls).addOwnedSite(this);
+	}
+
+	private static int computeClassWeight(Class<?> fnClass, int depth, Set<Class<?>> path) {
+		if (fnClass == null || depth > 3 || !path.add(fnClass)) {
+			return 1;
+		}
+		try {
+			int                   weight = 1;
+			List<ChainedCallSite> sites  = CALLER_GRAPH.get(fnClass).snapshotOwned();
+			for (ChainedCallSite s : sites) {
+				if (s.megamorphic) continue;
+				if (s.invokeMethodName != null) {
+					int        n       = s.polyInvokeCount;
+					Class<?>[] targets = s.polyInvokeTargetClasses;
+					if (n >= 2 && targets != null) {
+						int limit = Math.min(n, targets.length);
+						int sum   = 0;
+						for (int i = 0; i < limit; i++) {
+							sum += computeClassWeight(targets[i], depth + 1, path);
+						}
+						if (limit > 0) {
+							weight += Math.max(1, sum - 1);
+						}
+					} else if (n == 1 && targets != null && targets.length > 0 && targets[0] != null) {
+						weight += (computeClassWeight(targets[0], depth + 1, path) - 1);
+					}
+				} else if (!s.isOffsetEquivalent() && (s.polyCount >= 2 || s.chainDepth >= 2)) {
+					weight += 1;
+				}
+			}
+			return weight;
+		} finally {
+			path.remove(fnClass);
+		}
+	}
+
+	private int computeProjectedSiteFanout(Class<?>[] targets, int count, Class<?> extraTarget) {
+		Set<Class<?>> path = new HashSet<>(8);
+		if (ownerClass != null) path.add(ownerClass);
+		int sum = 0;
+		if (targets != null) {
+			int limit = Math.min(count, targets.length);
+			for (int i = 0; i < limit; i++) {
+				sum += computeClassWeight(targets[i], 1, path);
+			}
+		}
+		if (extraTarget != null) {
+			sum += computeClassWeight(extraTarget, 1, path);
+		}
+		return sum;
+	}
+
+	private static void notifyOwnerFanoutChanged(Class<?> startClass) {
+		if (NESTED_FANOUT_LIMIT <= 0 || startClass == null) return;
+		ArrayDeque<Class<?>> queue   = new ArrayDeque<>();
+		Set<Class<?>>        visited = new HashSet<>();
+		queue.add(startClass);
+		visited.add(startClass);
+		int steps = 0;
+		while (!queue.isEmpty() && steps++ < 64) {
+			Class<?>              cur     = queue.poll();
+			List<ChainedCallSite> parents = CALLER_GRAPH.get(cur).snapshotDependents();
+			for (ChainedCallSite p : parents) {
+				p.recheckNestedFanout();
+				Class<?> pOwner = p.ownerClass;
+				if (pOwner != null && visited.add(pOwner)) {
+					queue.add(pOwner);
+				}
+			}
+		}
+	}
+
+	public boolean recheckNestedFanout() {
+		if (NESTED_FANOUT_LIMIT <= 0 || megamorphic || polyInvokeCount < 2) {
+			return false;
+		}
+		synchronized (this) {
+			if (megamorphic || polyInvokeCount < 2) return false;
+			int fanout = computeProjectedSiteFanout(polyInvokeTargetClasses, polyInvokeCount, null);
+			if (fanout > NESTED_FANOUT_LIMIT) {
+				if (relinkCount < MAX_RELINKS) {
+					relinkCount++;
+				}
+				downgradePolyInvokeToMega();
+				return true;
+			}
+		}
+		return false;
+	}
+
+	private boolean downgradePolyInvokeToMega() {
+		megamorphic = true;
+		if (invokeMethodName != null) {
+			MethodHandle mega = JSPolyGuards.buildPolyInvokeMega(this, invokeMethodName, type());
+			if (mega != null) {
+				setTarget(mega);
+				return false;
+			}
+		}
+		getOrCreateDirectCache();
+		if (megamorphicTarget != null) setTarget(megamorphicTarget.asType(type()));
+		return false;
+	}
 
 	static final class MegaEntry {
-		final JSShape    shape;
-		final JSObject   expectedProto;
-		final JSFunction func;
+		final JSShape          shape;
+		final JSObject         expectedProto;
+		final JSFunction       func;
+		final JSCallableObject callable;
 
 		MegaEntry(JSShape shape, JSObject expectedProto, JSFunction func) {
 			this.shape = shape;
 			this.expectedProto = expectedProto;
 			this.func = func;
+			this.callable = (func instanceof JSCallableObject co) ? co : null;
 		}
 	}
 
+	public static final boolean MEGA_MRU = Boolean.getBoolean("magic.js.mega.mru");
+
+	volatile MegaEntry   mruMegaEntry;
 	volatile MegaEntry[] megaInvokeCache;
+
+	public synchronized MegaEntry[] getOrCreateMegaInvokeCache() {
+		MegaEntry[] c = this.megaInvokeCache;
+		if (c == null) {
+			c = new MegaEntry[32];
+			this.megaInvokeCache = c;
+		}
+		return c;
+	}
 
 	public void setInvokeMethodName(String name) {
 		this.invokeMethodName = name;
@@ -125,16 +350,55 @@ public class ChainedCallSite extends MutableCallSite {
 			cache = new MegaEntry[32];
 			this.megaInvokeCache = cache;
 		}
-		JSObject expectedProto = jsObj.hasUniqueProtoKeyedShape() ? null : proto;
-		int      idx           = (jsObj.shape.id * PHI_32) >>> 27;
-		cache[idx] = new MegaEntry(jsObj.shape, expectedProto, foundFunc);
+		JSObject  expectedProto = jsObj.hasUniqueProtoKeyedShape() ? null : proto;
+		int       idx           = (jsObj.shape.id * PHI_32) >>> 27;
+		MegaEntry entry         = new MegaEntry(jsObj.shape, expectedProto, foundFunc);
+		cache[idx] = entry;
+		if (MEGA_MRU) {
+			this.mruMegaEntry = entry;
+		}
 		return foundFunc;
+	}
+
+	MegaEntry resolveAndCacheMegaProtoEntry(JSObject jsObj, String methodName) {
+		if (resolveAndCacheMegaProtoFunc(jsObj, methodName) == null) return null;
+		MegaEntry mru = this.mruMegaEntry;
+		if (mru != null && mru.shape == jsObj.shape) return mru;
+		MegaEntry[] cache = this.megaInvokeCache;
+		return cache != null ? cache[(jsObj.shape.id * PHI_32) >>> 27] : null;
 	}
 
 	public void setCensusTag(String kind, String name) {
 		if (CENSUS) {
 			this.censusKind = kind;
 			this.censusName = name;
+		}
+	}
+
+	public void setInvokeCallerInfo(MethodHandles.Lookup caller, String methodName) {
+		if (!TRACK_CALLER_META || caller == null) return;
+		String cls = caller.lookupClass().getName();
+		CallerMeta meta = CALLER_META_MAP != null ? CALLER_META_MAP.get(cls) : null;
+		int line = meta != null ? meta.line() : -1;
+		String fn = meta != null ? meta.name() : "<script>";
+		if (CENSUS) {
+			this.callerMetaDesc = (line >= 0 ? ("L" + line + ":" + fn) : cls);
+		}
+		if (!FORCE_MEGA_RULES.isEmpty() && methodName != null) {
+			String lineStr = Integer.toString(line);
+			String lLineStr = "L" + line;
+			for (ForceRule r : FORCE_MEGA_RULES) {
+				boolean methodMatch = "*".equals(r.method()) || r.method().equals(methodName);
+				if (!methodMatch) continue;
+				boolean selMatch = "*".equals(r.selector())
+				 || (line >= 0 && (r.selector().equals(lineStr) || r.selector().equals(lLineStr)))
+				 || r.selector().equals(fn)
+				 || r.selector().equals(cls);
+				if (selMatch) {
+					this.forcedInvokeCap = r.cap();
+					break;
+				}
+			}
 		}
 	}
 
@@ -232,6 +496,9 @@ public class ChainedCallSite extends MutableCallSite {
 			recordedShapes[polyCount] = shape;
 			recordedEntries[polyCount] = packCacheEntry(shapeId, type, offset);
 			polyCount++;
+			if (polyCount == 2 && NESTED_FANOUT_LIMIT > 0 && ownerClass != null && !isOffsetEquivalent()) {
+				notifyOwnerFanoutChanged(ownerClass);
+			}
 			return;
 		}
 
@@ -291,6 +558,9 @@ public class ChainedCallSite extends MutableCallSite {
 		}
 		MethodHandle guard = MethodHandles.guardWithTest(test, fastTarget.asType(type()), getTarget());
 		setTarget(guard);
+		if (chainDepth == 2 && NESTED_FANOUT_LIMIT > 0 && ownerClass != null) {
+			notifyOwnerFanoutChanged(ownerClass);
+		}
 		return true;
 	}
 
@@ -413,9 +683,10 @@ public class ChainedCallSite extends MutableCallSite {
 			}
 		}
 
-		if (polyInvokeCount >= FLAT_INVOKE_CAP) {
+		int effectiveCap = (forcedInvokeCap >= 0) ? forcedInvokeCap : FLAT_INVOKE_CAP;
+		if (polyInvokeCount >= effectiveCap) {
 			megamorphic = true;
-			if (FLAT_INVOKE_CAP < MAX_CHAIN_DEPTH && invokeMethodName != null) {
+			if (effectiveCap < MAX_CHAIN_DEPTH && invokeMethodName != null) {
 				MethodHandle mega = JSPolyGuards.buildPolyInvokeMega(this, invokeMethodName, type());
 				if (mega != null) {
 					setTarget(mega);
@@ -516,8 +787,9 @@ public class ChainedCallSite extends MutableCallSite {
 
 	public synchronized boolean invalidateFromProto() {
 		if (megamorphic) {
+			this.mruMegaEntry = null;
 			if (this.megaInvokeCache != null) {
-				this.megaInvokeCache = null;
+				Arrays.fill(this.megaInvokeCache, null);
 			}
 			return false;
 		}
@@ -567,15 +839,36 @@ public class ChainedCallSite extends MutableCallSite {
 	public boolean installPolyProtoInvokeDirect(JSShape shape, List<JSObject> watchedProtos, int[] epochs,
 	                                            MethodHandle test, MethodHandle exactCall,
 	                                            JSContext.ScriptConstState constState, int constEpoch) {
+		return installPolyProtoInvokeDirect(shape, watchedProtos, epochs, test, exactCall, constState, constEpoch, null);
+	}
+
+	public boolean installPolyProtoInvokeDirect(JSShape shape, List<JSObject> watchedProtos, int[] epochs,
+	                                            MethodHandle test, MethodHandle exactCall,
+	                                            JSContext.ScriptConstState constState, int constEpoch,
+	                                            Class<?> targetFuncClass) {
 		for (int i = 0; i < watchedProtos.size(); i++) {
 			watchedProtos.get(i).registerProtoSite(this);
 		}
-		return commitPolyProtoInvokeDirect(shape, watchedProtos, epochs, test, exactCall, constState, constEpoch);
+		if (NESTED_FANOUT_LIMIT > 0 && targetFuncClass != null) {
+			CALLER_GRAPH.get(targetFuncClass).addDependentCaller(this);
+		}
+		boolean becamePoly;
+		boolean result;
+		synchronized (this) {
+			int prevCount = polyInvokeCount;
+			result = commitPolyProtoInvokeDirectLocked(shape, watchedProtos, epochs, test, exactCall, constState, constEpoch, targetFuncClass);
+			becamePoly = (result && polyInvokeCount >= 2 && polyInvokeCount != prevCount) || (!result && megamorphic);
+		}
+		if (becamePoly && NESTED_FANOUT_LIMIT > 0 && ownerClass != null) {
+			notifyOwnerFanoutChanged(ownerClass);
+		}
+		return result;
 	}
 
-	private synchronized boolean commitPolyProtoInvokeDirect(JSShape shape, List<JSObject> watchedProtos, int[] epochs,
-	                                                       MethodHandle test, MethodHandle exactCall,
-	                                                       JSContext.ScriptConstState constState, int constEpoch) {
+	private boolean commitPolyProtoInvokeDirectLocked(JSShape shape, List<JSObject> watchedProtos, int[] epochs,
+	                                                  MethodHandle test, MethodHandle exactCall,
+	                                                  JSContext.ScriptConstState constState, int constEpoch,
+	                                                  Class<?> targetFuncClass) {
 		if (megamorphic) return false;
 		if (constState != null && !constState.isValidAtEpoch(constEpoch)) return false;
 		for (int i = 0; i < watchedProtos.size(); i++) {
@@ -589,28 +882,35 @@ public class ChainedCallSite extends MutableCallSite {
 				return true;
 			}
 		}
-		if (polyInvokeCount >= FLAT_INVOKE_CAP) {
-			megamorphic = true;
-			if (FLAT_INVOKE_CAP < MAX_CHAIN_DEPTH && invokeMethodName != null) {
-				MethodHandle mega = JSPolyGuards.buildPolyInvokeMega(this, invokeMethodName, type());
-				if (mega != null) {
-					setTarget(mega);
-					return false;
-				}
+		int effectiveCap = (forcedInvokeCap >= 0) ? forcedInvokeCap : FLAT_INVOKE_CAP;
+		if (polyInvokeCount >= effectiveCap) {
+			if (effectiveCap < MAX_CHAIN_DEPTH) {
+				return downgradePolyInvokeToMega();
 			}
+			megamorphic = true;
 			getOrCreateDirectCache();
 			if (megamorphicTarget != null) setTarget(megamorphicTarget.asType(type()));
 			return false;
 		}
+		if (NESTED_FANOUT_LIMIT > 0 && polyInvokeCount >= 1 && forcedInvokeCap < 0) {
+			int projected = computeProjectedSiteFanout(polyInvokeTargetClasses, polyInvokeCount, targetFuncClass);
+			if (projected > NESTED_FANOUT_LIMIT) {
+				return downgradePolyInvokeToMega();
+			}
+		}
 		if (polyInvokeShapes == null) {
 			polyInvokeShapes = new JSShape[MAX_CHAIN_DEPTH];
 			polyInvokeTargets = new MethodHandle[MAX_CHAIN_DEPTH];
+			polyInvokeTargetClasses = new Class<?>[MAX_CHAIN_DEPTH];
 		}
 		MethodType   siteType    = type();
 		MethodHandle fbTyped     = (initialFallback != null) ? initialFallback.asType(siteType) : getTarget();
 		MethodHandle directCall  = exactCall.asType(siteType);
 		polyInvokeShapes[polyInvokeCount] = shape;
 		polyInvokeTargets[polyInvokeCount] = directCall;
+		if (polyInvokeTargetClasses != null) {
+			polyInvokeTargetClasses[polyInvokeCount] = targetFuncClass;
+		}
 		polyInvokeCount++;
 		chainDepth++;
 
@@ -640,6 +940,8 @@ public class ChainedCallSite extends MutableCallSite {
 		this.polyInvokeCount = 0;
 		if (this.polyInvokeShapes != null) Arrays.fill(this.polyInvokeShapes, null);
 		if (this.polyInvokeTargets != null) Arrays.fill(this.polyInvokeTargets, null);
+		if (this.polyInvokeTargetClasses != null) Arrays.fill(this.polyInvokeTargetClasses, null);
+		this.mruMegaEntry = null;
 		if (this.megaInvokeCache != null) Arrays.fill(this.megaInvokeCache, null);
 		Arrays.fill(recordedShapes, null);
 		Arrays.fill(recordedEntries, 0L);
@@ -734,8 +1036,9 @@ public class ChainedCallSite extends MutableCallSite {
 					}
 					sb.append("]");
 				}
-				notable.add(String.format("  %-14s %-18s state=%-12s depth=%d poly=%d inv=%d offEq=%s relink=%d %s",
-				 kind, name, stateLabel, depth, pCount, piCount, offEq, relink, sb.toString()));
+				notable.add(String.format("  %-14s %-18s state=%-12s depth=%d poly=%d inv=%d offEq=%s relink=%d %s%s",
+				 kind, name, stateLabel, depth, pCount, piCount, offEq, relink, sb.toString(),
+				 s.callerMetaDesc != null ? (" caller=" + s.callerMetaDesc) : ""));
 			}
 		}
 
@@ -750,7 +1053,7 @@ public class ChainedCallSite extends MutableCallSite {
 		System.out.println("RELINK_HIST=" + relinkHist);
 		System.out.println("JSPOLYGUARDS=" + JSPolyGuards.formatCensusCounters());
 		System.out.println("NOTABLE_SITES (count=" + notable.size() + "):");
-		notable.stream().sorted().limit(80).forEach(System.out::println);
+		notable.stream().sorted().limit(200).forEach(System.out::println);
 		System.out.println("=== IC_CENSUS_END ===");
 		if (CENSUS_FUNCTIONS != null && !CENSUS_FUNCTIONS.isEmpty()) {
 			String mapOut = System.getProperty("magic.js.ic.census.map");
