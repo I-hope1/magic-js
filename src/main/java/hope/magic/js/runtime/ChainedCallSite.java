@@ -53,7 +53,72 @@ public class ChainedCallSite extends MutableCallSite {
 	public static final LongAdder STATS_HITS   = new LongAdder();
 	public static final LongAdder STATS_MISSES = new LongAdder();
 
-	public static final int NESTED_FANOUT_LIMIT = Integer.getInteger("magic.js.nested.fanout.limit", 6);
+	public static final int DEFAULT_C2_NESTED_FANOUT_LIMIT = 6;
+	public static final int DEFAULT_GRAAL_NESTED_FANOUT_LIMIT = 0;
+
+	/**
+	 * 嵌套多态 invoke 扇出限流阈值：
+	 * - 显式指定 {@code -Dmagic.js.nested.fanout.limit=<N>} 时始终优先生效；
+	 * - 未显式指定时按当前 JIT 自适应：检测到 {@code UseJVMCICompiler=true} 默认为 {@code 0}（禁用），
+	 *   否则回落为 {@code 6}（非 JVMCI JDK 抛出 {@code IllegalArgumentException} 等异常时同样回落为 {@code 6}）。
+	 *
+	 * <p>实测范围说明：
+	 * - Graal JIT 默认 {@code 0} 目前仅在 Oracle GraalVM 21 (21.0.12+7-LTS-jvmci-23.1-b96) 上验证，
+	 *   不代表所有 GraalVM 版本均一致；
+	 * - C2 维持 {@code 6} 仅在 2 核机器上验证（多核环境下编译线程竞争缓解后的收敛表现待复核）。
+	 */
+	public static final int NESTED_FANOUT_LIMIT = resolveNestedFanoutLimit(
+	 System.getProperty("magic.js.nested.fanout.limit")
+	);
+
+	public static boolean isJvmciCompilerEnabled() {
+		// 廉价前置过滤：HotSpot 仅在 EnableJVMCI 时导出 jdk.internal.vm.ci.enabled=true（JDK 21/24/25 均适用，不依赖易变的 java.vm.version 格式）。
+		// 非 JVMCI JDK 在此处直接返回 false（~0 ms，不触发 ManagementFactory/JMX 类加载，独立 JVM 可省约 14 ms）。
+		if (!isJvmciEnabledProperty(System.getProperty("jdk.internal.vm.ci.enabled"))) {
+			return false;
+		}
+		try {
+			com.sun.management.HotSpotDiagnosticMXBean mx =
+			 java.lang.management.ManagementFactory.getPlatformMXBean(com.sun.management.HotSpotDiagnosticMXBean.class);
+			if (mx == null) return false;
+			com.sun.management.VMOption opt = mx.getVMOption("UseJVMCICompiler");
+			return opt != null && "true".equalsIgnoreCase(opt.getValue());
+		} catch (Throwable ignored) {
+			// 非 JVMCI JDK 会抛出 IllegalArgumentException；缺少 jdk.management 时可能抛 LinkageError，统一保守回落
+			return false;
+		}
+	}
+
+	public static boolean isJvmciEnabledProperty(String propValue) {
+		return "true".equalsIgnoreCase(propValue);
+	}
+
+	public static int resolveNestedFanoutLimit(String explicitProp) {
+		if (explicitProp != null) {
+			String trimmed = explicitProp.trim();
+			if (!trimmed.isEmpty()) {
+				try {
+					return Integer.decode(trimmed);
+				} catch (NumberFormatException ignored) {
+				}
+			}
+		}
+		return isJvmciCompilerEnabled() ? DEFAULT_GRAAL_NESTED_FANOUT_LIMIT : DEFAULT_C2_NESTED_FANOUT_LIMIT;
+	}
+
+	public static int resolveNestedFanoutLimit(String explicitProp, boolean jvmciEnabled) {
+		if (explicitProp != null) {
+			String trimmed = explicitProp.trim();
+			if (!trimmed.isEmpty()) {
+				try {
+					return Integer.decode(trimmed);
+				} catch (NumberFormatException ignored) {
+					// 与 Integer.getInteger 行为一致：非法数字时回落到默认值
+				}
+			}
+		}
+		return jvmciEnabled ? DEFAULT_GRAAL_NESTED_FANOUT_LIMIT : DEFAULT_C2_NESTED_FANOUT_LIMIT;
+	}
 	public static final boolean CENSUS = Boolean.getBoolean("magic.js.ic.census");
 	public static final String  FORCE_MEGA_SPEC = System.getProperty("magic.js.force.mega.sites", "").trim();
 	public static final boolean TRACK_CALLER_META = CENSUS || !FORCE_MEGA_SPEC.isEmpty();
@@ -1043,6 +1108,7 @@ public class ChainedCallSite extends MutableCallSite {
 		}
 
 		System.out.println("=== IC_CENSUS_BEGIN ===");
+		System.out.printf("CONFIG nestedFanoutLimit=%d jvmciEnabled=%s explicitProp=%s%n", NESTED_FANOUT_LIMIT, isJvmciCompilerEnabled(), System.getProperty("magic.js.nested.fanout.limit"));
 		System.out.printf("TOTAL sites=%d unlinked=%d mono=%d offsetEqPoly=%d flatPoly=%d mega=%d%n",
 		 alive.size(), total[0], total[1], total[2], total[3], total[4]);
 		for (var e : byKind.entrySet()) {
