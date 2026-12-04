@@ -1,0 +1,7 @@
+Date: 2026-12-04
+Commit: dfa0073 (base c1b8684)
+CPU Cores: 2 (x86_64)
+OS: Linux 6.12.105+
+Loadavg at archive: 0.92 1.55 1.06 2/212 8988
+JDK: java version "21.0.12" 2026-07-21 LTS Java(TM) SE Runtime Environment Oracle GraalVM 21.0.12+7.1 (build 21.0.12+7-LTS-jvmci-23.1-b96) Java HotSpot(TM) 64-Bit Server VM Oracle GraalVM 21.0.12+7.1 (build 21.0.12+7-LTS-jvmci-23.1-b96, mixed mode, sharing) 
+GraalJS: 23.1.13
