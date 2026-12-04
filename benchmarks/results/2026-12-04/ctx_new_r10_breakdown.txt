@@ -1,0 +1,15 @@
+# 4-Stage Cost Breakdown of ctx_new_r10 (warm JVM, 10 warmup + 20 measured rounds)
+# Commit: dfa0073 (HEAD 6ba7e17)
+# JDK: Oracle GraalVM 21.0.12+7-LTS-jvmci-23.1-b96, 2-core x86_64 Linux
+
+VERIFY deltaBlue() Planner.makePlan calls: magic=5 vs graal=5 (match=true)
+
+Stage 1: new JSContext()              median=  0.01 ms (mean=  0.11 ms,   0.0%)
+Stage 2: JSLexer + JSParser           median=  1.94 ms (mean=  2.74 ms,   2.4%)
+Stage 3: JSCompiler.compile+defineCls median= 22.62 ms (mean= 23.80 ms,  27.4%)
+Stage 4a: script.run(ctx) top-level   median=  6.18 ms (mean=  6.29 ms,   7.5%)
+Stage 4b: first cold deltaBlue()      median= 50.94 ms (mean= 49.11 ms,  61.7%)
+TOTAL (1+2+3+4a+4b)                   median= 82.52 ms (mean= 82.05 ms)
+
+Variant A: Same JSContext repeated eval + deltaBlue() (n=20):            median= 85.48 ms (mean= 85.80 ms)
+Variant B: Fresh JSContext + REUSED pre-compiled JSScript (n=20):        median= 12.03 ms (mean= 13.24 ms)

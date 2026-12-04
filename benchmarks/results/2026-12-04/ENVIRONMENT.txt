@@ -1,7 +1,12 @@
 Date: 2026-12-04
-Commit: dfa0073 (base c1b8684)
 CPU Cores: 2 (x86_64)
 OS: Linux 6.12.105+
-Loadavg at archive: 0.92 1.55 1.06 2/212 8988
+Loadavg at archive: 0.52 0.66 0.77 1/194 9413
 JDK: java version "21.0.12" 2026-07-21 LTS Java(TM) SE Runtime Environment Oracle GraalVM 21.0.12+7.1 (build 21.0.12+7-LTS-jvmci-23.1-b96) Java HotSpot(TM) 64-Bit Server VM Oracle GraalVM 21.0.12+7.1 (build 21.0.12+7-LTS-jvmci-23.1-b96, mixed mode, sharing) 
 GraalJS: 23.1.13
+
+File-to-Commit Provenance:
+- interop_extra_graal.json   : produced on e18f874 (same runtime code as dfa0073); contains i01b_escaping + shared-Engine ctx_new_i01/ctx_new_r10
+- interop_extra_c2.json      : produced on e18f874 (same runtime code as dfa0073); contains i01b_escaping_magic under -XX:-UseJVMCICompiler
+- cold_2x2_interleaved.txt   : produced comparing c1b8684 vs e18f874 (same runtime code as dfa0073)
+- ctx_new_r10_breakdown.txt  : produced on 6ba7e17 (same runtime code as dfa0073)
