@@ -1374,7 +1374,7 @@ public class JSCompiler {
 			ctx.preInferredTypes.put(decl.name, mergeTypes(existing, init != null ? init : VarType.OBJECT));
 		}
 
-		for (int round = 0; round < 3; round++) {
+		for (int round = 0; round < 8; round++) {
 			boolean changed = false;
 			for (Node.VarDecl decl : varDecls) {
 				VarType current  = ctx.preInferredTypes.get(decl.name);
@@ -1890,19 +1890,29 @@ public class JSCompiler {
 	}
 
 	private static boolean isBoundedIntLoopVar(String name, CompileContext ctx) {
-		if (ctx == null || ctx.rootNode == null) return false;
+		return isBoundedIntLoopVar(name, ctx, true, false);
+	}
+
+	private static boolean isSafeIntSquareLoopVar(String name, CompileContext ctx) {
+		return isBoundedIntLoopVar(name, ctx, true, true);
+	}
+
+	private static boolean isBoundedIntLoopVar(String name, CompileContext ctx, boolean allowBoundVar, boolean requireSquareSafe) {
+		if (ctx == null || ctx.rootNode == null || ctx.capturedVars.contains(name)) return false;
+		if (!ctx.preInferredTypes.containsKey(name) && ctx.getLocal(name) == null) return false;
 		Set<Node.ForStmt> boundedLoops = new HashSet<>();
-		collectBoundedForLoops(name, ctx.rootNode, boundedLoops);
+		collectBoundedForLoops(name, ctx.rootNode, allowBoundVar ? ctx : null, requireSquareSafe, boundedLoops);
 		if (boundedLoops.isEmpty()) return false;
 		return !hasWriteOutsideBoundedLoopHeaders(name, ctx.rootNode, boundedLoops);
 	}
 
-	private static void collectBoundedForLoops(String name, Node node, Set<Node.ForStmt> out) {
+	private static void collectBoundedForLoops(String name, Node node, CompileContext ctx, boolean requireSquareSafe,
+	                                           Set<Node.ForStmt> out) {
 		if (node == null || node instanceof Node.FunctionDecl || node instanceof Node.FunctionExpr) return;
-		if (node instanceof Node.ForStmt forStmt && isLoopVarMatching(name, forStmt)) {
+		if (node instanceof Node.ForStmt forStmt && isLoopVarMatching(name, forStmt, ctx, requireSquareSafe)) {
 			out.add(forStmt);
 		}
-		forEachChildNode(node, child -> collectBoundedForLoops(name, child, out));
+		forEachChildNode(node, child -> collectBoundedForLoops(name, child, ctx, requireSquareSafe, out));
 	}
 
 	private static boolean hasWriteOutsideBoundedLoopHeaders(String name, Node node, Set<Node.ForStmt> boundedLoops) {
@@ -1914,6 +1924,9 @@ public class JSCompiler {
 			// Header init and update are the bounded loop control; condition and body must already have no writes
 			return hasWriteOutsideBoundedLoopHeaders(name, forStmt.condition, boundedLoops)
 			       || hasWriteOutsideBoundedLoopHeaders(name, forStmt.body, boundedLoops);
+		}
+		if (node instanceof Node.VarDecl vd && vd.name.equals(name) && vd.init != null) {
+			return true;
 		}
 		if (node instanceof Node.AssignExpr assign) {
 			if (assign.target instanceof Node.IdentifierExpr id && id.name.equals(name)) return true;
@@ -1935,41 +1948,93 @@ public class JSCompiler {
 		return found[0];
 	}
 
-	private static boolean isLoopVarMatching(String name, Node.ForStmt f) {
+	private static boolean isLoopVarMatching(String name, Node.ForStmt f, CompileContext ctx, boolean requireSquareSafe) {
+		double maxInit = requireSquareSafe ? 31_622 : 1_000_000_000;
 		boolean initMatch = false;
 		if (f.init instanceof Node.VarDecl vd && vd.name.equals(name)) {
 			if (vd.init instanceof Node.LiteralExpr lit && lit.value instanceof Number num) {
 				double v = num.doubleValue();
-				if (v >= 0 && v <= 1_000_000_000 && v == Math.floor(v)) initMatch = true;
+				if (v >= 0 && v <= maxInit && v == Math.floor(v)) initMatch = true;
 			}
 		} else if (f.init instanceof Node.AssignExpr assign && assign.target instanceof Node.IdentifierExpr id && id.name.equals(name)) {
 			if (assign.value instanceof Node.LiteralExpr lit && lit.value instanceof Number num) {
 				double v = num.doubleValue();
-				if (v >= 0 && v <= 1_000_000_000 && v == Math.floor(v)) initMatch = true;
+				if (v >= 0 && v <= maxInit && v == Math.floor(v)) initMatch = true;
 			}
 		}
 		if (!initMatch) return false;
 
-		if (f.condition instanceof Node.BinaryExpr bin) {
-			if (bin.left instanceof Node.IdentifierExpr id && id.name.equals(name)) {
-				if (bin.op == TokenType.LT || bin.op == TokenType.LTE) {
-					boolean boundOk = false;
-					if (bin.right instanceof Node.LiteralExpr lit && lit.value instanceof Number num) {
-						double v = num.doubleValue();
-						if (v >= 0 && v <= 1_000_000_000) boundOk = true;
-					} else if (bin.right instanceof Node.MemberAccessExpr mem && "length".equals(mem.property)) {
-						boundOk = true;
-					}
-					if (boundOk) {
-						if (f.update instanceof Node.UnaryExpr un && (un.op == TokenType.PLUS_PLUS)
-						    && un.expr instanceof Node.IdentifierExpr uid && uid.name.equals(name)) {
-							return !hasAssignmentTo(name, f.condition) && !hasAssignmentTo(name, f.body);
+		if (f.condition instanceof Node.BinaryExpr bin && (bin.op == TokenType.LT || bin.op == TokenType.LTE)) {
+			boolean isLinearLhs = bin.left instanceof Node.IdentifierExpr id && id.name.equals(name);
+			boolean isSquareLhs = !isLinearLhs && bin.left instanceof Node.BinaryExpr mul && mul.op == TokenType.STAR
+			                      && mul.left instanceof Node.IdentifierExpr ml && ml.name.equals(name)
+			                      && mul.right instanceof Node.IdentifierExpr mr && mr.name.equals(name);
+			if (isLinearLhs || isSquareLhs) {
+				boolean boundOk = false;
+				if (bin.right instanceof Node.LiteralExpr lit && lit.value instanceof Number num) {
+					double v = num.doubleValue();
+					double maxLit = (requireSquareSafe && isLinearLhs) ? 31_622 : 1_000_000_000;
+					if (v >= 0 && v <= maxLit) boundOk = true;
+				} else if (!requireSquareSafe && bin.right instanceof Node.MemberAccessExpr mem && "length".equals(mem.property)) {
+					boundOk = true;
+				} else if (ctx != null && bin.right instanceof Node.IdentifierExpr bid && !bid.name.equals(name)
+				           && !ctx.capturedVars.contains(bid.name)) {
+					if (isBoundedIntLoopVar(bid.name, ctx, false, false)) {
+						// Literal-bounded loop var stays <= 1e9 unless its own upper bound is .length (which can exceed 1e9)
+						boundOk = !requireSquareSafe || isBoundedBySmallIntLiteral(bid.name, ctx);
+					} else if (!requireSquareSafe && (bin.op == TokenType.LT || isSquareLhs)) {
+						LocalVar bv = ctx.getLocal(bid.name);
+						VarType  bt = (bv != null) ? bv.type : ctx.preInferredTypes.get(bid.name);
+						if (bt == VarType.INT && (bv != null || ctx.preInferredTypes.containsKey(bid.name))) {
+							boundOk = true;
 						}
+					}
+				}
+				if (boundOk) {
+					if (f.update instanceof Node.UnaryExpr un && (un.op == TokenType.PLUS_PLUS)
+					    && un.expr instanceof Node.IdentifierExpr uid && uid.name.equals(name)) {
+						return !hasAssignmentTo(name, f.condition) && !hasAssignmentTo(name, f.body);
 					}
 				}
 			}
 		}
 		return false;
+	}
+
+	/** Checks that all bounded loops for {@code name} use explicit <= 1e9 numeric literal bounds (not .length). */
+	private static boolean isBoundedBySmallIntLiteral(String name, CompileContext ctx) {
+		if (ctx == null || ctx.rootNode == null || ctx.capturedVars.contains(name)) return false;
+		if (!ctx.preInferredTypes.containsKey(name) && ctx.getLocal(name) == null) return false;
+		Set<Node.ForStmt> strictLoops = new HashSet<>();
+		collectBoundedForLoops(name, ctx.rootNode, null, false, strictLoops);
+		if (strictLoops.isEmpty() || hasWriteOutsideBoundedLoopHeaders(name, ctx.rootNode, strictLoops)) return false;
+		for (Node.ForStmt f : strictLoops) {
+			if (!(f.condition instanceof Node.BinaryExpr bin) || !(bin.right instanceof Node.LiteralExpr lit)
+			    || !(lit.value instanceof Number num) || num.doubleValue() > 1_000_000_000) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	private static boolean isSafeIntSquareExpr(Node node, CompileContext ctx) {
+		if (node instanceof Node.BinaryExpr mul && mul.op == TokenType.STAR
+		    && mul.left instanceof Node.IdentifierExpr ml && mul.right instanceof Node.IdentifierExpr mr
+		    && ml.name.equals(mr.name)) {
+			return inferVarType(ml, ctx) == VarType.INT && isSafeIntSquareLoopVar(ml.name, ctx);
+		}
+		return false;
+	}
+
+	private static void compileIntOrSafeSquare(Node node, CompileContext ctx) {
+		if (isSafeIntSquareExpr(node, ctx)) {
+			Node.BinaryExpr mul = (Node.BinaryExpr) node;
+			compileNodeAsInt(mul.left, ctx);
+			ctx.mv.visitInsn(Opcodes.DUP);
+			ctx.mv.visitInsn(Opcodes.IMUL);
+		} else {
+			compileNodeAsInt(node, ctx);
+		}
 	}
 
 	private static boolean hasAssignmentTo(String name, Node node) {
@@ -6877,6 +6942,25 @@ public class JSCompiler {
 								mv.visitJumpInsn(getZeroCompareOpcode(op, jumpOnTrue), targetLabel);
 								return;
 							}
+						} else if (mLeftType == VarType.INT && inferVarType(modBin.right, ctx) == VarType.INT) {
+							// 动态 INT 变量取模判零 (如 i % j === 0 / i % j !== 0)：避免 DREM/fmod，并保留除数为 0 时 NaN 语义守卫
+							compileNodeAsInt(modBin.left, ctx);
+							compileNodeAsInt(modBin.right, ctx);
+							mv.visitInsn(Opcodes.DUP);
+							Label divZero = new Label();
+							Label done    = new Label();
+							mv.visitJumpInsn(Opcodes.IFEQ, divZero);
+							mv.visitInsn(Opcodes.IREM);
+							mv.visitJumpInsn(getZeroCompareOpcode(op, jumpOnTrue), targetLabel);
+							mv.visitJumpInsn(Opcodes.GOTO, done);
+							mv.visitLabel(divZero);
+							mv.visitInsn(Opcodes.POP2);
+							boolean isEq = (op == TokenType.EQ || op == TokenType.EQ_EQ);
+							if (isEq != jumpOnTrue) {
+								mv.visitJumpInsn(Opcodes.GOTO, targetLabel);
+							}
+							mv.visitLabel(done);
+							return;
 						}
 					}
 				}
@@ -6884,22 +6968,24 @@ public class JSCompiler {
 				VarType leftType  = inferVarType(bin.left, ctx);
 				VarType rightType = inferVarType(bin.right, ctx);
 
-				// 特化 1: INT 比较与 0 比较单操作数跳转
-				if (leftType == VarType.INT && rightType == VarType.INT) {
-					if (isZeroLiteral(bin.right)) {
+				// 特化 1: INT / 安全整型平方比较与 0 比较单操作数跳转
+				boolean leftIntOrSq  = leftType == VarType.INT || isSafeIntSquareExpr(bin.left, ctx);
+				boolean rightIntOrSq = rightType == VarType.INT || isSafeIntSquareExpr(bin.right, ctx);
+				if (leftIntOrSq && rightIntOrSq) {
+					if (leftType == VarType.INT && isZeroLiteral(bin.right)) {
 						compileNodeAsInt(bin.left, ctx);
 						mv.visitJumpInsn(getZeroCompareOpcode(op, jumpOnTrue), targetLabel);
 						return;
 					}
-					if (isZeroLiteral(bin.left)) {
+					if (rightType == VarType.INT && isZeroLiteral(bin.left)) {
 						compileNodeAsInt(bin.right, ctx);
 						mv.visitJumpInsn(getZeroCompareOpcode(invertCompareOp(op), jumpOnTrue), targetLabel);
 						return;
 					}
 
-					// 两个非 0 的 int 比较 (IF_ICMPxx)
-					compileNodeAsInt(bin.left, ctx);
-					compileNodeAsInt(bin.right, ctx);
+					// 两个非 0 的 int（或安全整型平方表达式 j * j）比较 (IF_ICMPxx)
+					compileIntOrSafeSquare(bin.left, ctx);
+					compileIntOrSafeSquare(bin.right, ctx);
 					mv.visitJumpInsn(getIntCompareOpcode(op, jumpOnTrue), targetLabel);
 					return;
 				}

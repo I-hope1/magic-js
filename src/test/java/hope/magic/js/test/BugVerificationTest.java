@@ -1631,6 +1631,154 @@ public class BugVerificationTest {
 		// outer per rep = sum_leaves(step(1)) + (1+2+3+4) = 24 + 10 = 34 => 680
 		Assertions.assertEquals("240,680", r1);
 	}
+
+	@Test
+	public void testBoundedIntLoopSquareAndDynamicIremBytecodeAndSemantics() {
+		String primeScript = """
+		 var sum = 0;
+		 for (var i = 2; i < 1000; i++) {
+		   var isPrime = 1;
+		   for (var j = 2; j * j <= i; j++) {
+		     if (i % j === 0) {
+		       isPrime = 0;
+		     }
+		   }
+		   if (isPrime === 1) {
+		     sum += i;
+		   }
+		 }
+		 sum;
+		 """;
+
+		byte[] bytes = hope.magic.js.compiler.JSCompiler.compileToBytes(primeScript, "prime_bytecode_check.js");
+		org.objectweb.asm.tree.ClassNode cn = new org.objectweb.asm.tree.ClassNode();
+		new org.objectweb.asm.ClassReader(bytes).accept(cn, 0);
+		boolean sawIrem = false, sawImul = false, sawDrem = false, sawDmul = false;
+		int checkedMethods = 0;
+		for (org.objectweb.asm.tree.MethodNode mn : cn.methods) {
+			if (!"runImpl".equals(mn.name) && !"runDoubleImpl".equals(mn.name)) continue;
+			checkedMethods++;
+			for (org.objectweb.asm.tree.AbstractInsnNode insn : mn.instructions) {
+				int op = insn.getOpcode();
+				if (op == org.objectweb.asm.Opcodes.IREM) sawIrem = true;
+				if (op == org.objectweb.asm.Opcodes.IMUL) sawImul = true;
+				if (op == org.objectweb.asm.Opcodes.DREM) sawDrem = true;
+				if (op == org.objectweb.asm.Opcodes.DMUL) sawDmul = true;
+			}
+		}
+		Assertions.assertTrue(checkedMethods > 0, "Expected runImpl/runDoubleImpl methods");
+		Assertions.assertTrue(sawIrem, "Expected IREM for dynamic i % j === 0");
+		Assertions.assertTrue(sawImul, "Expected IMUL for bounded j * j <= i");
+		Assertions.assertFalse(sawDrem, "Unexpected DREM in prime loop");
+		Assertions.assertFalse(sawDmul, "Unexpected DMUL in prime loop");
+
+		JSContext cx = new JSContext();
+		Assertions.assertEquals(76127.0, ((Number) cx.eval(primeScript)).doubleValue());
+
+		// Edge semantics for dynamic int % int ==/===/!=/!== 0 (including divisor 0 -> NaN, negative values, MIN_VALUE % -1)
+		String edgeCases = """
+		 function checkEdges(a, b) {
+		   var x = a | 0;
+		   var y = b | 0;
+		   var r1 = (x % y === 0);
+		   var r2 = (0 === (x % y));
+		   var r3 = (x % y == 0);
+		   var r4 = (x % y !== 0);
+		   var r5 = (x % y != 0);
+		   return [r1, r2, r3, r4, r5].join(",");
+		 }
+		 [
+		   checkEdges(12, 4),
+		   checkEdges(12, 5),
+		   checkEdges(5, 0),
+		   checkEdges(0, 0),
+		   checkEdges(-12, 4),
+		   checkEdges(-12, -5),
+		   checkEdges(-2147483648, -1)
+		 ].join("|");
+		 """;
+		Assertions.assertEquals(
+		 "true,true,true,false,false|"
+		 + "false,false,false,true,true|"
+		 + "false,false,false,true,true|"
+		 + "false,false,false,true,true|"
+		 + "true,true,true,false,false|"
+		 + "false,false,false,true,true|"
+		 + "true,true,true,false,false",
+		 cx.eval(edgeCases)
+		);
+	}
+
+	@Test
+	public void testBoundedIntLoopOverflowAndClosureGuardEdgeCases() {
+		// 1. j <= intVar must NOT use int32 IINC (otherwise lim = 2147483647 wraps to Integer.MIN_VALUE)
+		String lteIntParamSrc = """
+		 var lim = (Date.now() & 0) | 0x7fffffff;
+		 var last = -1;
+		 for (var j = 0; j <= lim; j++) {
+		   last = j;
+		   break;
+		 }
+		 last;
+		 """;
+		byte[] lteBytes = hope.magic.js.compiler.JSCompiler.compileToBytes(lteIntParamSrc, "lte_int_guard.js");
+		org.objectweb.asm.tree.ClassNode lteCn = new org.objectweb.asm.tree.ClassNode();
+		new org.objectweb.asm.ClassReader(lteBytes).accept(lteCn, 0);
+		boolean sawIincOnLte = false;
+		int lteChecked = 0;
+		for (org.objectweb.asm.tree.MethodNode mn : lteCn.methods) {
+			if (!"runImpl".equals(mn.name) && !"runDoubleImpl".equals(mn.name)) continue;
+			lteChecked++;
+			for (org.objectweb.asm.tree.AbstractInsnNode insn : mn.instructions) {
+				if (insn.getOpcode() == org.objectweb.asm.Opcodes.IINC) sawIincOnLte = true;
+			}
+		}
+		Assertions.assertTrue(lteChecked > 0, "Expected runImpl/runDoubleImpl methods");
+		Assertions.assertFalse(sawIincOnLte, "j <= arbitraryIntVar must not infer j as int32 IINC");
+
+		JSContext cx = new JSContext();
+		// 2. fakeArr.length = 5e9 (> 2^31-1): j * j <= fakeArr.length crosses j = 46341; must NOT overflow IMUL
+		Assertions.assertEquals(70711.0, ((Number) cx.eval("""
+		 function squareLengthBound() {
+		   var fakeArr = { length: 5000000000 };
+		   var j;
+		   for (j = 2; j * j <= fakeArr.length; j++) {}
+		   return j;
+		 }
+		 squareLengthBound();
+		 """)).doubleValue());
+
+		// 3. Re-declared var i = 5e9 after a bounded loop must disqualify i from bounding j as int32 square
+		Assertions.assertEquals(70711.0, ((Number) cx.eval("""
+		 function redeclaredUpperBound() {
+		   for (var i = 0; i < 5; i++) {}
+		   var i = 5000000000;
+		   for (var j = 2; j * j <= i; j++) {}
+		   return j;
+		 }
+		 redeclaredUpperBound();
+		 """)).doubleValue());
+
+		// 4. Closure mutating loop bound i to fractional/large double must prevent unsound int32 specialization of i or j
+		Assertions.assertEquals(4.0, ((Number) cx.eval("""
+		 function closureMutatedBound() {
+		   var total = 0;
+		   var done = false;
+		   for (var i = 0; i < 3; i++) {
+		     var mutate = function() { i = 1.5; };
+		     if (!done) {
+		       done = true;
+		       mutate();
+		     }
+		     for (var j = 0; j < i; j++) {
+		       total += j;
+		     }
+		   }
+		   return total;
+		 }
+		 closureMutatedBound();
+		 """)).doubleValue());
+	}
 }
 
 
