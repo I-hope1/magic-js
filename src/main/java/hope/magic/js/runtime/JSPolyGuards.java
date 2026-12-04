@@ -79,7 +79,7 @@ public final class JSPolyGuards {
 			MH_IS_MATCH_PROP_AND_BASE_TYPE_INLINE = LOOKUP.findStatic(
 			 JSPolyGuards.class,
 			 "isMatchPropAndBaseTypeAtInline",
-			 MethodType.methodType(boolean.class, int.class, byte.class, long.class, long.class, Object.class)
+			 MethodType.methodType(boolean.class, int.class, byte.class, long.class, int.class, Object.class)
 			);
 			MH_IS_MATCH_PROP_AND_BASE_TYPE = LOOKUP.findStatic(
 			 JSPolyGuards.class,
@@ -984,10 +984,10 @@ public final class JSPolyGuards {
 	}
 
 	public static boolean isMatchPropAndBaseTypeAtInline(int propId, byte expectedBaseType, long keyFieldOffset,
-	                                                    long typeFieldOffset, Object target) {
+	                                                    int typeShift, Object target) {
 		return target instanceof JSObject jsObj
 		       && UNSAFE.getInt(jsObj.shape, keyFieldOffset) == propId
-		       && (UNSAFE.getByte(jsObj.shape, typeFieldOffset) & JSShape.TYPE_MASK) == expectedBaseType;
+		       && ((int) (jsObj.shape.slotTypes >>> typeShift) & JSShape.TYPE_MASK) == expectedBaseType;
 	}
 
 	public static boolean isMatchPropAndBaseTypeAt(int propId, int offset, byte expectedBaseType, Object target) {
@@ -1007,7 +1007,7 @@ public final class JSPolyGuards {
 		if (off >= 0 && off < JSShape.INLINE_PROPERTY_CAPACITY) {
 			return MethodHandles.insertArguments(
 			 MH_IS_MATCH_PROP_AND_BASE_TYPE_INLINE,
-			 0, propId, expectedBaseType, JSShape.SHAPE_KEY_OFFSETS[off], JSShape.SHAPE_TYPE_OFFSETS[off]
+			 0, propId, expectedBaseType, JSShape.SHAPE_KEY_OFFSETS[off], off << 3
 			);
 		}
 		return MethodHandles.insertArguments(MH_IS_MATCH_PROP_AND_BASE_TYPE, 0, propId, off, expectedBaseType);

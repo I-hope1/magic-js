@@ -48,7 +48,6 @@ public final class JSShape {
 	public static final int  TRANSITION_TYPE_MASK        = 0x3F;
 
 	public static final long[] SHAPE_KEY_OFFSETS  = new long[INLINE_PROPERTY_CAPACITY];
-	public static final long[] SHAPE_TYPE_OFFSETS = new long[INLINE_PROPERTY_CAPACITY];
 
 	public static final byte TYPE_UNKNOWN = 0;
 	public static final byte TYPE_DOUBLE  = 1;
@@ -86,12 +85,9 @@ public final class JSShape {
 			if (!Magic.isInstalled()) Magic.install();
 			for (int i = 0; i < INLINE_PROPERTY_CAPACITY; i++) {
 				long kOff = LinkerHelper.getFieldOffset(JSShape.class, "k" + i);
-				long tOff = LinkerHelper.getFieldOffset(JSShape.class, "t" + i);
 				SHAPE_KEY_OFFSETS[i] = kOff;
-				SHAPE_TYPE_OFFSETS[i] = tOff;
 				if (i < 4) {
 					BootStableHolder.SHAPE_KEY_OFFSETS[i] = kOff;
-					BootStableHolder.SHAPE_TYPE_OFFSETS[i] = tOff;
 				}
 			}
 		} catch (Throwable t) {
@@ -129,9 +125,9 @@ public final class JSShape {
 		return (id >= 0 && id < BITMASK_MAX_SHAPES) ? (1L << id) : 0L;
 	}
 
-	// In-Shape 内联 0~7 键 (与对象前 8 个 in-object 槽位对齐，消除高频对象/Prototype 的 overflowKeys 溢出分配)
-	public final int k0, k1, k2, k3, k4, k5, k6, k7;
-	public final byte t0, t1, t2, t3, t4, t5, t6, t7;
+	// In-Shape 内联 0~7 键与槽位类型位打包 (与对象前 8 个 in-object 槽位对齐，消除高频对象/Prototype 的 overflow 分配)
+	public final int  k0, k1, k2, k3, k4, k5, k6, k7;
+	public final long slotTypes; // t0..t7 按每槽位 8 位小端打包：slot i 位于 bits [i*8 .. i*8+7]，彻底免疫 JVM 字段重排
 
 	// 仅当属性 > 8 时才降级分配的溢出数组
 	public final int[]  overflowKeys;
@@ -156,40 +152,32 @@ public final class JSShape {
 
 		if (parent == null) {
 			this.k0 = -1;
-			this.t0 = 0;
 			this.k1 = -1;
-			this.t1 = 0;
 			this.k2 = -1;
-			this.t2 = 0;
 			this.k3 = -1;
-			this.t3 = 0;
 			this.k4 = -1;
-			this.t4 = 0;
 			this.k5 = -1;
-			this.t5 = 0;
 			this.k6 = -1;
-			this.t6 = 0;
 			this.k7 = -1;
-			this.t7 = 0;
+			this.slotTypes = 0L;
 			this.overflowKeys = null;
 			this.overflowTypes = null;
 		} else {
 			this.k0 = (count == 1) ? propId : parent.k0;
-			this.t0 = (count == 1) ? propType : parent.t0;
 			this.k1 = (count == 2) ? propId : parent.k1;
-			this.t1 = (count == 2) ? propType : parent.t1;
 			this.k2 = (count == 3) ? propId : parent.k2;
-			this.t2 = (count == 3) ? propType : parent.t2;
 			this.k3 = (count == 4) ? propId : parent.k3;
-			this.t3 = (count == 4) ? propType : parent.t3;
 			this.k4 = (count == 5) ? propId : parent.k4;
-			this.t4 = (count == 5) ? propType : parent.t4;
 			this.k5 = (count == 6) ? propId : parent.k5;
-			this.t5 = (count == 6) ? propType : parent.t5;
 			this.k6 = (count == 7) ? propId : parent.k6;
-			this.t6 = (count == 7) ? propType : parent.t6;
 			this.k7 = (count == INLINE_PROPERTY_CAPACITY) ? propId : parent.k7;
-			this.t7 = (count == INLINE_PROPERTY_CAPACITY) ? propType : parent.t7;
+
+			long st = parent.slotTypes;
+			if (count >= 1 && count <= INLINE_PROPERTY_CAPACITY) {
+				int shift = (count - 1) << 3;
+				st = (st & ~(0xFFL << shift)) | ((propType & 0xFFL) << shift);
+			}
+			this.slotTypes = st;
 
 			if (count <= INLINE_PROPERTY_CAPACITY) {
 				this.overflowKeys = null;
@@ -257,21 +245,20 @@ public final class JSShape {
 		this.propertyCount = count;
 
 		this.k0 = count > 0 ? propIds[0] : -1;
-		this.t0 = count > 0 ? types[0] : 0;
 		this.k1 = count > 1 ? propIds[1] : -1;
-		this.t1 = count > 1 ? types[1] : 0;
 		this.k2 = count > 2 ? propIds[2] : -1;
-		this.t2 = count > 2 ? types[2] : 0;
 		this.k3 = count > 3 ? propIds[3] : -1;
-		this.t3 = count > 3 ? types[3] : 0;
 		this.k4 = count > 4 ? propIds[4] : -1;
-		this.t4 = count > 4 ? types[4] : 0;
 		this.k5 = count > 5 ? propIds[5] : -1;
-		this.t5 = count > 5 ? types[5] : 0;
 		this.k6 = count > 6 ? propIds[6] : -1;
-		this.t6 = count > 6 ? types[6] : 0;
 		this.k7 = count > 7 ? propIds[7] : -1;
-		this.t7 = count > 7 ? types[7] : 0;
+
+		long st = 0L;
+		int  inlineTypeCount = Math.min(count, INLINE_PROPERTY_CAPACITY);
+		for (int i = 0; i < inlineTypeCount; i++) {
+			st |= (types[i] & 0xFFL) << (i << 3);
+		}
+		this.slotTypes = st;
 
 		if (count <= INLINE_PROPERTY_CAPACITY) {
 			this.overflowKeys = null;
@@ -333,12 +320,12 @@ public final class JSShape {
 
 	/**
 	 * 【性能极致优化】:
-	 * 基于 JVM 内部真实字段偏移 {@link BootStableHolder#SHAPE_TYPE_OFFSETS} 结合 {@link Unsafe#getByte(Object, long)} 进行平直读取。
-	 * 方法体精确压缩至 26 字节（远低于 MaxInlineSize=35），彻底消除阶梯 if 与深层 Rest 方法调用开销。
+	 * 前 8 槽位的类型字节直接位打包在 {@link #slotTypes} 中，通过单次无符号右移提取，
+	 * 零 {@link Unsafe} 依赖且彻底免疫 HotSpot 字段重排（方法体远低于 MaxInlineSize=35）。
 	 */
 	public byte getSlotType(int offset) {
 		if ((offset & -INLINE_PROPERTY_CAPACITY) == 0) {
-			return UNSAFE.getByte(this, SHAPE_TYPE_OFFSETS[offset]);
+			return (byte) (this.slotTypes >>> (offset << 3));
 		}
 		return getOverflowSlotType(offset);
 	}

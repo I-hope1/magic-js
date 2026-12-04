@@ -1,12 +1,15 @@
 // Extra multi-workload micro/kernel benchmark runnable identically on MagicJS CLI and Node.js
+// Hoist constructor/prototype definitions out of loop functions so repeated invocations do not
+// allocate fresh prototypes and shapes per call across engines.
+
+function State(a, b, c, idx) {
+  this.a = a | 0;
+  this.b = b | 0;
+  this.c = c | 0;
+  this.idx = idx | 0;
+}
 
 function benchIntCrypto() {
-  function State(a, b, c, idx) {
-    this.a = a | 0;
-    this.b = b | 0;
-    this.c = c | 0;
-    this.idx = idx | 0;
-  }
   var table = new Array(256);
   for (var i = 0; i < 256; i++) {
     table[i] = (i * 0x9e3779b1) & 0x7fffffff;
@@ -24,16 +27,17 @@ function benchIntCrypto() {
   return (st.a ^ st.b ^ st.c) | 0;
 }
 
+function Strength(v) { this.val = v; }
+function UnaryA(v, s) { this.v = v; this.strength = s; }
+UnaryA.prototype.execute = function () { return (this.v.val + this.strength.val) | 0; };
+function UnaryB(v, s) { this.v = v; this.strength = s; }
+UnaryB.prototype.execute = function () { return ((this.v.val << 1) - this.strength.val) | 0; };
+function BinaryA(a, b, s) { this.a = a; this.b = b; this.strength = s; }
+BinaryA.prototype.execute = function () { return (this.a.val + this.b.val + this.strength.val) | 0; };
+function BinaryB(a, b, s) { this.a = a; this.b = b; this.strength = s; }
+BinaryB.prototype.execute = function () { return (this.a.val - this.b.val + (this.strength.val & 7)) | 0; };
+
 function benchPolyDeltaBlue() {
-  function Strength(v) { this.val = v; }
-  function UnaryA(v, s) { this.v = v; this.strength = s; }
-  UnaryA.prototype.execute = function () { return (this.v.val + this.strength.val) | 0; };
-  function UnaryB(v, s) { this.v = v; this.strength = s; }
-  UnaryB.prototype.execute = function () { return ((this.v.val << 1) - this.strength.val) | 0; };
-  function BinaryA(a, b, s) { this.a = a; this.b = b; this.strength = s; }
-  BinaryA.prototype.execute = function () { return (this.a.val + this.b.val + this.strength.val) | 0; };
-  function BinaryB(a, b, s) { this.a = a; this.b = b; this.strength = s; }
-  BinaryB.prototype.execute = function () { return (this.a.val - this.b.val + (this.strength.val & 7)) | 0; };
 
   var v0 = { val: 3 }, v1 = { val: 7 }, v2 = { val: 11 };
   var s0 = new Strength(1), s1 = new Strength(2), s2 = new Strength(5);
@@ -53,8 +57,9 @@ function benchPolyDeltaBlue() {
   return acc;
 }
 
+function Vec(x, y, z) { this.x = x; this.y = y; this.z = z; }
+
 function benchRayTrace() {
-  function Vec(x, y, z) { this.x = x; this.y = y; this.z = z; }
   var ro = new Vec(0.0, 1.5, -5.0);
   var rd = new Vec(0.25, -0.1, 0.96);
   var center = new Vec(0.5, 1.0, 2.0);
