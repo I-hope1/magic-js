@@ -42,14 +42,32 @@ Warm-JVM breakdown (`n=20`, median total `82.52 ms`):
 - Stage 2 (`JSLexer + JSParser`): **`1.94 ms` (2.4%)**
 - Stage 3 (`JSCompiler.compile + defineClass`): **`22.62 ms` (27.4%)**
 - Stage 4a (`script.run(ctx)` top-level): **`6.18 ms` (7.5%)**
-- Stage 4b (first cold `deltaBlue()` on freshly defined classes): **`50.94 ms` (61.7%)** — `async-profiler (itimer)` confirms CPU is dominated by Graal JIT repeatedly compiling newly defined `MagicJSFunction_*` classes + `I2C/C2I` adapters.
+- Stage 4b (first cold `deltaBlue()` on freshly defined classes): **`50.94 ms` (61.7%, 2-core host)** — `async-profiler (itimer)` confirms CPU is dominated by libgraal repeatedly compiling newly defined `MagicJSFunction_*` classes + `I2C/C2I` adapters. *2-core confounder*: libgraal compiler threads contend with the worker thread on 2 cores, so 61.7% likely overstates pure cold-execution share relative to multi-core hosts (directional conclusion unchanged).
 - Same-`JSContext` repeated `eval` + `deltaBlue()`: **`85.48 ms`** (skipping `new JSContext()` saves 0 ms).
-- Fresh `JSContext` + **reused pre-compiled `JSScript`**: **`12.03 ms`** (6.9× faster than `82.5 ms`, still ~4× slower than GraalJS's `2.93 ms`).
-- **Design implication**: Caching only AST or bytecode `byte[]` (still calling `defineClass` per context) leaves Stage 4 (~57 ms, 69%) untouched. Reusing already-defined `JSScript` classes requires solving cross-context mutable state isolation (`ChainedCallSite`, `JSShape`, `ScriptConstState`) and multi-tenant timing/pollution security boundaries; until designed, document MagicJS as **not suited for per-request new-context multi-tenant services**.
+- Fresh `JSContext` + **reused pre-compiled `JSScript`**: **`12.03 ms`** (6.9× faster than `82.5 ms`, **still ~4.1× slower than GraalJS shared-`Engine`'s `2.93 ms`**).
+- **Design conclusion**: Even full cross-context reuse of already-defined classes (`12.0 ms`, before adding any state-isolation overhead) **cannot match GraalJS shared-`Engine` (`2.93 ms`)**, while caching only AST/bytecode leaves Stage 4 untouched. Cross-context class sharing is therefore **not worth pursuing**; MagicJS is explicitly scoped out of per-request new-context multi-tenant services.
 
 ### 4. Pure JS Steady-State & Prototype Churn
 - **Non-hoisted constructor prototype churn (`st01`)**: MagicJS Graal `16.41 ± 0.36 ms/op` / C2 `56.60 ± 0.27 ms/op` vs GraalJS `74.16 ± 3.44 ms/op` (**4.5× faster on Graal JIT**).
 - **Octane DeltaBlue (`r10`, `-wi 10`)**: MagicJS Graal (`fanout=0`) `488.9 ± 18.5 us/op` / C2 (`fanout=6`) `732.9 ± 19.6 us/op` vs GraalJS `176.5 ± 14.6 us/op` (~2.77× slower on Graal JIT).
+
+### 5. Semantic Coverage (TC39 Test262, `benchmarks/results/2026-12-04/test262/`)
+- **Snapshot**: `tc39/test262@b0f0d0972a66d8d35665c16edba725889faef15b` (2026-12-04), `magic-js@5496f99`, 3,980 expanded cases (strict + non-strict dual execution, deterministic uniform stratified sample of up to 20 files/subdir across `language`, `built-ins`, `annexB`, `intl402`, `staging`; JVM restarted every 500 cases, peak Metaspace `62.8 MB` MagicJS / `50.2 MB` GraalJS, watchdog `2,000 ms`).
+- **Explicitly Out-of-Scope Built-ins / Features** (`UNSUPPORTED_FEATURE`, 1,830 / 3,980 = 46.0%): `Intl` (`intl402`), `Temporal`, `Atomics`, `SharedArrayBuffer`, `BigInt`, `ArrayBuffer`/`DataView`/`TypedArray`, `Map`/`Set`/`WeakMap`/`WeakSet`, `WeakRef`/`FinalizationRegistry`, `ShadowRealm`, `staging`, `module`, plus post-ES2020 proposals (`decorators`, `explicit-resource-management`, `iterator-helpers`, `set-methods`, etc.).
+- **Overall & In-Scope Pass Rates (MagicJS vs GraalJS 23.1.13 Reference)**:
+  - **MagicJS**: **`801 / 3,980` (20.13% overall)** | **`801 / 2,150` (37.26% in-scope)** — `UNSUPPORTED_FEATURE=1,830`, `REAL_DEFECT=1,347`, `TIMEOUT_OR_CRASH=2` (`Promise/race/resolve-throws-iterator-return-null-or-undefined.js` strict + non-strict).
+  - **GraalJS 23.1.13 ref**: **`3,063 / 3,980` (76.96% overall)**, `0` timeouts/crashes (validates runner: **100.0% ES5** `[712/712]`, **95.9% ES6** `[417/435]`, **90.1% `language/`**).
+- **By Directory (MagicJS in-scope / all vs GraalJS)**:
+  - `language/`: MagicJS **37.5%** in-scope (32.8% all, `286/763`) vs GraalJS **90.1%** (`785/871`)
+  - `built-ins/`: MagicJS **37.1%** in-scope (21.3% all, `486/1,311`) vs GraalJS **74.2%** (`1,695/2,283`)
+  - `annexB/`: MagicJS **17.5%** in-scope (16.4% all, `10/57`) vs GraalJS **91.8%** (`56/61`)
+  - `intl402/`: out-of-scope (`unsup=628/632`) vs GraalJS **75.9%**
+  - `staging/`: out-of-scope (`unsup=118/133`) vs GraalJS **35.3%**
+- **By ES Version (MagicJS in-scope vs GraalJS)**:
+  - **ES5**: MagicJS **55.0%** (`318/578` in-scope; 44.7% all) vs GraalJS **100.0%** (`712/712`)
+  - **ES6**: MagicJS **18.7%** (`80/428` in-scope) vs GraalJS **95.9%** (`417/435`)
+  - **ES2016+**: MagicJS **28.9%** in-scope vs GraalJS **54.0%**
+- **Primary In-Scope Defect Clusters**: `GeneratorFunction`/`GeneratorPrototype` (0%), `Reflect` (0%), `language/rest-parameters` (0%), `language/keywords` (0%), `null`/`undefined` method invocation throwing Java `NullPointerException` instead of JS `TypeError` (85 cases), missing early `SyntaxError` checks (53 cases), and missing own `name`/`length` property descriptors. **Implication**: MagicJS's speed advantages apply to a **restricted ES5/ES6 subset**, not full ECMAScript conformance.
 
 ## Verified Dead-Ends & Retractions
 1. **C2 inline-budget exhaustion hypothesis (Falsified + Retraction)**:
@@ -60,7 +78,7 @@ Warm-JVM breakdown (`n=20`, median total `82.52 ms`):
 4. **Global `[-128..127]` `Double` boxing cache (Abandoned)**: See `docs/DOUBLE_BOXING_ANALYSIS.md`.
 
 ## TODO Checklist
-- [ ] Run **Test262** exclusively in an idle window (no concurrent JMH) to establish ECMAScript conformance coverage.
+- [x] Run stratified **Test262** (3,980 cases, dual MagicJS/GraalJS, `test262@b0f0d0972a66`); optional full 53,828-file sweep on a multi-core machine.
 - [ ] Re-verify `NESTED_FANOUT_LIMIT` (`0` vs `6` vs `12`) for both Graal JIT and C2 on a **multi-core (8+ core)** machine.
 - [ ] Re-test `jdk.internal.vm.ci.enabled` / `HotSpotDiagnosticMXBean` detection and GraalJS baselines on **newer GraalVM releases (JDK 23/24/25)**.
-- [ ] Decide whether cross-`JSContext` `JSScript` class reuse is worth the state-isolation & multi-tenant security complexity, or keep MagicJS explicitly scoped to CLI / long-lived / pooled contexts.
+- [ ] Optional diagnostic: split the remaining `12.0 ms` in reused-`JSScript` `ctx_new_r10` between per-context `JSShape` rebuild and IC relinking.
