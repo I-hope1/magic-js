@@ -23,3 +23,6 @@ magic-js-classes/
 # OS
 .DS_Store
 Thumbs.db
+
+# Persistent resumable Test262 chunk cache & frozen jars
+.test262-cache/

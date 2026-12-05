@@ -9,6 +9,7 @@ import argparse
 import collections
 import json
 import os
+import random
 import re
 import subprocess
 import sys
@@ -236,9 +237,30 @@ def run_engine_chunks(engine: str, cases, test262_root: Path, cp: str, java_bin:
     ]
     total_chunks = (len(cases) + chunk_size - 1) // chunk_size
     t_start = time.perf_counter()
+    resumed_chunks = 0
     for ci in range(total_chunks):
-        remaining = list(cases[ci * chunk_size:(ci + 1) * chunk_size])
+        chunk_cases = list(cases[ci * chunk_size:(ci + 1) * chunk_size])
+        done_marker = work_dir / f"{engine}_chunk_{ci:04d}.done"
+        if done_marker.exists():
+            meta = json.loads(done_marker.read_text(encoding="utf-8"))
+            if meta.get("count") == len(chunk_cases):
+                for sf in meta.get("sub_files", []):
+                    sf_path = work_dir / sf
+                    if sf_path.exists():
+                        for line in sf_path.read_text(encoding="utf-8").splitlines():
+                            if not line.strip():
+                                continue
+                            rec = json.loads(line)
+                            results[(rec["file"], rec["strict"])] = rec
+                if meta.get("peak_mb", 0.0) > 0:
+                    metaspace_peaks.append(float(meta["peak_mb"]))
+                resumed_chunks += 1
+                continue
+
+        remaining = chunk_cases
         sub_idx = 0
+        sub_files = []
+        chunk_peaks = []
         while remaining:
             manifest = work_dir / f"{engine}_chunk_{ci:04d}_{sub_idx}.tsv"
             out_jsonl = work_dir / f"{engine}_chunk_{ci:04d}_{sub_idx}.jsonl"
@@ -252,10 +274,13 @@ def run_engine_chunks(engine: str, cases, test262_root: Path, cp: str, java_bin:
                 if line.startswith("[METASPACE"):
                     m = re.search(r"used=([0-9.]+) MB", line)
                     if m:
-                        metaspace_peaks.append(float(m.group(1)))
+                        val_mb = float(m.group(1))
+                        metaspace_peaks.append(val_mb)
+                        chunk_peaks.append(val_mb)
 
             done_count = 0
             if out_jsonl.exists():
+                sub_files.append(out_jsonl.name)
                 for line in out_jsonl.read_text(encoding="utf-8").splitlines():
                     if not line.strip():
                         continue
@@ -264,7 +289,6 @@ def run_engine_chunks(engine: str, cases, test262_root: Path, cp: str, java_bin:
                     done_count += 1
 
             if proc.returncode == 124 and done_count > 0:
-                # Worker exited cleanly after a timeout to kill uninterruptible thread; resume remaining cases in fresh JVM
                 remaining = remaining[done_count:]
                 sub_idx += 1
                 continue
@@ -276,10 +300,14 @@ def run_engine_chunks(engine: str, cases, test262_root: Path, cp: str, java_bin:
             else:
                 break
 
+        tmp_marker = work_dir / f"{engine}_chunk_{ci:04d}.done.tmp"
+        tmp_marker.write_text(json.dumps({"count": len(chunk_cases), "peak_mb": max(chunk_peaks) if chunk_peaks else 0.0, "sub_files": sub_files}), encoding="utf-8")
+        os.replace(tmp_marker, done_marker)
+
         if (ci + 1) % 5 == 0 or (ci + 1) == total_chunks:
             elapsed = time.perf_counter() - t_start
             peak_ms = max(metaspace_peaks) if metaspace_peaks else 0.0
-            print(f"[{engine}] chunk {ci+1}/{total_chunks} done ({len(results)}/{len(cases)} cases, {elapsed:.1f}s, peakMetaspace={peak_ms:.1f} MB)", flush=True)
+            print(f"[{engine}] chunk {ci+1}/{total_chunks} done ({len(results)}/{len(cases)} cases, {elapsed:.1f}s, resumed={resumed_chunks}, peakMetaspace={peak_ms:.1f} MB)", flush=True)
     return results, metaspace_peaks
 
 
@@ -382,7 +410,9 @@ def main():
     ap.add_argument("--timeout-ms", type=int, default=2000)
     ap.add_argument("--engines", default="magic,graal")
     ap.add_argument("--cp-file", default="/tmp/bench_cp.txt", help="Path to classpath file (use frozen jar copy for full runs)")
-    ap.add_argument("--work-dir", default="/tmp/test262_work_v2", help="Working dir for chunk manifests/jsonl (resumable)")
+    ap.add_argument("--work-dir", default=".test262-cache/work", help="Working dir for chunk manifests/jsonl (resumable)")
+    ap.add_argument("--order", choices=["normal", "reverse", "shuffle"], default="normal", help="Execution order of cases for chunk-neighbor invariance testing")
+    ap.add_argument("--seed", type=int, default=42, help="PRNG seed when --order=shuffle")
     ap.add_argument("--regression-baseline", default=None, help="Path to previous magic_passed.txt; exit 1 if any non-timeout regression occurs")
     ap.add_argument("--allow-accidental-list", default=None, help="Path to magic_passed_accidental.txt; PASS->FAIL flips in this list are reported as accidental flips instead of hard regressions")
     ap.add_argument("--skip-hygiene", action="store_true")
@@ -400,6 +430,10 @@ def main():
     include_dirs = set(d.strip() for d in args.dirs.split(",") if d.strip())
     engines = [e.strip() for e in args.engines.split(",") if e.strip()]
     cases = collect_cases(test262_root, args.max_per_subdir, include_dirs)
+    if args.order == "reverse":
+        cases.reverse()
+    elif args.order == "shuffle":
+        random.Random(args.seed).shuffle(cases)
     mode_label = "FULL" if args.max_per_subdir == 0 else f"STRATIFIED(max_per_subdir={args.max_per_subdir})"
     print(f"Collected {len(cases)} expanded test cases [{mode_label}] from test262@{t262_sha[:12]}")
 
@@ -416,6 +450,8 @@ def main():
         "max_per_subdir": args.max_per_subdir,
         "chunk_size": args.chunk_size,
         "timeout_ms": args.timeout_ms,
+        "order": args.order,
+        "seed": args.seed,
     }
 
     magic_sum = None
