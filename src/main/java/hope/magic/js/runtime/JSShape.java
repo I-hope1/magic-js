@@ -108,6 +108,7 @@ public final class JSShape {
 
 	public final  int     id;
 	public final  boolean hasAccessors;
+	public final  boolean extensible;
 	public final  int     propertyCount;
 	public final  JSShape parent;
 	public final  JSShape rootShape;
@@ -134,9 +135,10 @@ public final class JSShape {
 	public final byte[] overflowTypes;
 
 	// 单迁移内联缓存 (Single Transition Inline - V8 核心优化)
-	private volatile int                   singleKey        = -1;
-	private volatile JSShape               singleTransition = null;
-	private volatile IntObjectMap<JSShape> multiTransitions = null;
+	private volatile int                   singleKey               = -1;
+	private volatile JSShape               singleTransition        = null;
+	private volatile IntObjectMap<JSShape> multiTransitions        = null;
+	private volatile JSShape               nonExtensibleTransition = null;
 
 	private JSShape(JSShape parent, int propId, byte propType) {
 		this(parent, propId, propType, parent != null && parent.isBuiltin());
@@ -146,6 +148,7 @@ public final class JSShape {
 		this.parent = parent;
 		this.rootShape = (parent == null) ? this : parent.rootShape;
 		this.hasAccessors = (parent != null && parent.hasAccessors) || ((propType & FLAG_ACCESSOR) != 0);
+		this.extensible = true;
 		this.id = isBuiltin ? BUILTIN_ID_GEN.getAndDecrement() : USER_ID_GEN.getAndIncrement();
 		int count = (parent == null ? 0 : parent.propertyCount) + (propId >= 0 ? 1 : 0);
 		this.propertyCount = count;
@@ -240,6 +243,7 @@ public final class JSShape {
 			}
 		}
 		this.hasAccessors = hasAcc;
+		this.extensible = true;
 		this.id = isBuiltin ? BUILTIN_ID_GEN.getAndDecrement() : USER_ID_GEN.getAndIncrement();
 		int count = propIds.length;
 		this.propertyCount = count;
@@ -271,6 +275,46 @@ public final class JSShape {
 			System.arraycopy(types, INLINE_PROPERTY_CAPACITY, ofTypes, 0, overflowLen);
 			this.overflowKeys = ofKeys;
 			this.overflowTypes = ofTypes;
+		}
+	}
+
+	/** Copy constructor for canonical preventExtensions() transition (assigns fresh unique id). */
+	private JSShape(JSShape source, boolean extensible) {
+		this.parent = source.parent;
+		this.rootShape = source.rootShape;
+		this.hasAccessors = source.hasAccessors;
+		this.extensible = extensible;
+		this.id = source.isBuiltin() ? BUILTIN_ID_GEN.getAndDecrement() : USER_ID_GEN.getAndIncrement();
+		this.propertyCount = source.propertyCount;
+		this.k0 = source.k0;
+		this.k1 = source.k1;
+		this.k2 = source.k2;
+		this.k3 = source.k3;
+		this.k4 = source.k4;
+		this.k5 = source.k5;
+		this.k6 = source.k6;
+		this.k7 = source.k7;
+		this.slotTypes = source.slotTypes;
+		this.overflowKeys = source.overflowKeys;
+		this.overflowTypes = source.overflowTypes;
+	}
+
+	public boolean isExtensible() {
+		return extensible;
+	}
+
+	/** Canonical flyweight transition to a non-extensible shape with identical slot layout and fresh id. */
+	public JSShape preventExtensions() {
+		if (!this.extensible) return this;
+		JSShape next = this.nonExtensibleTransition;
+		if (next != null) return next;
+		synchronized (this) {
+			next = this.nonExtensibleTransition;
+			if (next == null) {
+				next = new JSShape(this, false);
+				this.nonExtensibleTransition = next;
+			}
+			return next;
 		}
 	}
 
@@ -464,7 +508,7 @@ public final class JSShape {
 				byte t = (i == offset) ? newType : getSlotType(i);
 				cur = cur.addProperty(getKeyId(i), t);
 			}
-			return cur;
+			return this.extensible ? cur : cur.preventExtensions();
 		}
 		int baseCount = base.propertyCount;
 		if (offset >= baseCount) {
@@ -473,7 +517,7 @@ public final class JSShape {
 				byte t = (i == offset) ? newType : getSlotType(i);
 				cur = cur.addProperty(getKeyId(i), t);
 			}
-			return cur;
+			return this.extensible ? cur : cur.preventExtensions();
 		}
 		int[]  baseKeys  = new int[baseCount];
 		byte[] baseTypes = new byte[baseCount];
@@ -485,7 +529,7 @@ public final class JSShape {
 		for (int i = baseCount; i < n; i++) {
 			cur = cur.addProperty(getKeyId(i), getSlotType(i));
 		}
-		return cur;
+		return this.extensible ? cur : cur.preventExtensions();
 	}
 
 	// 迁移树构建 (三级阶梯架构，一级快路径 == 35 字节，完美契合 HotSpot MaxInlineSize=35 平价内联上限)
@@ -631,10 +675,10 @@ public final class JSShape {
 		}
 		JSShape base = this.rootShape;
 		if (n == 1 && base.propertyCount == 0) {
-			return base;
+			return this.extensible ? base : base.preventExtensions();
 		}
 		if (offset == n - 1 && this.parent != null) {
-			return this.parent;
+			return this.extensible ? this.parent : this.parent.preventExtensions();
 		}
 		if (base.propertyCount == 0) {
 			JSShape next = base;
@@ -642,7 +686,7 @@ public final class JSShape {
 				if (i == offset) continue;
 				next = next.addProperty(getKeyId(i), getSlotType(i));
 			}
-			return next;
+			return this.extensible ? next : next.preventExtensions();
 		}
 		int baseCount = base.propertyCount;
 		if (offset >= baseCount) {
@@ -651,7 +695,7 @@ public final class JSShape {
 				if (i == offset) continue;
 				next = next.addProperty(getKeyId(i), getSlotType(i));
 			}
-			return next;
+			return this.extensible ? next : next.preventExtensions();
 		}
 		int    newBaseCount = baseCount - 1;
 		int[]  newKeys      = new int[newBaseCount];
@@ -667,7 +711,7 @@ public final class JSShape {
 		for (int i = baseCount; i < n; i++) {
 			next = next.addProperty(getKeyId(i), getSlotType(i));
 		}
-		return next;
+		return this.extensible ? next : next.preventExtensions();
 	}
 
 	/** Detaches a prototype-keyed shape onto {@link #ROOT}, preserving all slot indices and types. */
@@ -677,6 +721,6 @@ public final class JSShape {
 		for (int i = 0; i < propertyCount; i++) {
 			cur = cur.addProperty(getKeyId(i), getSlotType(i));
 		}
-		return cur;
+		return this.extensible ? cur : cur.preventExtensions();
 	}
 }

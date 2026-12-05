@@ -3840,10 +3840,10 @@ public class JSCompiler {
 			compileNodeAsDouble(value, ctx);
 			if (needResult) {
 				mv.visitInsn(Opcodes.DUP2_X1);
-				mv.visitInvokeDynamicInsn("setPropDouble", "(Ljava/lang/Object;D)V", BSM_SET_PROP_DOUBLE, prop);
+				mv.visitInvokeDynamicInsn(ctx.strictMode ? "setPropDoubleStrict" : "setPropDouble", "(Ljava/lang/Object;D)V", BSM_SET_PROP_DOUBLE, prop);
 				boxDouble(mv);
 			} else {
-				mv.visitInvokeDynamicInsn("setPropDouble", "(Ljava/lang/Object;D)V", BSM_SET_PROP_DOUBLE, prop);
+				mv.visitInvokeDynamicInsn(ctx.strictMode ? "setPropDoubleStrict" : "setPropDouble", "(Ljava/lang/Object;D)V", BSM_SET_PROP_DOUBLE, prop);
 			}
 			return;
 		}
@@ -3888,7 +3888,7 @@ public class JSCompiler {
 						mv.visitFieldInsn(Opcodes.GETFIELD, IN_JSArray, "doubleElements", "[D");
 						mv.visitVarInsn(Opcodes.ILOAD, idxSlot);
 						mv.visitInsn(Opcodes.DALOAD);
-						mv.visitInvokeDynamicInsn("setPropDouble", "(Ljava/lang/Object;D)V", BSM_SET_PROP_DOUBLE, prop);
+						mv.visitInvokeDynamicInsn(ctx.strictMode ? "setPropDoubleStrict" : "setPropDouble", "(Ljava/lang/Object;D)V", BSM_SET_PROP_DOUBLE, prop);
 						mv.visitJumpInsn(Opcodes.GOTO, endLabel);
 
 						mv.visitLabel(slowPath);
@@ -3896,7 +3896,7 @@ public class JSCompiler {
 						mv.visitVarInsn(Opcodes.ALOAD, arrSlot);
 						mv.visitVarInsn(Opcodes.ILOAD, idxSlot);
 						mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSLinker, "getIndex", "(Ljava/lang/Object;I)Ljava/lang/Object;", false);
-						mv.visitInvokeDynamicInsn("setProp", "(Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_PROP, prop);
+						mv.visitInvokeDynamicInsn(ctx.strictMode ? "setPropStrict" : "setProp", "(Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_PROP, prop);
 					} else if (idxType == VarType.DOUBLE) {
 						int idxDoubleSlot = ctx.allocTempSlot();
 						ctx.allocTempSlot();
@@ -3917,7 +3917,7 @@ public class JSCompiler {
 						mv.visitFieldInsn(Opcodes.GETFIELD, IN_JSArray, "doubleElements", "[D");
 						mv.visitVarInsn(Opcodes.ILOAD, denseIdxSlot);
 						mv.visitInsn(Opcodes.DALOAD);
-						mv.visitInvokeDynamicInsn("setPropDouble", "(Ljava/lang/Object;D)V", BSM_SET_PROP_DOUBLE, prop);
+						mv.visitInvokeDynamicInsn(ctx.strictMode ? "setPropDoubleStrict" : "setPropDouble", "(Ljava/lang/Object;D)V", BSM_SET_PROP_DOUBLE, prop);
 						mv.visitJumpInsn(Opcodes.GOTO, endLabel);
 
 						mv.visitLabel(slowPath);
@@ -3926,7 +3926,7 @@ public class JSCompiler {
 						mv.visitVarInsn(Opcodes.DLOAD, idxDoubleSlot);
 						boxDouble(mv);
 						mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSIndexOps, "getIndex", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", false);
-						mv.visitInvokeDynamicInsn("setProp", "(Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_PROP, prop);
+						mv.visitInvokeDynamicInsn(ctx.strictMode ? "setPropStrict" : "setProp", "(Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_PROP, prop);
 					} else {
 						int idxObjSlot   = ctx.allocTempSlot();
 						int denseIdxSlot = ctx.allocTempSlot();
@@ -3946,7 +3946,7 @@ public class JSCompiler {
 						mv.visitFieldInsn(Opcodes.GETFIELD, IN_JSArray, "doubleElements", "[D");
 						mv.visitVarInsn(Opcodes.ILOAD, denseIdxSlot);
 						mv.visitInsn(Opcodes.DALOAD);
-						mv.visitInvokeDynamicInsn("setPropDouble", "(Ljava/lang/Object;D)V", BSM_SET_PROP_DOUBLE, prop);
+						mv.visitInvokeDynamicInsn(ctx.strictMode ? "setPropDoubleStrict" : "setPropDouble", "(Ljava/lang/Object;D)V", BSM_SET_PROP_DOUBLE, prop);
 						mv.visitJumpInsn(Opcodes.GOTO, endLabel);
 
 						mv.visitLabel(slowPath);
@@ -3954,7 +3954,7 @@ public class JSCompiler {
 						mv.visitVarInsn(Opcodes.ALOAD, arrSlot);
 						mv.visitVarInsn(Opcodes.ALOAD, idxObjSlot);
 						mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSIndexOps, "getIndex", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", false);
-						mv.visitInvokeDynamicInsn("setProp", "(Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_PROP, prop);
+						mv.visitInvokeDynamicInsn(ctx.strictMode ? "setPropStrict" : "setProp", "(Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_PROP, prop);
 					}
 					mv.visitLabel(endLabel);
 				} finally {
@@ -3969,7 +3969,7 @@ public class JSCompiler {
 		if (needResult) {
 			mv.visitInsn(Opcodes.DUP_X1);
 		}
-		mv.visitInvokeDynamicInsn("setProp", "(Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_PROP, prop);
+		mv.visitInvokeDynamicInsn(ctx.strictMode ? "setPropStrict" : "setProp", "(Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_PROP, prop);
 	}
 
 	private static void compileCompoundSetProp(Node target, String prop, TokenType op, Node value,
@@ -4037,7 +4037,7 @@ public class JSCompiler {
 					mv.visitVarInsn(Opcodes.DSTORE, writeDoubleSlot);
 					mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
 					mv.visitVarInsn(Opcodes.DLOAD, writeDoubleSlot);
-					mv.visitInvokeDynamicInsn("setPropDouble", "(Ljava/lang/Object;D)V", BSM_SET_PROP_DOUBLE, propName);
+					mv.visitInvokeDynamicInsn(ctx.strictMode ? "setPropDoubleStrict" : "setPropDouble", "(Ljava/lang/Object;D)V", BSM_SET_PROP_DOUBLE, propName);
 					if (needResult) {
 						boxDouble(mv);
 					}
@@ -4065,14 +4065,14 @@ public class JSCompiler {
 				mv.visitVarInsn(Opcodes.ASTORE, writeSlot);
 				mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
 				mv.visitVarInsn(Opcodes.ALOAD, writeSlot);
-				mv.visitInvokeDynamicInsn("setProp", "(Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_PROP, prop);
+				mv.visitInvokeDynamicInsn(ctx.strictMode ? "setPropStrict" : "setProp", "(Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_PROP, prop);
 				mv.visitVarInsn(Opcodes.ALOAD, resSlot);
 			} else {
 				int writeSlot = ctx.allocTempSlot();
 				mv.visitVarInsn(Opcodes.ASTORE, writeSlot);
 				mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
 				mv.visitVarInsn(Opcodes.ALOAD, writeSlot);
-				mv.visitInvokeDynamicInsn("setProp", "(Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_PROP, prop);
+				mv.visitInvokeDynamicInsn(ctx.strictMode ? "setPropStrict" : "setProp", "(Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_PROP, prop);
 			}
 		} finally {
 			ctx.resetTempSlots(mark);
@@ -4427,7 +4427,7 @@ public class JSCompiler {
 
 				mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
 				mv.visitVarInsn(Opcodes.DLOAD, writeDoubleSlot);
-				mv.visitInvokeDynamicInsn("setPropDouble", "(Ljava/lang/Object;D)V", BSM_SET_PROP_DOUBLE, propName);
+				mv.visitInvokeDynamicInsn(ctx.strictMode ? "setPropDoubleStrict" : "setPropDouble", "(Ljava/lang/Object;D)V", BSM_SET_PROP_DOUBLE, propName);
 
 				if (needResult) {
 					mv.visitVarInsn(Opcodes.DLOAD, resDoubleSlot);
@@ -4466,7 +4466,7 @@ public class JSCompiler {
 			mv.visitVarInsn(Opcodes.ASTORE, writeSlot);
 			mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
 			mv.visitVarInsn(Opcodes.ALOAD, writeSlot);
-			mv.visitInvokeDynamicInsn("setProp", "(Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_PROP, member.property);
+			mv.visitInvokeDynamicInsn(ctx.strictMode ? "setPropStrict" : "setProp", "(Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_PROP, member.property);
 
 			if (needResult) {
 				mv.visitVarInsn(Opcodes.ALOAD, un.isPrefix ? newValSlot : oldValSlot);

@@ -35,6 +35,10 @@ public class ChainedCallSite extends MutableCallSite {
 	private volatile byte    commonType       = -1;
 	private volatile boolean offsetEquivalent = true;
 	private volatile int     propId           = -1;
+	private          boolean strict           = false;
+
+	public boolean isStrict() { return strict; }
+	public void setStrict(boolean strict) { this.strict = strict; }
 
 	public void setPropId(int propId) {
 		this.propId = propId;

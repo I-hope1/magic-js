@@ -354,6 +354,7 @@ public class JSLinker {
 	) {
 		String          sym  = SymbolTable.symbol(propName);
 		ChainedCallSite site = new ChainedCallSite(type, null);
+		site.setStrict("setPropStrict".equals(name));
 		if (ChainedCallSite.CENSUS) site.setCensusTag("setProp", sym);
 		site.setOwnerClass(caller.lookupClass());
 		site.setPropId(SymbolTable.id(sym));
@@ -374,6 +375,7 @@ public class JSLinker {
 	) {
 		String          sym  = SymbolTable.symbol(propName);
 		ChainedCallSite site = new ChainedCallSite(type, null);
+		site.setStrict("setPropDoubleStrict".equals(name));
 		if (ChainedCallSite.CENSUS) site.setCensusTag("setPropDouble", sym);
 		site.setOwnerClass(caller.lookupClass());
 		site.setPropId(SymbolTable.id(sym));
@@ -768,7 +770,7 @@ public class JSLinker {
 			if (entry != 0L && (int) (entry >>> 32) == s.id) {
 				int offset = (int) entry;
 				if (s.isAccessor(offset) || !s.isWritable(offset)) {
-					jsObj.put(propName, value);
+					if (site.isStrict()) jsObj.putStrict(propName, value); else jsObj.put(propName, value);
 					return;
 				}
 				if (value instanceof Number num) {
@@ -792,7 +794,7 @@ public class JSLinker {
 			if (offset >= 0) {
 				ChainedCallSite.CACHE_VH.setOpaque(cache, idx, ((long) s.id << 32) | (offset & 0xFFFFFFFFL));
 				if (s.isAccessor(offset) || !s.isWritable(offset)) {
-					jsObj.put(propName, value);
+					if (site.isStrict()) jsObj.putStrict(propName, value); else jsObj.put(propName, value);
 					return;
 				}
 				if (value instanceof Number num) {
@@ -809,7 +811,7 @@ public class JSLinker {
 				jsObj.put(propName, value);
 				return;
 			}
-			jsObj.put(propName, value);
+			if (site.isStrict()) jsObj.putStrict(propName, value); else jsObj.put(propName, value);
 			return;
 		}
 		setPropGeneric(target, value, propName);
@@ -826,7 +828,7 @@ public class JSLinker {
 			if (entry != 0L && (int) (entry >>> 32) == s.id) {
 				int offset = (int) entry;
 				if (s.isAccessor(offset) || !s.isWritable(offset) || s.getBaseType(offset) != JSShape.TYPE_DOUBLE) {
-					jsObj.putDouble(propName, value);
+					if (site.isStrict()) jsObj.putDoubleStrict(propName, value); else jsObj.putDouble(propName, value);
 					return;
 				}
 				jsObj.setDoubleSlot(offset, value);
@@ -838,13 +840,13 @@ public class JSLinker {
 			if (offset >= 0) {
 				ChainedCallSite.CACHE_VH.setOpaque(cache, idx, ((long) s.id << 32) | (offset & 0xFFFFFFFFL));
 				if (s.isAccessor(offset) || !s.isWritable(offset) || s.getBaseType(offset) != JSShape.TYPE_DOUBLE) {
-					jsObj.putDouble(propName, value);
+					if (site.isStrict()) jsObj.putDoubleStrict(propName, value); else jsObj.putDouble(propName, value);
 					return;
 				}
 				jsObj.setDoubleSlot(offset, value);
 				return;
 			}
-			jsObj.putDouble(propName, value);
+			if (site.isStrict()) jsObj.putDoubleStrict(propName, value); else jsObj.putDouble(propName, value);
 			return;
 		}
 		setPropDoubleGeneric(target, value, propName);
@@ -1407,6 +1409,43 @@ public class JSLinker {
 		return new BoundJavaMethod(target, targetClass, propName, arity, false);
 	}
 
+	private static void registerProtoChainSites(JSObject jsObj, ChainedCallSite site) {
+		JSObject p = jsObj.getPrototype();
+		int depth = 0;
+		while (p != null && depth++ < 1000) {
+			p.registerProtoSite(site);
+			p = p.getPrototype();
+		}
+	}
+
+	public static boolean isExactShapeAndProtoAndNumber(JSShape expectedShape, JSObject expectedProto, Object target, Object value) {
+		return target instanceof JSObject jsObj && jsObj.shape == expectedShape && jsObj.getPrototype() == expectedProto && (value instanceof Number);
+	}
+
+	public static boolean isExactShapeAndProtoAndNonNumber(JSShape expectedShape, JSObject expectedProto, Object target, Object value) {
+		return target instanceof JSObject jsObj && jsObj.shape == expectedShape && jsObj.getPrototype() == expectedProto && !(value instanceof Number);
+	}
+
+	public static boolean isExactShapeAndProtoSetterDouble(JSShape expectedShape, JSObject expectedProto, Object target, double value) {
+		return target instanceof JSObject jsObj && jsObj.shape == expectedShape && jsObj.getPrototype() == expectedProto;
+	}
+
+	private static final MethodHandle MH_IS_EXACT_SHAPE_AND_PROTO_AND_NUMBER;
+	private static final MethodHandle MH_IS_EXACT_SHAPE_AND_PROTO_AND_NON_NUMBER;
+	private static final MethodHandle MH_IS_EXACT_SHAPE_AND_PROTO_SETTER_DOUBLE;
+	static {
+		try {
+			MH_IS_EXACT_SHAPE_AND_PROTO_AND_NUMBER = LOOKUP.findStatic(JSLinker.class, "isExactShapeAndProtoAndNumber",
+			 MethodType.methodType(boolean.class, JSShape.class, JSObject.class, Object.class, Object.class));
+			MH_IS_EXACT_SHAPE_AND_PROTO_AND_NON_NUMBER = LOOKUP.findStatic(JSLinker.class, "isExactShapeAndProtoAndNonNumber",
+			 MethodType.methodType(boolean.class, JSShape.class, JSObject.class, Object.class, Object.class));
+			MH_IS_EXACT_SHAPE_AND_PROTO_SETTER_DOUBLE = LOOKUP.findStatic(JSLinker.class, "isExactShapeAndProtoSetterDouble",
+			 MethodType.methodType(boolean.class, JSShape.class, JSObject.class, Object.class, double.class));
+		} catch (Throwable t) {
+			throw new ExceptionInInitializerError(t);
+		}
+	}
+
 	public static void setPropFallback(ChainedCallSite site, Object target, Object value, String propName) {
 		if (site.getPropId() < 0) site.setPropId(SymbolTable.id(propName));
 		if (target == null || target == JSUndefined.INSTANCE) return;
@@ -1414,7 +1453,7 @@ public class JSLinker {
 		if (target instanceof JSObject jsObj) {
 			boolean isPrototype = jsObj.getProtoSwitchPoint() != null || jsObj.isArrayPrototype() || jsObj.isProtectedMathObject;
 			if (isPrototype) {
-				jsObj.put(propName, value);
+				if (site.isStrict()) jsObj.putStrict(propName, value); else jsObj.put(propName, value);
 				return;
 			}
 			if (target instanceof JSArray jsArr) {
@@ -1431,6 +1470,10 @@ public class JSLinker {
 			if (offset >= 0) {
 				byte type = shape.getSlotType(offset);
 				if ((type & JSShape.FLAG_ACCESSOR) != 0) {
+					if (site.isStrict()) {
+						jsObj.putStrict(propId, value);
+						return;
+					}
 					MethodHandle test         = MH_IS_EXACT_SHAPE_SETTER_OBJECT.bindTo(shape);
 					MethodHandle setterTarget = MethodHandles.insertArguments(MH_SET_ACCESSOR_PROP, 0, offset);
 					site.installGuardOrSwitchMegamorphic(test, setterTarget.asType(site.type()));
@@ -1438,6 +1481,9 @@ public class JSLinker {
 					return;
 				}
 				if ((type & JSShape.FLAG_NOT_WRITABLE) != 0) {
+					if (site.isStrict()) {
+						throw JSContext.makeTypeError("Cannot assign to read only property '" + propName + "' of object");
+					}
 					MethodHandle test = MH_IS_EXACT_SHAPE_SETTER_OBJECT.bindTo(shape);
 					site.installGuardOrSwitchMegamorphic(test, MH_SET_NOOP_PROP.asType(site.type()));
 					return;
@@ -1527,17 +1573,32 @@ public class JSLinker {
 				propId = SymbolTable.id(propName);
 				site.setPropId(propId);
 			}
-			if (jsObj.getPrototype() != null && jsObj.getPrototype().handlePrototypePut(propId, target, value)) {
+			JSObject proto = jsObj.getPrototype();
+			if (proto != null && proto.handlePrototypePut(propId, target, value, site.isStrict())) {
 				return;
 			}
-			JSShape oldShape  = jsObj.shape;
+			JSShape oldShape = jsObj.shape;
+			if (!oldShape.extensible) {
+				if (site.isStrict()) {
+					throw JSContext.makeTypeError("Cannot add property " + propName + ", object is not extensible");
+				}
+				return;
+			}
 			byte    valType   = (value instanceof Number) ? JSShape.TYPE_DOUBLE : JSShape.TYPE_OBJECT;
 			JSShape newShape  = oldShape.addProperty(propId, valType);
 			int     newOffset = newShape.propertyCount - 1;
 
-			MethodHandle test = (valType == JSShape.TYPE_DOUBLE)
-			 ? MH_IS_EXACT_SHAPE_AND_NUMBER_OBJECT.bindTo(oldShape)
-			 : MH_IS_EXACT_SHAPE_AND_NON_NUMBER_OBJECT.bindTo(oldShape);
+			registerProtoChainSites(jsObj, site);
+			MethodHandle test;
+			if (jsObj.hasUniqueProtoKeyedShape()) {
+				test = (valType == JSShape.TYPE_DOUBLE)
+				 ? MH_IS_EXACT_SHAPE_AND_NUMBER_OBJECT.bindTo(oldShape)
+				 : MH_IS_EXACT_SHAPE_AND_NON_NUMBER_OBJECT.bindTo(oldShape);
+			} else {
+				test = (valType == JSShape.TYPE_DOUBLE)
+				 ? MH_IS_EXACT_SHAPE_AND_PROTO_AND_NUMBER.bindTo(oldShape).bindTo(proto)
+				 : MH_IS_EXACT_SHAPE_AND_PROTO_AND_NON_NUMBER.bindTo(oldShape).bindTo(proto);
+			}
 			MethodHandle directSetter = (valType == JSShape.TYPE_DOUBLE)
 			 ? MethodHandles.insertArguments(MH_TRANSITION_SET_OBJECT_DOUBLE, 0, newShape, newOffset)
 			 : MethodHandles.insertArguments(MH_TRANSITION_SET_OBJECT, 0, newShape, newOffset);
@@ -1683,7 +1744,7 @@ public class JSLinker {
 		if (target instanceof JSObject jsObj) {
 			boolean isPrototype = jsObj.getProtoSwitchPoint() != null || jsObj.isArrayPrototype() || jsObj.isProtectedMathObject;
 			if (isPrototype) {
-				jsObj.putDouble(propName, value);
+				if (site.isStrict()) jsObj.putDoubleStrict(propName, value); else jsObj.putDouble(propName, value);
 				return;
 			}
 			if (target instanceof JSArray jsArr) {
@@ -1700,6 +1761,10 @@ public class JSLinker {
 			if (offset >= 0) {
 				byte type = shape.getSlotType(offset);
 				if ((type & JSShape.FLAG_ACCESSOR) != 0) {
+					if (site.isStrict()) {
+						jsObj.putDoubleStrict(propId, value);
+						return;
+					}
 					MethodHandle test         = MH_IS_EXACT_SHAPE_SETTER_DOUBLE.bindTo(shape);
 					MethodHandle setterTarget = MethodHandles.insertArguments(MH_SET_ACCESSOR_PROP, 0, offset);
 					site.installGuardOrSwitchMegamorphic(test, setterTarget.asType(site.type()));
@@ -1707,6 +1772,9 @@ public class JSLinker {
 					return;
 				}
 				if ((type & JSShape.FLAG_NOT_WRITABLE) != 0) {
+					if (site.isStrict()) {
+						throw JSContext.makeTypeError("Cannot assign to read only property '" + propName + "' of object");
+					}
 					MethodHandle test = MH_IS_EXACT_SHAPE_SETTER_DOUBLE.bindTo(shape);
 					site.installGuardOrSwitchMegamorphic(test, MH_SET_NOOP_PROP.asType(site.type()));
 					return;
@@ -1764,14 +1832,24 @@ public class JSLinker {
 				propId = SymbolTable.id(propName);
 				site.setPropId(propId);
 			}
-			if (jsObj.getPrototype() != null && jsObj.getPrototype().handlePrototypePut(propId, target, value)) {
+			JSObject proto = jsObj.getPrototype();
+			if (proto != null && proto.handlePrototypePut(propId, target, value, site.isStrict())) {
 				return;
 			}
-			JSShape oldShape  = jsObj.shape;
+			JSShape oldShape = jsObj.shape;
+			if (!oldShape.extensible) {
+				if (site.isStrict()) {
+					throw JSContext.makeTypeError("Cannot add property " + propName + ", object is not extensible");
+				}
+				return;
+			}
 			JSShape newShape  = oldShape.addProperty(propId, JSShape.TYPE_DOUBLE);
 			int     newOffset = newShape.propertyCount - 1;
 
-			MethodHandle test         = MH_IS_EXACT_SHAPE_SETTER_DOUBLE.bindTo(oldShape);
+			registerProtoChainSites(jsObj, site);
+			MethodHandle test = jsObj.hasUniqueProtoKeyedShape()
+			 ? MH_IS_EXACT_SHAPE_SETTER_DOUBLE.bindTo(oldShape)
+			 : MH_IS_EXACT_SHAPE_AND_PROTO_SETTER_DOUBLE.bindTo(oldShape).bindTo(proto);
 			MethodHandle directSetter = MethodHandles.insertArguments(MH_TRANSITION_SET_DOUBLE, 0, newShape, newOffset);
 			site.installGuardOrSwitchMegamorphic(test, directSetter);
 

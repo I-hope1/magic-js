@@ -276,22 +276,37 @@ public class JSObject {
 		return prototype;
 	}
 
-	public void setPrototype(JSObject prototype) {
-		if (this.isObjectPrototype) {
-			throw JSContext.makeTypeError("Immutable prototype object '#<Object>' cannot have their prototype set");
+	public boolean isExtensible() {
+		return this.shape.extensible;
+	}
+
+	public void preventExtensions() {
+		if (this.shape.extensible) {
+			this.shape = this.shape.preventExtensions();
+			onStructuralOrPropertyChange();
 		}
-		// ECMAScript 原型链成环防护检测
+	}
+
+	public void setPrototype(JSObject prototype) {
+		// ECMAScript §9.1.2.1 OrdinarySetPrototypeOf: same prototype is always a no-op
 		if (prototype == this.prototype) {
 			return;
 		}
+		if (this.isObjectPrototype) {
+			throw JSContext.makeTypeError("Immutable prototype object '#<Object>' cannot have their prototype set");
+		}
+		if (!this.shape.extensible) {
+			throw JSContext.makeTypeError("#<Object> is not extensible");
+		}
+		// ECMAScript 原型链成环防护检测
 		if (prototype == this) {
-			throw new RuntimeException("TypeError: Cyclic __proto__ value");
+			throw JSContext.makeTypeError("Cyclic __proto__ value");
 		}
 		if (prototype != null) {
 			JSObject cur = prototype;
 			while (cur != null) {
 				if (cur == this) {
-					throw new RuntimeException("TypeError: Cyclic __proto__ value");
+					throw JSContext.makeTypeError("Cyclic __proto__ value");
 				}
 				cur = cur.getPrototype();
 			}
@@ -631,6 +646,9 @@ public class JSObject {
 
 	@SuppressWarnings({"DataFlowIssue", "DuplicatedCode"})
 	private void putDoubleSlow(int propId, double value) {
+		if (!shape.extensible) {
+			return;
+		}
 		// 前面验证了offset < 0，直接添加就行
 		shape = shape.addProperty(propId, JSShape.TYPE_DOUBLE);
 		int offset = shape.propertyCount - 1;
@@ -658,6 +676,10 @@ public class JSObject {
 	}
 
 	public boolean handlePrototypePut(int propId, Object receiver, Object value) {
+		return handlePrototypePut(propId, receiver, value, false);
+	}
+
+	public boolean handlePrototypePut(int propId, Object receiver, Object value, boolean strict) {
 		JSObject proto = this;
 		int      depth = 0;
 		while (proto != null && depth++ < 1000) {
@@ -666,10 +688,19 @@ public class JSObject {
 				byte slotType = proto.shape.getSlotType(offset);
 				if ((slotType & JSShape.FLAG_ACCESSOR) != 0) {
 					PropertyAccessor acc = (PropertyAccessor) proto.getRawObjectSlot(offset);
+					if (acc == null || acc.setter == null) {
+						if (strict) {
+							throw JSContext.makeTypeError("Cannot set property " + SymbolTable.name(propId) + " of #<Object> which has only a getter");
+						}
+						return true;
+					}
 					acc.callSetter(proto.realm, receiver, value);
 					return true;
 				}
 				if ((slotType & JSShape.FLAG_NOT_WRITABLE) != 0) {
+					if (strict) {
+						throw JSContext.makeTypeError("Cannot assign to read only property '" + SymbolTable.name(propId) + "' of object");
+					}
 					return true; // 原型只读属性阻止赋值
 				}
 				return false;
@@ -759,6 +790,9 @@ public class JSObject {
 
 	@SuppressWarnings({"DataFlowIssue", "DuplicatedCode"})
 	private void putSlow(int propId, Object value) {
+		if (!shape.extensible) {
+			return;
+		}
 		shape = shape.addProperty(propId, JSShape.TYPE_OBJECT);
 		setSlot(shape.propertyCount - 1, value);
 		onStructuralOrPropertyChange();
@@ -780,6 +814,85 @@ public class JSObject {
 
 	public void put(String key, Object value) {
 		put(SymbolTable.id(key), value);
+	}
+
+	public void putStrict(String key, Object value) {
+		putStrict(SymbolTable.id(key), value);
+	}
+
+	public void putStrict(int propId, Object value) {
+		if (value instanceof Number num) {
+			putDoubleStrict(propId, num.doubleValue());
+			return;
+		}
+		checkProtoNumericKey(propId);
+		int offset = shape.getOffset(propId);
+		if (offset >= 0) {
+			byte slotType = shape.getSlotType(offset);
+			if ((slotType & JSShape.FLAG_ACCESSOR) != 0) {
+				PropertyAccessor acc = (PropertyAccessor) getRawObjectSlot(offset);
+				if (acc == null || acc.setter == null) {
+					throw JSContext.makeTypeError("Cannot set property " + SymbolTable.name(propId) + " of #<Object> which has only a getter");
+				}
+				acc.callSetter(realm, this, value);
+				return;
+			}
+			if ((slotType & JSShape.FLAG_NOT_WRITABLE) != 0) {
+				throw JSContext.makeTypeError("Cannot assign to read only property '" + SymbolTable.name(propId) + "' of object");
+			}
+			if ((slotType & JSShape.TYPE_MASK) != JSShape.TYPE_OBJECT) {
+				shape = shape.updatePropertyType(offset, (byte) ((slotType & ~JSShape.TYPE_MASK) | JSShape.TYPE_OBJECT));
+			}
+			setSlot(offset, value);
+			onStructuralOrPropertyChange();
+			return;
+		}
+		JSObject proto = getPrototype();
+		if (proto != null && proto.handlePrototypePut(propId, this, value, true)) {
+			return;
+		}
+		if (!shape.extensible) {
+			throw JSContext.makeTypeError("Cannot add property " + SymbolTable.name(propId) + ", object is not extensible");
+		}
+		putSlow(propId, value);
+	}
+
+	public void putDoubleStrict(String key, double value) {
+		putDoubleStrict(SymbolTable.id(key), value);
+	}
+
+	public void putDoubleStrict(int propId, double value) {
+		checkProtoNumericKey(propId);
+		int offset = shape.getOffset(propId);
+		if (offset >= 0) {
+			byte slotType = shape.getSlotType(offset);
+			if ((slotType & JSShape.FLAG_ACCESSOR) != 0) {
+				Object           currentRaw = isDoubleSlot(offset) ? null : getRawObjectSlot(offset);
+				PropertyAccessor acc        = (PropertyAccessor) currentRaw;
+				if (acc == null || acc.setter == null) {
+					throw JSContext.makeTypeError("Cannot set property " + SymbolTable.name(propId) + " of #<Object> which has only a getter");
+				}
+				acc.callSetter(realm, this, value);
+				return;
+			}
+			if ((slotType & JSShape.FLAG_NOT_WRITABLE) != 0) {
+				throw JSContext.makeTypeError("Cannot assign to read only property '" + SymbolTable.name(propId) + "' of object");
+			}
+			if ((slotType & JSShape.TYPE_MASK) != JSShape.TYPE_DOUBLE) {
+				shape = shape.updatePropertyType(offset, (byte) ((slotType & ~JSShape.TYPE_MASK) | JSShape.TYPE_DOUBLE));
+			}
+			setDoubleSlot(offset, value);
+			onStructuralOrPropertyChange();
+			return;
+		}
+		JSObject proto = getPrototype();
+		if (proto != null && proto.handlePrototypePut(propId, this, value, true)) {
+			return;
+		}
+		if (!shape.extensible) {
+			throw JSContext.makeTypeError("Cannot add property " + SymbolTable.name(propId) + ", object is not extensible");
+		}
+		putDoubleSlow(propId, value);
 	}
 
 	//endregion

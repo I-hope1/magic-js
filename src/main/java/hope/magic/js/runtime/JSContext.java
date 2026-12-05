@@ -1381,7 +1381,8 @@ public class JSContext {
 		);
 		private static final List<String> OBJECT_CTOR_PROPS  = List.of(
 		 "name", "length", "prototype", "is", "getPrototypeOf", "setPrototypeOf", "create", "getOwnPropertyNames",
-		 "defineProperty", "defineProperties", "getOwnPropertyDescriptor", "getOwnPropertyDescriptors", "keys"
+		 "defineProperty", "defineProperties", "getOwnPropertyDescriptor", "getOwnPropertyDescriptors", "keys",
+		 "preventExtensions", "isExtensible"
 		);
 
 		private static final JSShape OBJECT_PROTO_SHAPE = JSShape.createStaticPrototypeShape(OBJECT_PROTO_PROPS);
@@ -1459,6 +1460,40 @@ public class JSContext {
 				}
 				return Boolean.FALSE;
 			}));
+			proto.defineAccessor("__proto__",
+			 makeMethod("get __proto__", 0, (cx, thisObj, args) -> {
+				if (thisObj == null || thisObj == JSUndefined.INSTANCE) {
+					throw makeTypeError("Cannot convert undefined or null to object");
+				}
+				if (thisObj instanceof JSObject jsObj) {
+					return jsObj.getPrototype();
+				}
+				JSContext eff = cx != null ? cx : JSContext.current();
+				if (thisObj instanceof String) return eff != null ? eff.getStringPrototype() : LazyPrimitiveConstructors.STRING_PROTOTYPE;
+				if (thisObj instanceof Number) return eff != null ? eff.getNumberPrototype() : LazyPrimitiveConstructors.NUMBER_PROTOTYPE;
+				if (thisObj instanceof Boolean) return eff != null ? eff.getBooleanPrototype() : LazyPrimitiveConstructors.BOOLEAN_PROTOTYPE;
+				if (thisObj instanceof JSSymbol) return eff != null ? eff.getSymbolPrototype() : LazySymbol.SYMBOL_PROTOTYPE;
+				return null;
+			 }),
+			 makeMethod("set __proto__", 1, (cx, thisObj, args) -> {
+				if (thisObj == null || thisObj == JSUndefined.INSTANCE) {
+					throw makeTypeError("Cannot convert undefined or null to object");
+				}
+				if (!(thisObj instanceof JSObject jsObj)) {
+					return JSUndefined.INSTANCE;
+				}
+				if (args.length == 0) {
+					return JSUndefined.INSTANCE;
+				}
+				Object nextProto = args[0];
+				if (nextProto != null && !(nextProto instanceof JSObject)) {
+					return JSUndefined.INSTANCE;
+				}
+				jsObj.setPrototype((JSObject) nextProto);
+				return JSUndefined.INSTANCE;
+			 }),
+			 false
+			);
 			return proto;
 		}
 
@@ -1484,8 +1519,11 @@ public class JSContext {
 			}));
 
 			ctor.put("setPrototypeOf", makeMethod("setPrototypeOf", 2, (cx, thisObj, args) -> {
-				if (args.length < 2 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
-					throw new RuntimeException("TypeError: Object.setPrototypeOf called on null or undefined");
+				if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
+					throw makeTypeError("Object.setPrototypeOf called on null or undefined");
+				}
+				if (args.length < 2) {
+					throw makeTypeError("Object prototype may only be an Object or null: undefined");
 				}
 				Object p = args[1];
 				if (p != null && p != JSUndefined.INSTANCE && !(p instanceof JSObject)) {
@@ -1618,6 +1656,31 @@ public class JSContext {
 				return res;
 			}));
 
+			ctor.put("preventExtensions", makeMethod("preventExtensions", 1, (cx, thisObj, args) -> {
+				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				if (target instanceof JSBridgedObject bridged) {
+					JSObject jsObj = bridged.getJSObject();
+					if (jsObj != null) jsObj.preventExtensions();
+					return target;
+				}
+				if (target instanceof JSObject jsObj) {
+					jsObj.preventExtensions();
+				}
+				return target;
+			}));
+
+			ctor.put("isExtensible", makeMethod("isExtensible", 1, (cx, thisObj, args) -> {
+				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				if (target instanceof JSBridgedObject bridged) {
+					JSObject jsObj = bridged.getJSObject();
+					return jsObj != null && jsObj.isExtensible() ? Boolean.TRUE : Boolean.FALSE;
+				}
+				if (target instanceof JSObject jsObj) {
+					return jsObj.isExtensible() ? Boolean.TRUE : Boolean.FALSE;
+				}
+				return Boolean.FALSE;
+			}));
+
 			return ctor;
 		}
 
@@ -1691,6 +1754,9 @@ public class JSContext {
 
 			int     offset = jsObj.shape.getOffset(propId);
 			boolean exists = offset >= 0 && (jsObj.isDoubleSlot(offset) || jsObj.getRawObjectSlot(offset) != JSObject.NOT_FOUND);
+			if (!exists && !jsObj.isExtensible()) {
+				throw makeTypeError("Cannot define property " + key + ", object is not extensible");
+			}
 
 			if (jsObj instanceof JSGlobalThis globalThis) {
 				globalThis.deletedGlobals.remove(key);
