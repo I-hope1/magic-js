@@ -4977,8 +4977,34 @@ public class JSContext {
 		return globals;
 	}
 
+	public static Object getBuiltinEval() {
+		return LazyMisc.EVAL;
+	}
+
 	public Object eval(String code) {
 		return eval(code, "eval.js");
+	}
+
+	public Object evalDirect(String code, boolean callerStrict,
+	                         java.util.Set<String> callerImmutableFnNames,
+	                         java.util.Set<String> callerConstVars) {
+		JSContext old = CURRENT.get();
+		CURRENT.set(this);
+		try {
+			JSLexer      lexer   = new JSLexer(code);
+			List<Token>  tokens  = lexer.tokenize();
+			JSParser     parser  = new JSParser(tokens);
+			Node.Program program = parser.parse();
+			JSScript     script  = JSCompiler.compileDirectEval(program, "eval.js", callerStrict, callerImmutableFnNames, callerConstVars);
+			return script.run(this);
+		} catch (Throwable t) {
+			if (t instanceof RuntimeException) {
+				throw (RuntimeException) t;
+			}
+			throw new RuntimeException("Script execution error: " + t.getMessage(), t);
+		} finally {
+			CURRENT.set(old);
+		}
 	}
 
 	public Object eval(String code, String sourceFile) {

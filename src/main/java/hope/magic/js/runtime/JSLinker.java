@@ -1928,6 +1928,27 @@ public class JSLinker {
 		return JSJavaInterop.invokeDoubleGeneric(target, args, methodName);
 	}
 
+	public static Object directEval(JSContext cx, Object evalFn, Object[] args,
+	                                boolean callerStrict, String immutableFnNamesCsv, String constVarsCsv) throws Throwable {
+		if (evalFn != JSContext.getBuiltinEval()) {
+			return invokeGeneric(evalFn, args, "$invoke$");
+		}
+		if (args == null || args.length == 0) {
+			return JSUndefined.INSTANCE;
+		}
+		Object first = args[0];
+		if (!(first instanceof String s)) {
+			return first;
+		}
+		java.util.Set<String> immSet = (immutableFnNamesCsv == null || immutableFnNamesCsv.isEmpty())
+		 ? java.util.Collections.emptySet()
+		 : new java.util.HashSet<>(java.util.Arrays.asList(immutableFnNamesCsv.split(",")));
+		java.util.Set<String> constSet = (constVarsCsv == null || constVarsCsv.isEmpty())
+		 ? java.util.Collections.emptySet()
+		 : new java.util.HashSet<>(java.util.Arrays.asList(constVarsCsv.split(",")));
+		return (cx != null ? cx : JSContext.current()).evalDirect(s, callerStrict, immSet, constSet);
+	}
+
 	public static Object invokeGeneric(Object target, Object[] args, String methodName) throws Throwable {
 		return JSJavaInterop.invokeGeneric(target, args, methodName);
 	}

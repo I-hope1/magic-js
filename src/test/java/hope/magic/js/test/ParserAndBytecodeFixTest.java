@@ -1,7 +1,6 @@
 package hope.magic.js.test;
 
 import hope.magic.js.runtime.JSContext;
-import hope.magic.js.runtime.JSOps;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -58,5 +57,109 @@ public class ParserAndBytecodeFixTest {
 			f(42);
 			""");
 		assertEquals("function", res);
+	}
+
+	@Test
+	void namedFunctionExpressionNonStrictArrowAndNestedFnDoNotOverwriteBinding() {
+		JSContext ctx = new JSContext();
+		Object res = ctx.eval("""
+			var ref1 = function SelfArrow() {
+			  (() => { SelfArrow = 1; })();
+			  return SelfArrow === ref1;
+			};
+			var ref2 = function SelfNestedExpr() {
+			  (function() { SelfNestedExpr = 2; })();
+			  return SelfNestedExpr === ref2;
+			};
+			var ref3 = function SelfNestedDecl() {
+			  function inner() { SelfNestedDecl = 3; }
+			  inner();
+			  return SelfNestedDecl === ref3;
+			};
+			ref1() + ',' + ref2() + ',' + ref3();
+			""");
+		assertEquals("true,true,true", res);
+	}
+
+	@Test
+	void namedFunctionExpressionStrictThrowsTypeErrorInBodyArrowNestedAndDirectEval() {
+		JSContext ctx = new JSContext();
+		Object res = ctx.eval("""
+			'use strict';
+			function catchName(fn) {
+			  try { fn(); return 'NO_THROW'; } catch (e) { return e.name; }
+			}
+			var rBody = catchName(function SelfBody() { SelfBody = 1; });
+			var rArrow = catchName(function SelfArrow() { (() => { SelfArrow = 1; })(); });
+			var rNested = catchName(function SelfNested() { (function() { SelfNested = 1; })(); });
+			var rEval = catchName(function SelfEval() { eval('SelfEval = 1'); });
+			var rCompound = catchName(function SelfComp() { SelfComp += 1; });
+			var rInc = catchName(function SelfInc() { SelfInc++; });
+			rBody + ',' + rArrow + ',' + rNested + ',' + rEval + ',' + rCompound + ',' + rInc;
+			""");
+		assertEquals("TypeError,TypeError,TypeError,TypeError,TypeError,TypeError", res);
+	}
+
+	@Test
+	void directEvalInheritsFunctionLevelStrictnessWhileIndirectEvalDoesNot() {
+		JSContext ctx = new JSContext();
+		Object res = ctx.eval("""
+			var rStrictFnEval = (function() {
+			  'use strict';
+			  var f = function InnerStrict() {
+			    try { eval('InnerStrict = 1'); return 'NO_THROW'; } catch (e) { return e.name; }
+			  };
+			  return f();
+			})();
+			var rSloppyFnEval = (function() {
+			  var f = function InnerSloppy() {
+			    eval('InnerSloppy = 1');
+			    return InnerSloppy === f;
+			  };
+			  return f();
+			})();
+			var rIndirect = (function() {
+			  'use strict';
+			  var gEval = eval;
+			  var f = function IndirectName() {
+			    gEval('IndirectName = 99');
+			    return (IndirectName === f) + ':' + globalThis.IndirectName;
+			  };
+			  return f();
+			})();
+			rStrictFnEval + '|' + rSloppyFnEval + '|' + rIndirect;
+			""");
+		assertEquals("TypeError|true|true:99", res);
+	}
+
+	@Test
+	void nonStrictSelfAssignmentEvaluatesRhsSideEffectsAndReturnsRhsValue() {
+		JSContext ctx = new JSContext();
+		Object res = ctx.eval("""
+			var side = 0;
+			function rhs() { side++; return 42; }
+			var ref = function SelfRhs() {
+			  var assignVal = (SelfRhs = rhs());
+			  var compVal = (SelfRhs += ('' + rhs()));
+			  return (SelfRhs === ref) + ':' + side + ':' + assignVal + ':' + (compVal === (ref + '42'));
+			};
+			ref();
+			""");
+		assertEquals("true:2:42:true", res);
+	}
+
+	@Test
+	void shadowedNamedFunctionExpressionCanBeReassignedEvenInStrictMode() {
+		JSContext ctx = new JSContext();
+		Object res = ctx.eval("""
+			'use strict';
+			var f1 = function dup(dup) { dup = 10; return dup; };
+			var f2 = function dup() { var dup = 1; dup = 20; return dup; };
+			var f3 = function dup() {
+			  return (function(dup) { dup = 30; return dup; })(5) + ':' + (dup === f3);
+			};
+			f1(1) + ',' + f2() + ',' + f3();
+			""");
+		assertEquals("10,20,30:true", res);
 	}
 }

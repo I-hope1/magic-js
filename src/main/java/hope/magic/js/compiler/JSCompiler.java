@@ -128,6 +128,8 @@ public class JSCompiler {
 	private static final ThreadLocal<Set<String>>           CURRENT_NUMERIC_METHODS = new ThreadLocal<>();
 	private static final ThreadLocal<Set<String>>           CURRENT_OUTER_NAMES     = new ThreadLocal<>();
 	private static final ThreadLocal<Set<String>>           CURRENT_CONST_VARS      = new ThreadLocal<>();
+	private static final ThreadLocal<Set<String>>           CURRENT_IMMUTABLE_FN_NAMES = new ThreadLocal<>();
+	private static final ThreadLocal<Boolean>               CURRENT_STRICT_MODE     = new ThreadLocal<>();
 	private static final ThreadLocal<ScriptConstCompileCtx> CURRENT_SCRIPT_CONSTS   = new ThreadLocal<>();
 
 	public static byte[] compileToBytes(String code) {
@@ -163,6 +165,37 @@ public class JSCompiler {
 				CURRENT_SOURCE_FILE.remove();
 			}
 		}
+	}
+
+	public static JSScript compileDirectEval(Node.Program program, String sourceFile,
+	                                         boolean callerStrict,
+	                                         Set<String> callerImmutableFnNames,
+	                                         Set<String> callerConstVars) throws Exception {
+		Boolean     prevStrict = CURRENT_STRICT_MODE.get();
+		Set<String> prevImm    = CURRENT_IMMUTABLE_FN_NAMES.get();
+		Set<String> prevConst  = CURRENT_CONST_VARS.get();
+		CURRENT_STRICT_MODE.set(callerStrict);
+		CURRENT_IMMUTABLE_FN_NAMES.set(callerImmutableFnNames != null ? new HashSet<>(callerImmutableFnNames) : Collections.emptySet());
+		CURRENT_CONST_VARS.set(callerConstVars != null ? new HashSet<>(callerConstVars) : Collections.emptySet());
+		try {
+			return compile(program, sourceFile);
+		} finally {
+			if (prevStrict != null) CURRENT_STRICT_MODE.set(prevStrict); else CURRENT_STRICT_MODE.remove();
+			if (prevImm != null) CURRENT_IMMUTABLE_FN_NAMES.set(prevImm); else CURRENT_IMMUTABLE_FN_NAMES.remove();
+			if (prevConst != null) CURRENT_CONST_VARS.set(prevConst); else CURRENT_CONST_VARS.remove();
+		}
+	}
+
+	private static boolean hasUseStrictDirective(List<Node> statements) {
+		if (statements == null) return false;
+		for (Node stmt : statements) {
+			if (stmt instanceof Node.ExprStmt es && es.expr instanceof Node.LiteralExpr lit && lit.value instanceof String s) {
+				if ("use strict".equals(s)) return true;
+			} else {
+				break;
+			}
+		}
+		return false;
 	}
 
 	public static JSScript compile(Node.Program program) throws Exception {
@@ -256,9 +289,18 @@ public class JSCompiler {
 		if (isNumericOwner) {
 			CURRENT_NUMERIC_METHODS.set(ENABLE_NUMERIC_SPECIALIZATION ? analyzeNumericMethods(program) : Collections.emptySet());
 		}
+		Boolean     prevStrictMode = CURRENT_STRICT_MODE.get();
+		boolean     nextStrictMode = Boolean.TRUE.equals(prevStrictMode) || hasUseStrictDirective(program.body);
+		CURRENT_STRICT_MODE.set(nextStrictMode);
 		Set<String> prevConstVars = CURRENT_CONST_VARS.get();
-		Set<String> scriptConstVars = collectDirectConstVars(program);
+		Set<String> scriptConstVars = new HashSet<>();
+		if (prevConstVars != null) scriptConstVars.addAll(prevConstVars);
+		scriptConstVars.addAll(collectDirectConstVars(program));
 		CURRENT_CONST_VARS.set(scriptConstVars);
+		Set<String> prevImmutableFnNames = CURRENT_IMMUTABLE_FN_NAMES.get();
+		Set<String> scriptImmutableFnNames = new HashSet<>();
+		if (prevImmutableFnNames != null) scriptImmutableFnNames.addAll(prevImmutableFnNames);
+		CURRENT_IMMUTABLE_FN_NAMES.set(scriptImmutableFnNames);
 		ScriptConstCompileCtx prevScriptConsts = CURRENT_SCRIPT_CONSTS.get();
 		ConstantFolder.ScriptGlobalConstInfo globalConstInfo = ConstantFolder.analyzeScriptGlobalConstants(program);
 		ScriptConstCompileCtx activeScriptConsts = (ENABLE_CONST_FAST_VARIANTS && !globalConstInfo.values().isEmpty())
@@ -373,6 +415,16 @@ public class JSCompiler {
 			}
 			if (isNumericOwner) {
 				CURRENT_NUMERIC_METHODS.remove();
+			}
+			if (prevStrictMode != null) {
+				CURRENT_STRICT_MODE.set(prevStrictMode);
+			} else {
+				CURRENT_STRICT_MODE.remove();
+			}
+			if (prevImmutableFnNames != null) {
+				CURRENT_IMMUTABLE_FN_NAMES.set(prevImmutableFnNames);
+			} else {
+				CURRENT_IMMUTABLE_FN_NAMES.remove();
 			}
 			if (prevConstVars != null) {
 				CURRENT_CONST_VARS.set(prevConstVars);
@@ -598,6 +650,8 @@ public class JSCompiler {
 		final Set<String>                       paramNames             = new HashSet<>();
 		final Set<String>                       hoistedScopeVars       = new HashSet<>();
 		final Set<String>                       constVars              = new HashSet<>();
+		final Set<String>                       immutableFnNames       = new HashSet<>();
+		boolean strictMode                = false;
 		int     nextLocalSlot       = 2; // Slot 0 is 'this', Slot 1 is 'cx' (JSContext)
 		int     nextSiteId          = 0;
 		int     tempVarCounter            = 0;
@@ -667,9 +721,14 @@ public class JSCompiler {
 	                                                   String functionName, boolean isDoubleSpecializedMethod) {
 		CompileContext ctx = new CompileContext(mv, className, program);
 		ctx.isDoubleSpecializedMethod = isDoubleSpecializedMethod;
+		ctx.strictMode = Boolean.TRUE.equals(CURRENT_STRICT_MODE.get());
 		Set<String> threadConstVars = CURRENT_CONST_VARS.get();
 		if (threadConstVars != null) {
 			ctx.constVars.addAll(threadConstVars);
+		}
+		Set<String> threadImmutableFnNames = CURRENT_IMMUTABLE_FN_NAMES.get();
+		if (threadImmutableFnNames != null) {
+			ctx.immutableFnNames.addAll(threadImmutableFnNames);
 		}
 		if (functionName != null) {
 			ctx.isFunction = true;
@@ -3404,9 +3463,34 @@ public class JSCompiler {
 				}
 				return;
 			}
-			if (name.equals(ctx.selfRefName)) {
-				// Immutable named function expression self-binding (JVM slot 0 = 'this'): never emit ASTORE 0!
-				compileNode(assign.value, ctx, needResult);
+			if (name.equals(ctx.selfRefName) || ctx.immutableFnNames.contains(name)) {
+				// Immutable named function expression self-binding:
+				// - Always evaluate RHS (and binary op for compound assignment)
+				// - Strict mode: throw TypeError; Non-strict mode: silently discard store (never emit ASTORE 0 or mutate closure scope)
+				if (assign.op == TokenType.ASSIGN) {
+					if (ctx.strictMode) {
+						compileNode(assign.value, ctx, true);
+						mv.visitLdcInsn(name);
+						mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "throwConstAssignment", "(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;", false);
+						if (!needResult) {
+							mv.visitInsn(Opcodes.POP);
+						}
+					} else {
+						compileNode(assign.value, ctx, needResult);
+					}
+				} else {
+					String opStrImm = getBinaryOpStr(assign.op);
+					compileIdentifier(ident, ctx);
+					compileNode(assign.value, ctx, true);
+					mv.visitInvokeDynamicInsn("op", "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", BSM_BINARY_OP, opStrImm);
+					if (ctx.strictMode) {
+						mv.visitLdcInsn(name);
+						mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "throwConstAssignment", "(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;", false);
+					}
+					if (!needResult) {
+						mv.visitInsn(Opcodes.POP);
+					}
+				}
 				return;
 			}
 			LocalVar var   = ctx.getLocal(name);
@@ -4567,6 +4651,28 @@ public class JSCompiler {
 					}
 					return;
 				}
+				if (ident.name.equals(ctx.selfRefName) || ctx.immutableFnNames.contains(ident.name)) {
+					compileIdentifier(ident, ctx);
+					if (ctx.strictMode) {
+						mv.visitLdcInsn(ident.name);
+						mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "throwConstAssignment", "(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;", false);
+						if (!needResult) {
+							mv.visitInsn(Opcodes.POP);
+						}
+					} else {
+						mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "toNumber", "(Ljava/lang/Object;)D", false);
+						if (un.isPrefix) {
+							mv.visitInsn(Opcodes.DCONST_1);
+							mv.visitInsn(un.op == TokenType.PLUS_PLUS ? Opcodes.DADD : Opcodes.DSUB);
+						}
+						if (needResult) {
+							boxDouble(mv);
+						} else {
+							mv.visitInsn(Opcodes.POP2);
+						}
+					}
+					return;
+				}
 				LocalVar var = ctx.getLocal(ident.name);
 				if (var != null) {
 					compileIncDec(un, var, ctx, needResult);
@@ -4685,6 +4791,31 @@ public class JSCompiler {
 			 ? "(L" + IN_JSContext + ";Ljava/lang/Object;)Ljava/lang/Object;"
 			 : "(L" + IN_JSContext + ";Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;";
 			mv.visitInvokeDynamicInsn(mathMethod, desc, BSM_MATH_CALL);
+			if (!needResult) {
+				mv.visitInsn(Opcodes.POP);
+			}
+			return;
+		}
+		if (call.callee instanceof Node.IdentifierExpr evalIdent && "eval".equals(evalIdent.name)) {
+			mv.visitVarInsn(Opcodes.ALOAD, 1); // cx
+			compileIdentifier(evalIdent, ctx); // evalFn
+			if (hasSpreadArg(call.arguments)) {
+				compileFlattenedSpreadArgs(call.arguments, ctx);
+			} else {
+				pushInt(mv, call.arguments.size());
+				mv.visitTypeInsn(Opcodes.ANEWARRAY, "java/lang/Object");
+				for (int i = 0; i < call.arguments.size(); i++) {
+					mv.visitInsn(Opcodes.DUP);
+					pushInt(mv, i);
+					compileNode(call.arguments.get(i), ctx, true);
+					mv.visitInsn(Opcodes.AASTORE);
+				}
+			}
+			mv.visitInsn(ctx.strictMode ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
+			mv.visitLdcInsn(ctx.immutableFnNames.isEmpty() ? "" : String.join(",", ctx.immutableFnNames));
+			mv.visitLdcInsn(ctx.constVars.isEmpty() ? "" : String.join(",", ctx.constVars));
+			mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSLinker, "directEval",
+			 "(L" + IN_JSContext + ";Ljava/lang/Object;[Ljava/lang/Object;ZLjava/lang/String;Ljava/lang/String;)Ljava/lang/Object;", false);
 			if (!needResult) {
 				mv.visitInsn(Opcodes.POP);
 			}
@@ -5588,8 +5719,10 @@ public class JSCompiler {
 		if (isNumericOwner && body != null) {
 			CURRENT_NUMERIC_METHODS.set(analyzeNumericMethods(body));
 		}
-		Set<String> prevOuterNames = CURRENT_OUTER_NAMES.get();
-		Set<String> prevConstVars  = CURRENT_CONST_VARS.get();
+		Set<String> prevOuterNames       = CURRENT_OUTER_NAMES.get();
+		Set<String> prevConstVars        = CURRENT_CONST_VARS.get();
+		Set<String> prevImmutableFnNames = CURRENT_IMMUTABLE_FN_NAMES.get();
+		Boolean     prevStrictMode       = CURRENT_STRICT_MODE.get();
 		try {
 			Set<String> localDeclared = new HashSet<>();
 			if (params != null) localDeclared.addAll(params);
@@ -5619,6 +5752,17 @@ public class JSCompiler {
 				nextConstVars.addAll(collectDirectConstVars(body));
 			}
 			CURRENT_CONST_VARS.set(nextConstVars);
+
+			boolean nextStrictMode = Boolean.TRUE.equals(prevStrictMode) || (body != null && hasUseStrictDirective(body.statements));
+			CURRENT_STRICT_MODE.set(nextStrictMode);
+
+			Set<String> nextImmutableFnNames = new HashSet<>();
+			if (prevImmutableFnNames != null) nextImmutableFnNames.addAll(prevImmutableFnNames);
+			nextImmutableFnNames.removeAll(localDeclared);
+			if (selfExprName != null) {
+				nextImmutableFnNames.add(selfExprName);
+			}
+			CURRENT_IMMUTABLE_FN_NAMES.set(nextImmutableFnNames);
 			String funcClassName = "hope/magic/gen/MagicJSFunction_" + SCRIPT_ID.incrementAndGet();
 			if (body != null) {
 				cache.put(body, funcClassName);
@@ -5905,6 +6049,16 @@ public class JSCompiler {
 				CURRENT_CONST_VARS.set(prevConstVars);
 			} else {
 				CURRENT_CONST_VARS.remove();
+			}
+			if (prevImmutableFnNames != null) {
+				CURRENT_IMMUTABLE_FN_NAMES.set(prevImmutableFnNames);
+			} else {
+				CURRENT_IMMUTABLE_FN_NAMES.remove();
+			}
+			if (prevStrictMode != null) {
+				CURRENT_STRICT_MODE.set(prevStrictMode);
+			} else {
+				CURRENT_STRICT_MODE.remove();
 			}
 		}
 	}
