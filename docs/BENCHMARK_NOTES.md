@@ -11,7 +11,7 @@
 **Summary**: MagicJS fits short-lived processes (including fresh `Engine` init) and Java-interop-heavy long-lived/pooled contexts; it is **not suited for multi-tenant services that create a fresh `Context` per request** (where GraalJS shared-`Engine` leads by 3.7–32×).
 
 ## Test Environment & Scope Caveats
-- **Host**: 2-core `x86_64` Linux container (`nproc=2`). Sequential cold-start runs showed ~30 ms host drift (`249 ms` vs `280 ms`), so any 10–20 ms comparison **must** be interleaved.
+- **Host**: 2-core `x86_64` Linux container (`nproc=2`). Sequential cold-start runs showed ~30 ms host drift (`249 ms` vs `280 ms`), and cross-session container restarts showed up to ~35% absolute throughput drift (`r10` `489 us` vs `311 us`, confirmed by same-session A/B `5496f99` `310.8 ± 7.6 us` vs `251b95d` `321.0 ± 10.6 us`). **Only same-session interleaved A/B comparisons are valid.**
 - **JDK**: Oracle GraalVM `21.0.12+7-LTS-jvmci-23.1-b96` (default Graal JIT, and HotSpot C2 via `-XX:-UseJVMCICompiler`); GraalJS `23.1.13`.
 - **Scope Caveats**:
   - All results come from one **2-core** host and one **GraalVM 21** release. Both Graal JIT's `NESTED_FANOUT_LIMIT=0` and C2's `NESTED_FANOUT_LIMIT=6` defaults require **multi-core re-verification**.
@@ -69,7 +69,13 @@ Warm-JVM breakdown (`n=20`, median total `82.52 ms`):
   - **ES2016–2020** (`n=260`, `nyi=216`): MagicJS **2.7%** (`7/260`) vs GraalJS **58.8%** (`153/260`)
   - **ES2021+** (`n=885`, `unsup=592, nyi=69`): MagicJS **6.3% all / 19.1% target** vs GraalJS **40.2%**
 - **Accurate Scope Summary**: MagicJS currently implements **partial ES5 plus a small subset of ES6** (stratified sample: ES5 53.7%, ES6 24.3%; overall 21.8%, target-scope 32.7%). Performance comparisons against GraalJS must be read within this narrowed feature surface.
-- **CI Regression Gate**: `benchmarks/results/2026-12-04/test262/magic_passed.txt` records all passing cases; run `scripts/run_test262.py --regression-baseline benchmarks/results/2026-12-04/test262/magic_passed.txt` to enforce zero regressions.
+- **FULL Suite Baseline (`benchmarks/results/2026-12-04/test262-full/`, `magic-js@251b95d` frozen jar, `tc39/test262@b0f0d0972a66`, 103,180 expanded cases in 755.4 s, peak Metaspace `87.2 MB`)**:
+  - **Overall**: **`20,951 / 103,180` (`20.31%`)**
+  - **Immutable Target Scope** (static `76,634` cases excluding `26,546` upfront `INTENTIONALLY_UNSUPPORTED`, keeping `NOT_YET_IMPLEMENTED` in denominator): **`19,926 / 76,634` (`26.00%`)** *(note: fixed denominator drift bug where 18 passing `INTENTIONALLY_UNSUPPORTED` cases previously shifted the sample denominator from `2,632` to `2,650`)*.
+  - **4-Way Failure Breakdown**: `INTENTIONALLY_UNSUPPORTED_FAILED=25,494/26,546`, `NOT_YET_IMPLEMENTED=17,333`, `REAL_DEFECT=38,722`, `TIMEOUT_OR_CRASH=680` (`562` `VerifyError: Operand stack underflow`, `92` timeouts >2,000 ms, `24` `StackOverflowError`, `2` `VerifyError: Bad type on operand stack`).
+  - **By ES Version (FULL)**: **ES5 `60.4%`** (`9,200/15,221`, `unsup=0, nyi=0`), **ES6 `21.5%`** (`4,386/20,353`), **ES2016–2020 `4.6%`** (`606/13,113`), **ES2021+ `3.1%` all / `6.4%` target**, **AnnexB `19.2%`** (`264/1,377`).
+  - **Top Full-Suite Defect Clusters**: `VerifyError: Operand stack underflow` (**562** JVM crashes, e.g. `(1 ^ 2) = 1;` — P0 priority); `Negative mismatch at parse: expected SyntaxError got RuntimeException` (**3,927+** cases — P1); `NoSuchMethodException` instead of JS `TypeError` (**2,075** cases); `Expected parse error SyntaxError but parse succeeded` (**1,618** cases); `Promise.race` missing receiver `this.resolve` dispatch (known open gap).
+- **CI Regression Gate**: `benchmarks/results/2026-12-04/test262-full/magic_passed.txt` records all passing cases; run `scripts/run_test262.py --regression-baseline benchmarks/results/2026-12-04/test262-full/magic_passed.txt` to enforce zero regressions.
 
 ## Verified Dead-Ends & Retractions
 1. **C2 inline-budget exhaustion hypothesis (Falsified + Retraction)**:

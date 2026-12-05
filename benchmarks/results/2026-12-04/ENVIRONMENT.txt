@@ -13,3 +13,8 @@ File-to-Commit Provenance:
 - test262/test262_summary.json : produced on 5496f99 against tc39/test262@b0f0d0972a66d8d35665c16edba725889faef15b (3,980 stratified cases, max_per_subdir=20, chunk=500, timeout=2000ms)
 - test262/magic_failures.json  : full classified MagicJS failure list (1,830 unsupported + 1,347 real defects + 2 timeouts)
 - test262/graal_failures.json  : full GraalJS 23.1.13 reference failure list (917 failures, 0 timeouts/crashes)
+- test262-full/test262_summary.json  : FULL 103,180-case MagicJS baseline on 251b95d (frozen jar) against tc39/test262@b0f0d0972a66d8d35665c16edba725889faef15b (755.4s, peakMetaspace=87.2MB)
+- test262-full/magic_passed.txt      : FULL 20,951 PASS baseline (replaces stratified sample as active regression gate)
+- test262-full/magic_timeouts.txt    : 92 timeout cases tracked separately for timeout-flip tolerance in regression gate
+- test262-full/magic_failures.json.gz: gzipped full failure list (82,229 cases)
+- test262-full/full_clusters.txt     : full error-signature clustering (564 VerifyError crashes, ~3,927+ SyntaxError parse mismatches, etc.)

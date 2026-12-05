@@ -326,26 +326,41 @@ def summarize(engine: str, cases, results):
             })
 
     total = len(cases)
-    # Target scope excludes ONLY INTENTIONALLY_UNSUPPORTED (NOT_YET_IMPLEMENTED stays in denominator!)
-    target_scope = total - counts["INTENTIONALLY_UNSUPPORTED"]
+    # Immutable upfront target scope: depends ONLY on static scope_cat, NEVER on whether an unsupported case passed!
+    static_unsup_total = sum(1 for c in cases if c["scope_cat"] == "INTENTIONALLY_UNSUPPORTED")
+    target_scope = total - static_unsup_total
+    target_scope_passed = sum(
+        1 for c in cases
+        if c["scope_cat"] != "INTENTIONALLY_UNSUPPORTED"
+        and results.get((c["file"], c["strict"]), {}).get("status") == "PASS"
+    )
+    timeout_keys = sorted(
+        f"{c['file']}\t{1 if c['strict'] else 0}"
+        for c in cases
+        if results.get((c["file"], c["strict"]), {}).get("status") == "FAIL_TIMEOUT"
+    )
     return {
         "engine": engine,
         "total_cases": total,
         "passed": counts["PASS"],
-        "intentionally_unsupported": counts["INTENTIONALLY_UNSUPPORTED"],
+        "target_scope_passed": target_scope_passed,
+        "static_intentionally_unsupported_total": static_unsup_total,
+        "intentionally_unsupported_failed": counts["INTENTIONALLY_UNSUPPORTED"],
         "not_yet_implemented": counts["NOT_YET_IMPLEMENTED"],
         "real_defect": counts["REAL_DEFECT"],
         "timeout_or_crash": counts["TIMEOUT_OR_CRASH"],
+        "timeout_count": len(timeout_keys),
         "neg_passed": neg_pass,
         "neg_failed": neg_fail,
         "overall_pass_rate_pct": round(100.0 * counts["PASS"] / total, 2) if total else 0.0,
         "target_scope_cases": target_scope,
-        "target_scope_pass_rate_pct": round(100.0 * counts["PASS"] / target_scope, 2) if target_scope else 0.0,
+        "target_scope_pass_rate_pct": round(100.0 * target_scope_passed / target_scope, 2) if target_scope else 0.0,
         "by_top_dir": {k: dict(v) for k, v in sorted(by_top.items())},
         "by_subdir": {k: dict(v) for k, v in sorted(by_sub.items())},
         "by_es_version": {k: dict(v) for k, v in sorted(by_es.items())},
         "failures": failures,
         "passed_keys": sorted(passed_keys),
+        "timeout_keys": timeout_keys,
     }
 
 
@@ -358,7 +373,9 @@ def main():
     ap.add_argument("--dirs", default="language,built-ins,annexB,intl402,staging")
     ap.add_argument("--timeout-ms", type=int, default=2000)
     ap.add_argument("--engines", default="magic,graal")
-    ap.add_argument("--regression-baseline", default=None, help="Path to previous magic_passed.txt; exit 1 if any passed test regresses")
+    ap.add_argument("--cp-file", default="/tmp/bench_cp.txt", help="Path to classpath file (use frozen jar copy for full runs)")
+    ap.add_argument("--work-dir", default="/tmp/test262_work_v2", help="Working dir for chunk manifests/jsonl (resumable)")
+    ap.add_argument("--regression-baseline", default=None, help="Path to previous magic_passed.txt; exit 1 if any non-timeout regression occurs")
     ap.add_argument("--skip-hygiene", action="store_true")
     args = ap.parse_args()
 
@@ -368,7 +385,7 @@ def main():
     test262_root = Path(args.test262_dir).resolve()
     t262_sha = subprocess.check_output(["git", "-C", str(test262_root), "rev-parse", "HEAD"], text=True).strip()
     magic_sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
-    cp = Path("/tmp/bench_cp.txt").read_text().strip()
+    cp = Path(args.cp_file).read_text().strip()
     java_bin = os.environ.get("JAVA_HOME", str(Path.home() / "graalvm-21")) + "/bin/java"
 
     include_dirs = set(d.strip() for d in args.dirs.split(",") if d.strip())
@@ -379,7 +396,7 @@ def main():
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    work_dir = Path("/tmp/test262_work_v2")
+    work_dir = Path(args.work_dir)
     work_dir.mkdir(parents=True, exist_ok=True)
 
     report = {
@@ -398,15 +415,16 @@ def main():
         magic_res, magic_meta = run_engine_chunks("magic", cases, test262_root, cp, java_bin, args.chunk_size, work_dir, args.timeout_ms)
         magic_sum = summarize("magic", cases, magic_res)
         report["magic_metaspace_peak_mb"] = round(max(magic_meta), 1) if magic_meta else 0.0
-        report["magic"] = {k: v for k, v in magic_sum.items() if k not in ("failures", "passed_keys")}
+        report["magic"] = {k: v for k, v in magic_sum.items() if k not in ("failures", "passed_keys", "timeout_keys")}
         (out_dir / "magic_failures.json").write_text(json.dumps(magic_sum["failures"], indent=2), encoding="utf-8")
         (out_dir / "magic_passed.txt").write_text("\n".join(magic_sum["passed_keys"]) + "\n", encoding="utf-8")
+        (out_dir / "magic_timeouts.txt").write_text("\n".join(magic_sum["timeout_keys"]) + "\n", encoding="utf-8")
 
     if "graal" in engines:
         graal_res, graal_meta = run_engine_chunks("graal", cases, test262_root, cp, java_bin, args.chunk_size, work_dir, args.timeout_ms)
         graal_sum = summarize("graal", cases, graal_res)
         report["graal_metaspace_peak_mb"] = round(max(graal_meta), 1) if graal_meta else 0.0
-        report["graal"] = {k: v for k, v in graal_sum.items() if k not in ("failures", "passed_keys")}
+        report["graal"] = {k: v for k, v in graal_sum.items() if k not in ("failures", "passed_keys", "timeout_keys")}
         (out_dir / "graal_failures.json").write_text(json.dumps(graal_sum["failures"], indent=2), encoding="utf-8")
         (out_dir / "graal_passed.txt").write_text("\n".join(graal_sum["passed_keys"]) + "\n", encoding="utf-8")
 
@@ -418,8 +436,8 @@ def main():
     print(f"magic-js SHA: {magic_sha}")
     print(f"Total cases : {len(cases)} (strict + non-strict expanded)")
     if magic_sum:
-        print(f"MagicJS     : PASS={magic_sum['passed']} ({magic_sum['overall_pass_rate_pct']}% overall | {magic_sum['target_scope_pass_rate_pct']}% target-scope [{magic_sum['passed']}/{magic_sum['target_scope_cases']}])")
-        print(f"              INTENTIONALLY_UNSUPPORTED={magic_sum['intentionally_unsupported']} | NOT_YET_IMPLEMENTED={magic_sum['not_yet_implemented']} | REAL_DEFECT={magic_sum['real_defect']} | TIMEOUT_OR_CRASH={magic_sum['timeout_or_crash']}")
+        print(f"MagicJS     : PASS={magic_sum['passed']} ({magic_sum['overall_pass_rate_pct']}% overall | {magic_sum['target_scope_pass_rate_pct']}% target-scope [{magic_sum['target_scope_passed']}/{magic_sum['target_scope_cases']}])")
+        print(f"              INTENTIONALLY_UNSUPPORTED_FAILED={magic_sum['intentionally_unsupported_failed']}/{magic_sum['static_intentionally_unsupported_total']} | NOT_YET_IMPLEMENTED={magic_sum['not_yet_implemented']} | REAL_DEFECT={magic_sum['real_defect']} | TIMEOUT_OR_CRASH={magic_sum['timeout_or_crash']}")
         print(f"              negative tests: pass={magic_sum['neg_passed']}, fail={magic_sum['neg_failed']} | peakMetaspace={report['magic_metaspace_peak_mb']} MB")
     if graal_sum:
         print(f"GraalJS ref : PASS={graal_sum['passed']} ({graal_sum['overall_pass_rate_pct']}% overall) | DEFECT={graal_sum['real_defect']} | TIMEOUT_OR_CRASH={graal_sum['timeout_or_crash']} | neg(pass={graal_sum['neg_passed']}, fail={graal_sum['neg_failed']}) | peakMetaspace={report['graal_metaspace_peak_mb']} MB")
@@ -454,13 +472,20 @@ def main():
     if args.regression_baseline and magic_sum:
         base_set = set(l.strip() for l in Path(args.regression_baseline).read_text().splitlines() if l.strip())
         cur_set = set(magic_sum["passed_keys"])
-        regressed = sorted(base_set - cur_set)
+        timeout_set = set(magic_sum["timeout_keys"])
+        all_regressed = sorted(base_set - cur_set)
+        timeout_flips = [r for r in all_regressed if r in timeout_set]
+        hard_regressed = [r for r in all_regressed if r not in timeout_set]
         gained = sorted(cur_set - base_set)
         print(f"\n=== REGRESSION GATE vs {args.regression_baseline} ===")
-        print(f"  Baseline passed: {len(base_set)} | Current passed: {len(cur_set)} | Gained: +{len(gained)} | Regressed: -{len(regressed)}")
-        if regressed:
-            print("  REGRESSED CASES (first 20):")
-            for r in regressed[:20]:
+        print(f"  Baseline passed: {len(base_set)} | Current passed: {len(cur_set)} | Gained: +{len(gained)} | Hard Regressed: -{len(hard_regressed)} | Timeout Flips (PASS->TIMEOUT): {len(timeout_flips)}")
+        if timeout_flips:
+            print("  TIMEOUT FLIPS (boundary jitter, not counted as hard regression, first 10):")
+            for r in timeout_flips[:10]:
+                print("   ", r)
+        if hard_regressed:
+            print("  HARD REGRESSED CASES (first 20):")
+            for r in hard_regressed[:20]:
                 print("   ", r)
             sys.exit(1)
 

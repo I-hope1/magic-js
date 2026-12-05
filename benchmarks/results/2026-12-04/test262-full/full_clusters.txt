@@ -1,0 +1,27 @@
+=== FULL TIMEOUT_OR_CRASH breakdown (n=680) ===
+    562  VerifyError: Operand stack underflow Exception Details:   Location:     hope/magic/gen/Mag  | ex: language/expressions/assignment/non-simple-target.js
+     92  Timeout > 2000 ms (worker JVM terminated to prevent thread leak)  | ex: built-ins/Array/prototype/concat/arg-length-exceeding-integer-limit.js
+     24  StackOverflowError:   | ex: language/expressions/call/tco-call-args.js
+      2  VerifyError: Bad type on operand stack Exception Details:   Location:     hope/magic/gen/M  | ex: built-ins/RegExp/prototype/Symbol.split/str-set-lastindex-match.js
+
+=== FULL REAL_DEFECT Top 20 clusters (n=38722) ===
+   6344  Parse error (RuntimeException): Unexpected character 'X'  | ex: built-ins/Function/prototype/toString/private-method-class-expression.js
+   2421  Negative mismatch at parse: expected (parse,SyntaxError) got (parse,RuntimeException): Unexpect  | ex: annexB/language/statements/for-in/const-initializer.js
+   2292  Parse error (RuntimeException): Expected method name in class body (found 'X'  | ex: built-ins/Function/prototype/toString/async-method-class-expression-static.js
+   1618  Expected parse error SyntaxError but parse succeeded  | ex: annexB/language/expressions/template-literal/legacy-octal-escape-sequence-strict.js
+   1533  JSException(non-Error): Test262Error: Expected SameValue(«X», «X») to be true  | ex: annexB/built-ins/Date/prototype/getYear/this-not-date.js
+   1506  Negative mismatch at parse: expected (parse,SyntaxError) got (parse,RuntimeException): Expected  | ex: annexB/language/statements/for-in/bare-initializer.js
+   1421  Parse error (RuntimeException): Expected 'X' in function expression (found 'X'  | ex: built-ins/Array/from/iter-set-elem-prop-non-writable.js
+   1187  Parse error (RuntimeException): Expected function name (found 'X'  | ex: annexB/built-ins/RegExp/RegExp-control-escape-russian-letter.js
+   1002  NoSuchMethodException: Method 'X' with N args not found on hope.magic.js.runtime.JSContext$JSOb  | ex: built-ins/Array/fromAsync/builtin.js
+    995  JSException(non-Error): Test262Error: Expected a TypeError to be thrown but no exception was th  | ex: built-ins/Array/prototype/indexOf/15.4.4.14-9-b-i-30.js
+    920  JSException(non-Error): Test262Error: Expected a ReferenceError to be thrown but no exception w  | ex: annexB/language/expressions/assignmenttargettype/callexpression-in-compound-assignment.js
+    751  NoSuchMethodException: Method 'X' with N args not found on hope.magic.js.runtime.JSObject  | ex: built-ins/JSON/isRawJSON/basic.js
+    655  TypeError: TypeError: Cannot convert undefined or null to object  | ex: annexB/built-ins/Date/prototype/getYear/length.js
+    642  Parse error (RuntimeException): Expected 'X' after object literal (found 'X'  | ex: built-ins/Array/fromAsync/asyncitems-arraylike-length-accessor-throws.js
+    617  Parse error (RuntimeException): Unexpected token Token(COMMA, 'X', line=N:N)  | ex: built-ins/Array/from/from-array.js
+    471  JSException(non-Error): Test262Error: Thrown value was not an object!  | ex: annexB/built-ins/Date/prototype/setYear/year-to-number-err.js
+    452  Parse error (RuntimeException): Expected 'X' after expression (found 'X'  | ex: annexB/language/eval-code/indirect/global-block-decl-eval-global-block-scoping.js
+    421  Parse error (RuntimeException): Expected 'X' after method name (found 'X'  | ex: language/expressions/class/constructor-this-tdz-during-initializers.js
+    350  TypeError: TypeError: Cannot invoke method 'X' on null/undefined     at buildString (Script_Ext  | ex: built-ins/RegExp/property-escapes/generated/Script_Extensions_-_Adlam.js
+    322  NoSuchMethodException: Method 'X' with N args not found on hope.magic.js.runtime.JSContext$JSBu  | ex: annexB/built-ins/RegExp/RegExp-leading-escape-BMP.js
