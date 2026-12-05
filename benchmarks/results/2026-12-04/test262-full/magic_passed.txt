@@ -13413,6 +13413,18 @@ language/eval-code/direct/async-func-expr-nameless-fn-body-cntns-arguments-var-b
 language/eval-code/direct/async-func-expr-nameless-fn-body-cntns-arguments-var-bind-declare-arguments.js	0
 language/eval-code/direct/async-func-expr-nameless-no-pre-existing-arguments-bindings-are-present-declare-arguments-and-assign.js	0
 language/eval-code/direct/async-func-expr-nameless-no-pre-existing-arguments-bindings-are-present-declare-arguments.js	0
+language/eval-code/direct/async-meth-a-following-parameter-is-named-arguments-declare-arguments-and-assign.js	0
+language/eval-code/direct/async-meth-a-following-parameter-is-named-arguments-declare-arguments.js	0
+language/eval-code/direct/async-meth-a-preceding-parameter-is-named-arguments-declare-arguments-and-assign.js	0
+language/eval-code/direct/async-meth-a-preceding-parameter-is-named-arguments-declare-arguments.js	0
+language/eval-code/direct/async-meth-fn-body-cntns-arguments-func-decl-declare-arguments-and-assign.js	0
+language/eval-code/direct/async-meth-fn-body-cntns-arguments-func-decl-declare-arguments.js	0
+language/eval-code/direct/async-meth-fn-body-cntns-arguments-lex-bind-declare-arguments-and-assign.js	0
+language/eval-code/direct/async-meth-fn-body-cntns-arguments-lex-bind-declare-arguments.js	0
+language/eval-code/direct/async-meth-fn-body-cntns-arguments-var-bind-declare-arguments-and-assign.js	0
+language/eval-code/direct/async-meth-fn-body-cntns-arguments-var-bind-declare-arguments.js	0
+language/eval-code/direct/async-meth-no-pre-existing-arguments-bindings-are-present-declare-arguments-and-assign.js	0
+language/eval-code/direct/async-meth-no-pre-existing-arguments-bindings-are-present-declare-arguments.js	0
 language/eval-code/direct/cptn-nrml-empty-block.js	0
 language/eval-code/direct/cptn-nrml-empty-block.js	1
 language/eval-code/direct/cptn-nrml-empty-do-while.js	0
@@ -14938,6 +14950,7 @@ language/expressions/async-function/named-dflt-params-ref-prior.js	0
 language/expressions/async-function/named-dflt-params-ref-prior.js	1
 language/expressions/async-function/named-dflt-params-rest.js	0
 language/expressions/async-function/named-dflt-params-rest.js	1
+language/expressions/async-function/named-reassign-fn-name-in-body-in-arrow.js	0
 language/expressions/async-function/named-reassign-fn-name-in-body-in-eval.js	0
 language/expressions/async-function/named-reassign-fn-name-in-body.js	0
 language/expressions/async-function/named-rest-param-strict-body.js	0
@@ -14950,6 +14963,9 @@ language/expressions/async-function/named-returns-async-function-returns-argumen
 language/expressions/async-function/named-returns-async-function-returns-arguments-from-own-function.js	1
 language/expressions/async-function/named-returns-async-function.js	0
 language/expressions/async-function/named-returns-async-function.js	1
+language/expressions/async-function/named-strict-error-reassign-fn-name-in-body-in-arrow.js	1
+language/expressions/async-function/named-strict-error-reassign-fn-name-in-body-in-eval.js	1
+language/expressions/async-function/named-strict-error-reassign-fn-name-in-body.js	1
 language/expressions/async-function/nameless-dflt-params-abrupt.js	0
 language/expressions/async-function/nameless-dflt-params-abrupt.js	1
 language/expressions/async-function/nameless-dflt-params-arg-val-not-undefined.js	0
@@ -18675,8 +18691,12 @@ language/expressions/function/forbidden-ext/b2/func-expr-forbidden-ext-indirect-
 language/expressions/function/forbidden-ext/b2/func-expr-forbidden-ext-indirect-access-prop-caller.js	0
 language/expressions/function/name-arguments-non-strict.js	0
 language/expressions/function/name-eval-non-strict.js	0
+language/expressions/function/named-no-strict-reassign-fn-name-in-body-in-arrow.js	0
 language/expressions/function/named-no-strict-reassign-fn-name-in-body-in-eval.js	0
 language/expressions/function/named-no-strict-reassign-fn-name-in-body.js	0
+language/expressions/function/named-strict-error-reassign-fn-name-in-body-in-arrow.js	1
+language/expressions/function/named-strict-error-reassign-fn-name-in-body-in-eval.js	1
+language/expressions/function/named-strict-error-reassign-fn-name-in-body.js	1
 language/expressions/function/object-destructuring-param-strict-body.js	0
 language/expressions/function/object-destructuring-param-strict-body.js	1
 language/expressions/function/param-arguments-non-strict.js	0
@@ -27364,6 +27384,8 @@ staging/sm/regress/regress-325925.js	0
 staging/sm/regress/regress-325925.js	1
 staging/sm/regress/regress-373843.js	0
 staging/sm/regress/regress-373843.js	1
+staging/sm/regress/regress-383902.js	0
+staging/sm/regress/regress-383902.js	1
 staging/sm/regress/regress-410852.js	0
 staging/sm/regress/regress-410852.js	1
 staging/sm/regress/regress-428366.js	0
@@ -27474,6 +27496,7 @@ staging/sm/strict/11.1.5.js	0
 staging/sm/strict/11.1.5.js	1
 staging/sm/strict/8.7.2-01.js	0
 staging/sm/strict/8.7.2-01.js	1
+staging/sm/strict/assign-to-callee-name.js	0
 staging/sm/strict/regress-532041.js	0
 staging/sm/strict/regress-532041.js	1
 staging/sm/strict/regress-599159.js	0
