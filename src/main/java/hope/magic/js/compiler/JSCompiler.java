@@ -4142,6 +4142,11 @@ public class JSCompiler {
 
 	private static void compileBinary(Node.BinaryExpr bin, CompileContext ctx, boolean needResult) {
 		MethodVisitor mv = ctx.mv;
+		if (bin.op == TokenType.COMMA) {
+			compileNode(bin.left, ctx, false);
+			compileNode(bin.right, ctx, needResult);
+			return;
+		}
 		if (bin.op == TokenType.AND || bin.op == TokenType.OR) {
 			boolean isAnd    = (bin.op == TokenType.AND);
 			Label   endLabel = new Label();

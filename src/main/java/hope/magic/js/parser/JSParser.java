@@ -106,7 +106,7 @@ public class JSParser {
 			try {
 				ArrayPattern pattern = parseArrayPattern();
 				if (match(TokenType.ASSIGN)) {
-					Node right = parseExpression();
+					Node right = parseAssignment();
 					match(TokenType.SEMICOLON);
 					List<Node> stmts = new ArrayList<>();
 					pattern.desugar(right, false, stmts, t.line, t.column);
@@ -123,7 +123,7 @@ public class JSParser {
 				advance(); // consume '('
 				ObjectPattern pattern = parseObjectPattern();
 				if (match(TokenType.ASSIGN)) {
-					Node right = parseExpression();
+					Node right = parseAssignment();
 					consume(TokenType.RPAREN, "Expected ')'");
 					match(TokenType.SEMICOLON);
 					List<Node> stmts = new ArrayList<>();
@@ -151,7 +151,7 @@ public class JSParser {
 			if (check(TokenType.LBRACE)) {
 				ObjectPattern pattern = parseObjectPattern();
 				consume(TokenType.ASSIGN, "Expected '=' in destructuring declaration");
-				Node init = parseExpression();
+				Node init = parseAssignment();
 				int startIdx = stmts.size();
 				pattern.desugar(init, true, stmts, kw.line, kw.column);
 				if (varKind != Node.VarDecl.VarKind.VAR) {
@@ -160,7 +160,7 @@ public class JSParser {
 			} else if (check(TokenType.LBRACKET)) {
 				ArrayPattern pattern = parseArrayPattern();
 				consume(TokenType.ASSIGN, "Expected '=' in destructuring declaration");
-				Node init = parseExpression();
+				Node init = parseAssignment();
 				int startIdx = stmts.size();
 				pattern.desugar(init, true, stmts, kw.line, kw.column);
 				if (varKind != Node.VarDecl.VarKind.VAR) {
@@ -170,7 +170,7 @@ public class JSParser {
 				Token id = consume(TokenType.IDENTIFIER, "Expected identifier after " + kw.text);
 				Node init = null;
 				if (match(TokenType.ASSIGN)) {
-					init = parseExpression();
+					init = parseAssignment();
 				}
 				stmts.add(new Node.VarDecl(varKind, id.text, init, kw.line, kw.column));
 			}
@@ -297,7 +297,7 @@ public class JSParser {
 				Node cls = parseClassDecl(classKw);
 				return new Node.ExportDecl(true, cls, null, null, false, null, exportToken.line, exportToken.column);
 			}
-			Node expr = parseExpression();
+			Node expr = parseAssignment();
 			match(TokenType.SEMICOLON);
 			return new Node.ExportDecl(true, expr, null, null, false, null, exportToken.line, exportToken.column);
 		}
@@ -493,7 +493,7 @@ public class JSParser {
 		if (check(TokenType.IDENTIFIER)) {
 			Token varId = advance();
 			if (match(TokenType.OF)) {
-				Node iterable = parseExpression();
+				Node iterable = parseAssignment();
 				consume(TokenType.RPAREN, "Expected ')' after for-of expression");
 				Node body = parseStatement();
 				return new Node.ForOfStmt(varId.text, isDecl, declKind, iterable, body, kw.line, kw.column);
@@ -506,7 +506,7 @@ public class JSParser {
 		} else if (check(TokenType.LBRACKET) || check(TokenType.LBRACE)) {
 			DestructuringPattern pattern = check(TokenType.LBRACKET) ? parseArrayPattern() : parseObjectPattern();
 			if (match(TokenType.OF)) {
-				Node iterable = parseExpression();
+				Node iterable = parseAssignment();
 				consume(TokenType.RPAREN, "Expected ')' after for-of expression");
 				Node body = parseStatement();
 				String loopVar = "$d_forof_" + TEMP_VAR_GEN.getAndIncrement();
@@ -672,7 +672,13 @@ public class JSParser {
 	//region 表达式解析 (Pratt / Precedence)
 
 	public Node parseExpression() {
-		return parseAssignment();
+		Node expr = parseAssignment();
+		while (match(TokenType.COMMA)) {
+			Token comma = previous();
+			Node right = parseAssignment();
+			expr = new Node.BinaryExpr(expr, TokenType.COMMA, right, comma.line, comma.column);
+		}
+		return expr;
 	}
 
 	private Node parseAssignment() {
@@ -862,9 +868,9 @@ public class JSParser {
 					do {
 						if (match(TokenType.ELLIPSIS)) {
 							Token el = previous();
-							args.add(new Node.SpreadExpr(parseExpression(), el.line, el.column));
+							args.add(new Node.SpreadExpr(parseAssignment(), el.line, el.column));
 						} else {
-							args.add(parseExpression());
+							args.add(parseAssignment());
 						}
 					} while (match(TokenType.COMMA));
 				}
@@ -895,9 +901,9 @@ public class JSParser {
 					do {
 						if (match(TokenType.ELLIPSIS)) {
 							Token el = previous();
-							args.add(new Node.SpreadExpr(parseExpression(), el.line, el.column));
+							args.add(new Node.SpreadExpr(parseAssignment(), el.line, el.column));
 						} else {
-							args.add(parseExpression());
+							args.add(parseAssignment());
 						}
 					} while (match(TokenType.COMMA));
 				}
@@ -956,7 +962,7 @@ public class JSParser {
 		if (match(TokenType.IMPORT)) {
 			Token importToken = previous();
 			if (match(TokenType.LPAREN)) {
-				Node specifier = parseExpression();
+				Node specifier = parseAssignment();
 				consume(TokenType.RPAREN, "Expected ')' after import(...)");
 				return new Node.DynamicImportExpr(specifier, importToken.line, importToken.column);
 			}
@@ -973,7 +979,7 @@ public class JSParser {
 			if (check(TokenType.LBRACE)) {
 				body = parseBlockStatement();
 			} else {
-				Node expr = parseExpression();
+				Node expr = parseAssignment();
 				body = new Node.BlockStmt(Collections.singletonList(new Node.ReturnStmt(expr, expr.line, expr.column)), expr.line, expr.column);
 			}
 			return new Node.FunctionExpr(null, Collections.singletonList(param.text), body, param.line, param.column);
@@ -1003,7 +1009,7 @@ public class JSParser {
 				if (check(TokenType.LBRACE)) {
 					body = parseBlockStatement();
 				} else {
-					Node expr = parseExpression();
+					Node expr = parseAssignment();
 					body = new Node.BlockStmt(Collections.singletonList(new Node.ReturnStmt(expr, expr.line, expr.column)), expr.line, expr.column);
 				}
 				return new Node.FunctionExpr(null, Collections.singletonList(param.text), body, true, asyncToken.line, asyncToken.column);
@@ -1021,7 +1027,7 @@ public class JSParser {
 					allStmts.addAll(rawBody.statements);
 					body = new Node.BlockStmt(allStmts, rawBody.line, rawBody.column);
 				} else {
-					Node expr = parseExpression();
+					Node expr = parseAssignment();
 					List<Node> allStmts = new ArrayList<>(paramRes.unpackStmts);
 					allStmts.add(new Node.ReturnStmt(expr, expr.line, expr.column));
 					body = new Node.BlockStmt(allStmts, expr.line, expr.column);
@@ -1163,7 +1169,7 @@ public class JSParser {
 						String key = keyToken.text;
 						Node val;
 						if (match(TokenType.COLON)) {
-							val = parseExpression();
+							val = parseAssignment();
 						} else if (check(TokenType.LPAREN)) {
 							consume(TokenType.LPAREN, "Expected '('");
 							ParamParseResult paramRes = parseFunctionParams(previous());
@@ -1193,9 +1199,9 @@ public class JSParser {
 					if (check(TokenType.RBRACKET)) break;
 					if (match(TokenType.ELLIPSIS)) {
 						Token el = previous();
-						elements.add(new Node.SpreadExpr(parseExpression(), el.line, el.column));
+						elements.add(new Node.SpreadExpr(parseAssignment(), el.line, el.column));
 					} else {
-						elements.add(parseExpression());
+						elements.add(parseAssignment());
 					}
 				} while (match(TokenType.COMMA));
 			}
@@ -1217,7 +1223,7 @@ public class JSParser {
 					allStmts.addAll(rawBody.statements);
 					body = new Node.BlockStmt(allStmts, rawBody.line, rawBody.column);
 				} else {
-					Node expr = parseExpression();
+					Node expr = parseAssignment();
 					List<Node> allStmts = new ArrayList<>(paramRes.unpackStmts);
 					allStmts.add(new Node.ReturnStmt(expr, expr.line, expr.column));
 					body = new Node.BlockStmt(allStmts, expr.line, expr.column);
@@ -1305,7 +1311,7 @@ public class JSParser {
 
 				if (match(TokenType.LBRACKET)) {
 					// 计算属性名 [expr]: alias
-					keyExpr = parseExpression();
+					keyExpr = parseAssignment();
 					consume(TokenType.RBRACKET, "Expected ']' after computed property key");
 				} else if (check(TokenType.STRING)) {
 					key = advance().text;

@@ -162,4 +162,30 @@ public class ParserAndBytecodeFixTest {
 			""");
 		assertEquals("10,20,30:true", res);
 	}
+
+	@Test
+	void commaExpressionAndIndirectEvalGlobalScope() {
+		JSContext ctx = new JSContext();
+		Object res = ctx.eval("""
+			var x = 0;
+			var v = (x += 1, x += 2, x * 10);
+			var forSum = 0;
+			for (var i = 0, j = 10; i < 3; i++, j--) {
+			  forSum += i + j;
+			}
+			var indirectRes = (function() {
+			  'use strict';
+			  var localVar = 'local';
+			  (0, eval)('var indirectGlobal = 777;');
+			  var fn = function SelfIndirect() {
+			    // indirect eval does NOT inherit strict mode or SelfIndirect immutable binding
+			    (0, eval)('SelfIndirect = 888');
+			    return (SelfIndirect === fn) + ':' + globalThis.SelfIndirect;
+			  };
+			  return ((0, eval)('this') === globalThis) + ':' + globalThis.indirectGlobal + ':' + fn();
+			})();
+			v + '|' + forSum + '|' + indirectRes;
+			""");
+		assertEquals("30|30|true:777:true:888", res);
+	}
 }
