@@ -1,0 +1,86 @@
+# Known Parser Early-Error Gaps (79 negative SyntaxError cases exposed when comma operator landed in a74a1ef)
+# Note: the other 4 of the 83 flips on 1735553 were U+180E mongolian-vowel-separator cases, fixed separately in 965c65d.
+# Root causes in JSParser.parseFunctionParams() / parseArrayPattern():
+#   - Arrow functions use lookahead isArrowParamList() + parseFunctionParams() directly (NOT parse-as-expr then reinterpret);
+#     parseFunctionParams() does not yet reject duplicate parameter names or strict-mode body with non-simple params.
+#   - Destructuring assignment/array patterns do not yet reject rest element before trailing element/elision or invalid nested targets.
+
+language/expressions/arrow-function/array-destructuring-param-strict-body.js	0
+language/expressions/arrow-function/array-destructuring-param-strict-body.js	1
+language/expressions/arrow-function/dflt-params-duplicates.js	0
+language/expressions/arrow-function/dflt-params-duplicates.js	1
+language/expressions/arrow-function/object-destructuring-param-strict-body.js	0
+language/expressions/arrow-function/object-destructuring-param-strict-body.js	1
+language/expressions/arrow-function/params-duplicate.js	0
+language/expressions/arrow-function/params-duplicate.js	1
+language/expressions/assignment/dstr/array-elem-init-yield-ident-invalid.js	1
+language/expressions/assignment/dstr/array-elem-nested-array-invalid.js	0
+language/expressions/assignment/dstr/array-elem-nested-array-invalid.js	1
+language/expressions/assignment/dstr/array-elem-nested-array-yield-ident-invalid.js	1
+language/expressions/assignment/dstr/array-elem-nested-obj-invalid.js	0
+language/expressions/assignment/dstr/array-elem-nested-obj-invalid.js	1
+language/expressions/assignment/dstr/array-elem-target-simple-strict.js	1
+language/expressions/assignment/dstr/array-elem-target-yield-invalid.js	1
+language/expressions/assignment/dstr/array-rest-before-element.js	0
+language/expressions/assignment/dstr/array-rest-before-element.js	1
+language/expressions/assignment/dstr/array-rest-before-elision.js	0
+language/expressions/assignment/dstr/array-rest-before-elision.js	1
+language/expressions/assignment/dstr/array-rest-before-rest.js	0
+language/expressions/assignment/dstr/array-rest-before-rest.js	1
+language/expressions/assignment/dstr/array-rest-init.js	0
+language/expressions/assignment/dstr/array-rest-init.js	1
+language/expressions/assignment/dstr/array-rest-nested-array-invalid.js	0
+language/expressions/assignment/dstr/array-rest-nested-array-invalid.js	1
+language/expressions/assignment/dstr/array-rest-nested-array-yield-ident-invalid.js	1
+language/expressions/assignment/dstr/array-rest-nested-obj-invalid.js	0
+language/expressions/assignment/dstr/array-rest-nested-obj-invalid.js	1
+language/expressions/assignment/dstr/array-rest-yield-ident-invalid.js	1
+language/expressions/assignment/dstr/obj-id-identifier-yield-ident-invalid.js	1
+language/expressions/assignment/dstr/obj-id-simple-strict.js	1
+language/expressions/assignment/dstr/obj-prop-elem-init-yield-ident-invalid.js	1
+language/expressions/assignment/dstr/obj-prop-elem-target-yield-ident-invalid.js	1
+language/expressions/assignment/dstr/obj-prop-nested-array-invalid.js	0
+language/expressions/assignment/dstr/obj-prop-nested-array-invalid.js	1
+language/expressions/assignment/dstr/obj-prop-nested-array-yield-ident-invalid.js	1
+language/expressions/assignment/dstr/obj-prop-nested-obj-invalid.js	0
+language/expressions/assignment/dstr/obj-prop-nested-obj-invalid.js	1
+language/expressions/class/method-param-dflt-yield.js	0
+language/expressions/class/method-param-dflt-yield.js	1
+language/expressions/class/method-static/array-destructuring-param-strict-body.js	0
+language/expressions/class/method-static/array-destructuring-param-strict-body.js	1
+language/expressions/class/method-static/dflt-params-duplicates.js	0
+language/expressions/class/method-static/dflt-params-duplicates.js	1
+language/expressions/class/method-static/object-destructuring-param-strict-body.js	0
+language/expressions/class/method-static/object-destructuring-param-strict-body.js	1
+language/expressions/class/method/array-destructuring-param-strict-body.js	0
+language/expressions/class/method/array-destructuring-param-strict-body.js	1
+language/expressions/class/method/dflt-params-duplicates.js	0
+language/expressions/class/method/dflt-params-duplicates.js	1
+language/expressions/class/method/object-destructuring-param-strict-body.js	0
+language/expressions/class/method/object-destructuring-param-strict-body.js	1
+language/expressions/class/static-method-param-dflt-yield.js	0
+language/expressions/class/static-method-param-dflt-yield.js	1
+language/expressions/function/array-destructuring-param-strict-body.js	0
+language/expressions/function/array-destructuring-param-strict-body.js	1
+language/expressions/function/dflt-params-duplicates.js	0
+language/expressions/function/dflt-params-duplicates.js	1
+language/expressions/function/early-body-super-call.js	0
+language/expressions/function/early-body-super-call.js	1
+language/expressions/function/early-body-super-prop.js	0
+language/expressions/function/early-body-super-prop.js	1
+language/expressions/function/early-params-super-call.js	0
+language/expressions/function/early-params-super-call.js	1
+language/expressions/function/early-params-super-prop.js	0
+language/expressions/function/early-params-super-prop.js	1
+language/expressions/function/object-destructuring-param-strict-body.js	0
+language/expressions/function/object-destructuring-param-strict-body.js	1
+language/expressions/object/method-definition/meth-array-destructuring-param-strict-body.js	0
+language/expressions/object/method-definition/meth-array-destructuring-param-strict-body.js	1
+language/expressions/object/method-definition/meth-dflt-params-duplicates.js	0
+language/expressions/object/method-definition/meth-dflt-params-duplicates.js	1
+language/expressions/object/method-definition/meth-object-destructuring-param-strict-body.js	0
+language/expressions/object/method-definition/meth-object-destructuring-param-strict-body.js	1
+language/identifiers/vertical-tilde-continue.js	0
+language/identifiers/vertical-tilde-continue.js	1
+language/identifiers/vertical-tilde-start.js	0
+language/identifiers/vertical-tilde-start.js	1
