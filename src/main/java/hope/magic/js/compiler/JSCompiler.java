@@ -5033,7 +5033,7 @@ public class JSCompiler {
 						mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "toPropertyKey",
 						 "(Ljava/lang/Object;)Ljava/lang/String;", false);
 						compileNode(entry.value(), ctx, true);
-						mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSObject, "put",
+						mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSObject, "defineOwnDataProperty",
 						 "(Ljava/lang/String;Ljava/lang/Object;)V", false);
 					}
 				} else {
@@ -5053,10 +5053,14 @@ public class JSCompiler {
 						mv.visitInsn(Opcodes.ICONST_1); // enumerable = true
 						mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSObject, "defineAccessor",
 						 "(Ljava/lang/String;Lhope/magic/js/runtime/JSFunction;Lhope/magic/js/runtime/JSFunction;Z)V", false);
+					} else if (entry.kind() == Node.PropertyKind.PROTO_SETTER) {
+						compileNode(entry.value(), ctx, true);
+						mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSObject, "setLiteralPrototype",
+						 "(Ljava/lang/Object;)V", false);
 					} else {
 						mv.visitLdcInsn(entry.key());
 						compileNode(entry.value(), ctx, true);
-						mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSObject, "put",
+						mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSObject, "defineOwnDataProperty",
 						 "(Ljava/lang/String;Ljava/lang/Object;)V", false);
 					}
 				}

@@ -1063,6 +1063,7 @@ public class JSParser {
 		if (match(TokenType.LBRACE)) {
 			Token lbrace = previous();
 			List<Node.ObjectLiteralExpr.Entry> entries = new ArrayList<>();
+			boolean seenProtoSetter = false;
 			if (!check(TokenType.RBRACE)) {
 				do {
 					if (check(TokenType.RBRACE)) break;
@@ -1168,8 +1169,16 @@ public class JSParser {
 						Token keyToken = advance();
 						String key = keyToken.text;
 						Node val;
+						Node.PropertyKind propKind = Node.PropertyKind.NORMAL;
 						if (match(TokenType.COLON)) {
 							val = parseAssignment();
+							if ("__proto__".equals(key)) {
+								if (seenProtoSetter) {
+									throw syntaxError("SyntaxError: Duplicate __proto__ fields are not allowed in object literals");
+								}
+								seenProtoSetter = true;
+								propKind = Node.PropertyKind.PROTO_SETTER;
+							}
 						} else if (check(TokenType.LPAREN)) {
 							consume(TokenType.LPAREN, "Expected '('");
 							ParamParseResult paramRes = parseFunctionParams(previous());
@@ -1182,7 +1191,7 @@ public class JSParser {
 						} else {
 							val = new Node.IdentifierExpr(key, keyToken.line, keyToken.column);
 						}
-						entries.add(new Node.ObjectLiteralExpr.Entry(key, val));
+						entries.add(new Node.ObjectLiteralExpr.Entry(key, val, propKind));
 					}
 				} while (match(TokenType.COMMA));
 			}

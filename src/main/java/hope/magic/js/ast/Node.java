@@ -356,7 +356,8 @@ public abstract class Node {
 	public enum PropertyKind {
 		NORMAL,
 		GETTER,
-		SETTER
+		SETTER,
+		PROTO_SETTER
 	}
 
 	public static class FunctionDecl extends Node {

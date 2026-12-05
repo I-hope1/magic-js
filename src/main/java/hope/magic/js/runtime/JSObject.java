@@ -319,6 +319,13 @@ public class JSObject {
 		onStructuralOrPropertyChange();
 	}
 
+	/** ES6 B.3.1 Object literal __proto__: v — sets prototype only if v is Object or null; ignores primitives. */
+	public void setLiteralPrototype(Object value) {
+		if (value == null || value instanceof JSObject) {
+			setPrototype((JSObject) value);
+		}
+	}
+
 	//endregion
 	//region 构造器
 	public JSObject() {
