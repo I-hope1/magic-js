@@ -188,4 +188,19 @@ public class ParserAndBytecodeFixTest {
 			""");
 		assertEquals("30|30|true:777:true:888", res);
 	}
+
+	@Test
+	void unicodeEscapeInIdentifiers() {
+		JSContext ctx = new JSContext();
+		Object res = ctx.eval(
+		 "var \\u0061 = 10;\n"
+		 + "var b\\u0062 = 20;\n"
+		 + "var \\u{63} = 30;\n"
+		 + "var err1 = 'ok', err2 = 'ok';\n"
+		 + "try { eval('var \\\\u0030 = 1;'); } catch (e) { err1 = e.name; }\n"
+		 + "try { eval('var \\\\u{110000} = 1;'); } catch (e) { err2 = e.name; }\n"
+		 + "(a + bb + c) + '|' + err1 + '|' + err2;\n"
+		);
+		assertEquals("60|SyntaxError|SyntaxError", res);
+	}
 }

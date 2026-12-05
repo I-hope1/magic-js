@@ -211,7 +211,7 @@ public class JSLexer {
 						cursor--; // back up
 						column--;
 						tokens.add(scanNumber(startLine, startCol));
-					} else if (isAlpha(c) || c == '_' || c == '$') {
+					} else if (isIdentifierStart(c) || c == '\\') {
 						cursor--; // back up
 						column--;
 						tokens.add(scanIdentifierOrKeyword(startLine, startCol));
@@ -407,19 +407,96 @@ public class JSLexer {
 		return new Token(TokenType.NUMBER, text, val, startLine, startCol);
 	}
 
+	private int scanIdentifierUnicodeEscape(int startLine, int startCol) {
+		// cursor is at '\'
+		advance(); // consume '\'
+		if (isAtEnd() || peek() != 'u') {
+			throw syntaxError("Invalid unicode escape sequence in identifier at line " + startLine + ":" + startCol);
+		}
+		advance(); // consume 'u'
+		if (!isAtEnd() && peek() == '{') {
+			advance(); // consume '{'
+			int hexStart = cursor;
+			int cp = 0;
+			int digits = 0;
+			while (!isAtEnd() && peek() != '}') {
+				char h = advance();
+				int d = Character.digit(h, 16);
+				if (d < 0) {
+					throw syntaxError("Invalid unicode code point escape in identifier at line " + startLine + ":" + startCol);
+				}
+				cp = (cp << 4) | d;
+				digits++;
+				if (cp > 0x10FFFF) {
+					throw syntaxError("Unicode code point escape out of range at line " + startLine + ":" + startCol);
+				}
+			}
+			if (digits == 0 || isAtEnd() || peek() != '}') {
+				throw syntaxError("Unterminated unicode code point escape at line " + startLine + ":" + startCol);
+			}
+			advance(); // consume '}'
+			return cp;
+		}
+		if (cursor + 4 > length) {
+			throw syntaxError("Incomplete unicode escape sequence in identifier at line " + startLine + ":" + startCol);
+		}
+		int cp = 0;
+		for (int i = 0; i < 4; i++) {
+			char h = advance();
+			int d = Character.digit(h, 16);
+			if (d < 0) {
+				throw syntaxError("Invalid hex digit in unicode escape at line " + startLine + ":" + startCol);
+			}
+			cp = (cp << 4) | d;
+		}
+		return cp;
+	}
+
 	private Token scanIdentifierOrKeyword(int startLine, int startCol) {
 		int start = cursor;
-		while (!isAtEnd() && (isAlphaNumeric(peek()) || peek() == '_' || peek() == '$')) {
-			advance();
+		// Fast path: pure unescaped ASCII/Unicode identifier
+		if (!isAtEnd() && peek() != '\\') {
+			while (!isAtEnd() && isIdentifierPart(peek())) {
+				advance();
+			}
+			if (isAtEnd() || peek() != '\\') {
+				String text = source.substring(start, cursor);
+				TokenType type = KEYWORDS.get(text);
+				if (type != null) {
+					Object val = null;
+					if (type == TokenType.TRUE) val = Boolean.TRUE;
+					else if (type == TokenType.FALSE) val = Boolean.FALSE;
+					return new Token(type, text, val, startLine, startCol);
+				}
+				String sym = SymbolTable.symbol(text);
+				return new Token(TokenType.IDENTIFIER, sym, sym, startLine, startCol);
+			}
 		}
-		String text = source.substring(start, cursor);
-		TokenType type = KEYWORDS.get(text);
-		if (type != null) {
-			Object val = null;
-			if (type == TokenType.TRUE) val = Boolean.TRUE;
-			else if (type == TokenType.FALSE) val = Boolean.FALSE;
-			return new Token(type, text, val, startLine, startCol);
+
+		// Slow path: identifier containing Unicode escape(s)
+		StringBuilder sb = new StringBuilder();
+		if (cursor > start) {
+			sb.append(source, start, cursor);
 		}
+		boolean isFirst = (sb.length() == 0);
+		while (!isAtEnd()) {
+			char ch = peek();
+			if (ch == '\\') {
+				int cp = scanIdentifierUnicodeEscape(startLine, startCol);
+				if (isFirst ? !isIdentifierStartCodePoint(cp) : !isIdentifierPartCodePoint(cp)) {
+					throw syntaxError("Invalid identifier character from unicode escape at line " + startLine + ":" + startCol);
+				}
+				sb.appendCodePoint(cp);
+				isFirst = false;
+			} else if (isFirst ? isIdentifierStart(ch) : isIdentifierPart(ch)) {
+				sb.append(advance());
+				isFirst = false;
+			} else {
+				break;
+			}
+		}
+		String text = sb.toString();
+		// Escaped identifiers must never be lexed as reserved keyword tokens (ES5/ES6 §11.6)
 		String sym = SymbolTable.symbol(text);
 		return new Token(TokenType.IDENTIFIER, sym, sym, startLine, startCol);
 	}
@@ -586,5 +663,25 @@ public class JSLexer {
 
 	private boolean isAlphaNumeric(char c) {
 		return isAlpha(c) || isDigit(c);
+	}
+
+	private boolean isIdentifierStart(char c) {
+		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c == '$') return true;
+		return c > 127 && Character.isUnicodeIdentifierStart(c);
+	}
+
+	private boolean isIdentifierPart(char c) {
+		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$') return true;
+		return c > 127 && (Character.isUnicodeIdentifierPart(c) || c == 0x200C || c == 0x200D);
+	}
+
+	private boolean isIdentifierStartCodePoint(int cp) {
+		if ((cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z') || cp == '_' || cp == '$') return true;
+		return cp > 127 && Character.isUnicodeIdentifierStart(cp);
+	}
+
+	private boolean isIdentifierPartCodePoint(int cp) {
+		if ((cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z') || (cp >= '0' && cp <= '9') || cp == '_' || cp == '$') return true;
+		return cp > 127 && (Character.isUnicodeIdentifierPart(cp) || cp == 0x200C || cp == 0x200D);
 	}
 }
