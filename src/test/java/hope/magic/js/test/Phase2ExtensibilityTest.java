@@ -229,4 +229,55 @@ public class Phase2ExtensibilityTest {
 		long collected = refs.stream().filter(r -> r.get() == null).count();
 		assertTrue(collected >= 300, "Expected discarded JSContexts with registered protoSites to be GC'd, but only " + collected + "/400 were collected");
 	}
+
+	@Test
+	void testArrayPreventExtensionsDenseHoleySparseAndPop() {
+		JSContext cx = new JSContext();
+		Object res = cx.eval("""
+			// 1. Dense double array
+			var a = [1, 2, 3];
+			Object.preventExtensions(a);
+			var r1 = !Object.isExtensible(a);
+			a[0] = 10; // existing element update allowed
+			var r2 = (a[0] === 10);
+			a[3] = 40; // sloppy out-of-bounds add silently ignored
+			var r3 = (a.length === 3 && a[3] === undefined);
+			var pushThrew = false;
+			try { a.push(99); } catch (e) { pushThrew = e instanceof TypeError; }
+			var r4 = pushThrew && a.length === 3;
+
+			// 2. pop() on non-extensible array preserves non-extensible invariant for subsequent push()
+			var popped = a.pop();
+			var pushAfterPopThrew = false;
+			try { a.push(77); } catch (e) { pushAfterPopThrew = e instanceof TypeError; }
+			var r5 = (popped === 3 && a.length === 2 && pushAfterPopThrew);
+
+			// 3. delete creates a hole; writing back to that hole must be rejected
+			delete a[0];
+			a[0] = 555;
+			var r6 = !(0 in a) && a[0] === undefined && a[1] === 2;
+
+			// 4. Holey array at preventExtensions time
+			var h = [1, 2, 3]; delete h[1];
+			Object.preventExtensions(h);
+			h[1] = 2; // hole cannot be filled
+			h[0] = 11; // existing element can be updated
+			var r7 = (h[0] === 11 && !(1 in h) && h[2] === 3);
+
+			// 5. Sparse array
+			var sp = [];
+			sp[5000] = "ok";
+			Object.preventExtensions(sp);
+			sp[5000] = "updated";
+			sp[5001] = "blocked";
+			var r8 = (sp[5000] === "updated" && !(5001 in sp) && sp.length === 5001);
+
+			// 6. Object.defineProperty on new index throws TypeError
+			var dpThrew = false;
+			try { Object.defineProperty(a, '9', { value: 1 }); } catch (e) { dpThrew = e instanceof TypeError; }
+
+			[r1, r2, r3, r4, r5, r6, r7, r8, dpThrew].join(',');
+		""");
+		assertEquals("true,true,true,true,true,true,true,true,true", res);
+	}
 }

@@ -1754,6 +1754,16 @@ public class JSContext {
 
 			int     offset = jsObj.shape.getOffset(propId);
 			boolean exists = offset >= 0 && (jsObj.isDoubleSlot(offset) || jsObj.getRawObjectSlot(offset) != JSObject.NOT_FOUND);
+			if (!exists && jsObj instanceof JSArray arr) {
+				if ("length".equals(key)) {
+					exists = true;
+				} else {
+					Long arrIdx = JSArray.parseIndex(key);
+					if (arrIdx != null && arr.hasElement(arrIdx)) {
+						exists = true;
+					}
+				}
+			}
 			if (!exists && !jsObj.isExtensible()) {
 				throw makeTypeError("Cannot define property " + key + ", object is not extensible");
 			}

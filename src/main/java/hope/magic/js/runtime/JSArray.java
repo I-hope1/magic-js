@@ -132,6 +132,63 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	//endregion
 	//region 长度属性操作
 
+	private void trimDenseToExactSize() {
+		if (doubleElements != null) {
+			if (doubleElements.length != denseSize) {
+				doubleElements = (denseSize == 0) ? new double[0] : Arrays.copyOf(doubleElements, denseSize);
+			}
+		} else if (elements != null && elements.length != denseSize) {
+			elements = (denseSize == 0) ? EMPTY_ELEMENTS : Arrays.copyOf(elements, denseSize);
+		}
+	}
+
+	private void migrateDenseToSparse() {
+		if (doubleElements != null) {
+			for (int i = 0; i < denseSize; i++) {
+				double v = doubleElements[i];
+				if (Double.doubleToRawLongBits(v) != HOLE_DOUBLE_BITS) {
+					sparse.put((long) i, Double.valueOf(v));
+				}
+			}
+			doubleElements = null;
+		} else if (elements != null) {
+			for (int i = 0; i < denseSize; i++) {
+				Object v = elements[i];
+				if (v != HOLE) {
+					sparse.put((long) i, v == null ? NULL_SENTINEL : v);
+				}
+			}
+		}
+		elements = EMPTY_ELEMENTS;
+		denseSize = 0;
+	}
+
+	private boolean hasDenseHole() {
+		if (doubleElements != null) {
+			for (int i = 0; i < denseSize; i++) {
+				if (Double.doubleToRawLongBits(doubleElements[i]) == HOLE_DOUBLE_BITS) return true;
+			}
+		} else if (elements != null) {
+			for (int i = 0; i < denseSize; i++) {
+				if (elements[i] == HOLE) return true;
+			}
+		}
+		return false;
+	}
+
+	@Override
+	public void preventExtensions() {
+		super.preventExtensions();
+		// Invariant for non-extensible JSArray:
+		// 1) No holes in [0, denseSize); 2) backing array length == denseSize.
+		// Guarantees push/pushDouble and out-of-bounds writes always hit slow path with zero hot-path overhead on extensible arrays.
+		if (hasDenseHole()) {
+			migrateDenseToSparse();
+		} else {
+			trimDenseToExactSize();
+		}
+	}
+
 	public long length() {
 		return length;
 	}
@@ -151,6 +208,9 @@ public class JSArray extends JSObject implements Iterable<Object> {
 					}
 				}
 				denseSize = (int) newLen;
+				if (!shape.extensible) {
+					trimDenseToExactSize();
+				}
 			}
 			if (!sparse.isEmpty()) {
 				sparse.keySet().removeIf(k -> k >= newLen);
@@ -369,6 +429,12 @@ public class JSArray extends JSObject implements Iterable<Object> {
 				doubleElements[index] = value;
 				return;
 			}
+			if (!shape.extensible) {
+				if (sparse.containsKey((long) index)) {
+					sparse.put((long) index, Double.valueOf(value));
+				}
+				return;
+			}
 			if (index >= denseSize && index < MAX_DENSE_CAPACITY && index <= denseSize + 1024) {
 				if (index >= doubleElements.length) {
 					growDouble(index + 1);
@@ -383,6 +449,13 @@ public class JSArray extends JSObject implements Iterable<Object> {
 				}
 				return;
 			}
+		} else if (!shape.extensible) {
+			if (index < denseSize && elements != null) {
+				elements[index] = Double.valueOf(value);
+			} else if (sparse.containsKey((long) index)) {
+				sparse.put((long) index, Double.valueOf(value));
+			}
+			return;
 		} else if ((elements == EMPTY_ELEMENTS || elements == null) && index < MAX_DENSE_CAPACITY && index <= 1024) {
 			int cap = Math.max(INITIAL_DENSE_CAPACITY, index + 1);
 			this.doubleElements = new double[cap];
@@ -420,6 +493,14 @@ public class JSArray extends JSObject implements Iterable<Object> {
 			}
 			ensureObjectElements();
 		}
+		if (!shape.extensible) {
+			if (index < denseSize) {
+				elements[(int) index] = value;
+			} else if (sparse.containsKey(index)) {
+				sparse.put(index, value == null ? NULL_SENTINEL : value);
+			}
+			return;
+		}
 		if (index < MAX_DENSE_CAPACITY && index <= denseSize + 1024) {
 			int intIdx = (int) index;
 			if (elements == null || intIdx >= elements.length) {
@@ -441,6 +522,9 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	}
 
 	private void growDouble(int minCapacity) {
+		if (!shape.extensible) {
+			throw JSContext.makeTypeError("Cannot add property " + length + ", object is not extensible");
+		}
 		int oldCap = doubleElements == null ? 0 : doubleElements.length;
 		int newCap = oldCap == 0 ? INITIAL_DENSE_CAPACITY : (oldCap + (oldCap >> 1));
 		if (newCap < minCapacity) newCap = minCapacity;
@@ -456,6 +540,9 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	}
 
 	private void grow(int minCapacity) {
+		if (!shape.extensible) {
+			throw JSContext.makeTypeError("Cannot add property " + length + ", object is not extensible");
+		}
 		ensureObjectElements();
 		int oldCap = elements == null ? 0 : elements.length;
 		int newCap = oldCap == 0 ? INITIAL_DENSE_CAPACITY : (oldCap + (oldCap >> 1));
@@ -485,6 +572,9 @@ public class JSArray extends JSObject implements Iterable<Object> {
 			length++;
 			return;
 		}
+		if (!shape.extensible) {
+			throw JSContext.makeTypeError("Cannot add property " + length + ", object is not extensible");
+		}
 		setElement(length, value);
 	}
 
@@ -498,6 +588,9 @@ public class JSArray extends JSObject implements Iterable<Object> {
 				length++;
 				return;
 			}
+		}
+		if (!shape.extensible) {
+			throw JSContext.makeTypeError("Cannot add property " + length + ", object is not extensible");
 		}
 		setElementDouble(length, value);
 	}
@@ -517,6 +610,9 @@ public class JSArray extends JSObject implements Iterable<Object> {
 			sparse.remove(lastIdx);
 		}
 		length = lastIdx;
+		if (!shape.extensible) {
+			trimDenseToExactSize();
+		}
 		return val;
 	}
 
@@ -539,6 +635,9 @@ public class JSArray extends JSObject implements Iterable<Object> {
 				doubleElements[(int) index] = HOLE_DOUBLE;
 			} else if (elements != null) {
 				elements[(int) index] = HOLE;
+			}
+			if (!shape.extensible) {
+				migrateDenseToSparse();
 			}
 		} else if (index >= 0 && index <= MAX_ARRAY_INDEX) {
 			sparse.remove(index);
