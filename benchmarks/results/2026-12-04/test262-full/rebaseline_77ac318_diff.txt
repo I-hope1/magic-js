@@ -1,0 +1,164 @@
+# Documented Re-Baseline Diff: 1735553 (shared static prototypes) -> 77ac318 (per-JSContext isolated realms + ES5 ToPropertyDescriptor)
+# Old PASS (1735553): 28481 | New PASS (77ac318): 30711 | Net: +2230
+# Gained: +2357 (includes recovery of all 270/270 cross-context pollution victims + ~2,087 defineProperty/Object/isolation gains)
+# Flipped PASS->FAIL: 127 (tracked separately as re-baseline discontinuity; not mixed with subsequent regressions)
+
+Top Gained Subdirs:
+   517  built-ins/Array/prototype
+   370  built-ins/Date/prototype
+   338  built-ins/Object/defineProperty
+   113  built-ins/Promise/prototype
+    70  built-ins/RegExp/prototype
+    67  language/expressions/left-shift
+    64  built-ins/Object/defineProperties
+    58  built-ins/Array/from
+    58  built-ins/JSON/stringify
+    57  built-ins/Object/create
+    53  built-ins/Promise/race
+    43  built-ins/Promise/allSettled
+
+Flipped PASS->FAIL Breakdown (127 cases):
+    40  JSException(non-Error): Test262Error: The result of evaluating (e instanceof TypeError) is expected 
+    22  JSException(non-Error): Test262Error: Expected a TypeError to be thrown but no exception was thrown 
+    11  JSException(non-Error): Test262Error: Expected a TypeError but got a different error constructor wit
+     8  JSException(non-Error): Test262Error: Expected SameValue(«[object Object]», «[object Object]») to be
+     6  JSException(non-Error): Test262Error: Species constructor is not referenced Expected SameValue(«1», 
+     4  JSException(non-Error): Test262Error: The value of callCount is expected to be 0 Expected SameValue(
+     4  JSException(non-Error): Test262Error: #1: arguments object don't exists
+     2  JSException(non-Error): Test262Error: Array.from([], null) throws a TypeError exception Expected a T
+     2  JSException(non-Error): Test262Error: Array.from.call(A2, items) throws a TypeError exception Expect
+     2  JSException(non-Error): Test262Error: Array.of.call(T1, "Bob") throws a TypeError exception Expected
+     2  JSException(non-Error): Test262Error: `constructor` property not accessed Expected SameValue(«1», «0
+     2  JSException(non-Error): Test262Error: Expected SameValue(«Error», «Error») to be true
+     2  JSException(non-Error): Test262Error: Expected true but got false
+     2  JSException(non-Error): Test262Error: newTarget.prototype is undefined Expected SameValue(«EvalError
+     2  JSException(non-Error): Test262Error: newTarget.prototype is undefined Expected SameValue(«RangeErro
+
+Flipped PASS->FAIL Keys:
+built-ins/Array/from/mapfn-is-not-callable-typeerror.js	0
+built-ins/Array/from/mapfn-is-not-callable-typeerror.js	1
+built-ins/Array/from/source-object-length-set-elem-prop-err.js	0
+built-ins/Array/from/source-object-length-set-elem-prop-err.js	1
+built-ins/Array/of/return-abrupt-from-data-property.js	0
+built-ins/Array/of/return-abrupt-from-data-property.js	1
+built-ins/Array/prototype/concat/create-non-array.js	0
+built-ins/Array/prototype/concat/create-non-array.js	1
+built-ins/Array/prototype/concat/create-proto-from-ctor-realm-array.js	0
+built-ins/Array/prototype/concat/create-proto-from-ctor-realm-array.js	1
+built-ins/Array/prototype/filter/create-proto-from-ctor-realm-array.js	0
+built-ins/Array/prototype/filter/create-proto-from-ctor-realm-array.js	1
+built-ins/Array/prototype/filter/target-array-with-non-configurable-property.js	0
+built-ins/Array/prototype/filter/target-array-with-non-configurable-property.js	1
+built-ins/Array/prototype/flat/target-array-with-non-configurable-property.js	0
+built-ins/Array/prototype/flat/target-array-with-non-configurable-property.js	1
+built-ins/Array/prototype/map/create-proto-from-ctor-realm-array.js	0
+built-ins/Array/prototype/map/create-proto-from-ctor-realm-array.js	1
+built-ins/Array/prototype/map/target-array-with-non-configurable-property.js	0
+built-ins/Array/prototype/map/target-array-with-non-configurable-property.js	1
+built-ins/Array/prototype/slice/create-non-array.js	0
+built-ins/Array/prototype/slice/create-non-array.js	1
+built-ins/Array/prototype/slice/create-proto-from-ctor-realm-array.js	0
+built-ins/Array/prototype/slice/create-proto-from-ctor-realm-array.js	1
+built-ins/Array/prototype/slice/target-array-with-non-configurable-property.js	0
+built-ins/Array/prototype/slice/target-array-with-non-configurable-property.js	1
+built-ins/Array/prototype/splice/target-array-non-extensible.js	0
+built-ins/Array/prototype/splice/target-array-non-extensible.js	1
+built-ins/Array/prototype/splice/target-array-with-non-configurable-property.js	0
+built-ins/Array/prototype/splice/target-array-with-non-configurable-property.js	1
+built-ins/Error/proto-from-ctor-realm.js	0
+built-ins/Error/proto-from-ctor-realm.js	1
+built-ins/Function/proto-from-ctor-realm-prototype.js	0
+built-ins/Function/proto-from-ctor-realm-prototype.js	1
+built-ins/Function/proto-from-ctor-realm.js	0
+built-ins/Function/proto-from-ctor-realm.js	1
+built-ins/Function/prototype/apply/argarray-not-object-realm.js	0
+built-ins/Function/prototype/apply/argarray-not-object-realm.js	1
+built-ins/Function/prototype/apply/this-not-callable-realm.js	0
+built-ins/Function/prototype/apply/this-not-callable-realm.js	1
+built-ins/Function/prototype/bind/get-fn-realm-recursive.js	0
+built-ins/Function/prototype/bind/get-fn-realm-recursive.js	1
+built-ins/JSON/stringify/replacer-array-proxy-revoked-realm.js	0
+built-ins/JSON/stringify/replacer-array-proxy-revoked-realm.js	1
+built-ins/JSON/stringify/replacer-array-proxy-revoked.js	0
+built-ins/JSON/stringify/replacer-array-proxy-revoked.js	1
+built-ins/NativeErrors/EvalError/proto-from-ctor-realm.js	0
+built-ins/NativeErrors/EvalError/proto-from-ctor-realm.js	1
+built-ins/NativeErrors/RangeError/proto-from-ctor-realm.js	0
+built-ins/NativeErrors/RangeError/proto-from-ctor-realm.js	1
+built-ins/NativeErrors/ReferenceError/proto-from-ctor-realm.js	0
+built-ins/NativeErrors/ReferenceError/proto-from-ctor-realm.js	1
+built-ins/NativeErrors/SyntaxError/proto-from-ctor-realm.js	0
+built-ins/NativeErrors/SyntaxError/proto-from-ctor-realm.js	1
+built-ins/NativeErrors/TypeError/proto-from-ctor-realm.js	0
+built-ins/NativeErrors/TypeError/proto-from-ctor-realm.js	1
+built-ins/NativeErrors/URIError/proto-from-ctor-realm.js	0
+built-ins/NativeErrors/URIError/proto-from-ctor-realm.js	1
+built-ins/Object/proto-from-ctor-realm.js	0
+built-ins/Object/proto-from-ctor-realm.js	1
+built-ins/Object/prototype/toString/proxy-revoked.js	0
+built-ins/Object/prototype/toString/proxy-revoked.js	1
+built-ins/Promise/proto-from-ctor-realm.js	0
+built-ins/Promise/proto-from-ctor-realm.js	1
+built-ins/Proxy/revocable/tco-fn-realm.js	1
+built-ins/RegExp/prototype/exec/S15.10.6.2_A2_T1.js	0
+built-ins/RegExp/prototype/exec/S15.10.6.2_A2_T1.js	1
+built-ins/RegExp/prototype/exec/S15.10.6.2_A2_T10.js	0
+built-ins/RegExp/prototype/exec/S15.10.6.2_A2_T10.js	1
+built-ins/RegExp/prototype/exec/S15.10.6.2_A2_T2.js	0
+built-ins/RegExp/prototype/exec/S15.10.6.2_A2_T2.js	1
+built-ins/RegExp/prototype/exec/S15.10.6.2_A2_T3.js	0
+built-ins/RegExp/prototype/exec/S15.10.6.2_A2_T3.js	1
+built-ins/RegExp/prototype/exec/S15.10.6.2_A2_T4.js	0
+built-ins/RegExp/prototype/exec/S15.10.6.2_A2_T4.js	1
+built-ins/RegExp/prototype/exec/S15.10.6.2_A2_T5.js	0
+built-ins/RegExp/prototype/exec/S15.10.6.2_A2_T5.js	1
+built-ins/RegExp/prototype/exec/S15.10.6.2_A2_T6.js	0
+built-ins/RegExp/prototype/exec/S15.10.6.2_A2_T6.js	1
+built-ins/RegExp/prototype/exec/S15.10.6.2_A2_T7.js	0
+built-ins/RegExp/prototype/exec/S15.10.6.2_A2_T7.js	1
+built-ins/RegExp/prototype/exec/S15.10.6.2_A2_T8.js	0
+built-ins/RegExp/prototype/exec/S15.10.6.2_A2_T8.js	1
+built-ins/RegExp/prototype/exec/S15.10.6.2_A2_T9.js	0
+built-ins/RegExp/prototype/exec/S15.10.6.2_A2_T9.js	1
+built-ins/RegExp/prototype/no-regexp-matcher.js	0
+built-ins/RegExp/prototype/no-regexp-matcher.js	1
+built-ins/RegExp/prototype/test/S15.10.6.3_A2_T1.js	0
+built-ins/RegExp/prototype/test/S15.10.6.3_A2_T1.js	1
+built-ins/RegExp/prototype/test/S15.10.6.3_A2_T10.js	0
+built-ins/RegExp/prototype/test/S15.10.6.3_A2_T10.js	1
+built-ins/RegExp/prototype/test/S15.10.6.3_A2_T2.js	0
+built-ins/RegExp/prototype/test/S15.10.6.3_A2_T2.js	1
+built-ins/RegExp/prototype/test/S15.10.6.3_A2_T3.js	0
+built-ins/RegExp/prototype/test/S15.10.6.3_A2_T3.js	1
+built-ins/RegExp/prototype/test/S15.10.6.3_A2_T4.js	0
+built-ins/RegExp/prototype/test/S15.10.6.3_A2_T4.js	1
+built-ins/RegExp/prototype/test/S15.10.6.3_A2_T5.js	0
+built-ins/RegExp/prototype/test/S15.10.6.3_A2_T5.js	1
+built-ins/RegExp/prototype/test/S15.10.6.3_A2_T6.js	0
+built-ins/RegExp/prototype/test/S15.10.6.3_A2_T6.js	1
+built-ins/RegExp/prototype/test/S15.10.6.3_A2_T7.js	0
+built-ins/RegExp/prototype/test/S15.10.6.3_A2_T7.js	1
+built-ins/RegExp/prototype/test/S15.10.6.3_A2_T8.js	0
+built-ins/RegExp/prototype/test/S15.10.6.3_A2_T8.js	1
+built-ins/RegExp/prototype/test/S15.10.6.3_A2_T9.js	0
+built-ins/RegExp/prototype/test/S15.10.6.3_A2_T9.js	1
+built-ins/RegExp/prototype/toString/called-as-function.js	0
+built-ins/RegExp/prototype/toString/called-as-function.js	1
+built-ins/String/prototype/toString/non-generic-realm.js	0
+built-ins/String/prototype/toString/non-generic-realm.js	1
+built-ins/String/prototype/valueOf/non-generic-realm.js	0
+built-ins/String/prototype/valueOf/non-generic-realm.js	1
+language/arguments-object/S10.6_A2.js	0
+language/arguments-object/S10.6_A2.js	1
+language/arguments-object/S10.6_A3_T2.js	0
+language/arguments-object/S10.6_A3_T2.js	1
+language/arguments-object/S10.6_A5_T2.js	0
+language/arguments-object/S10.6_A5_T2.js	1
+language/expressions/dynamic-import/always-create-new-promise.js	0
+language/expressions/dynamic-import/always-create-new-promise.js	1
+staging/sm/JSON/parse-crockford-01.js	0
+staging/sm/JSON/parse-crockford-01.js	1
+staging/sm/extensions/RegExp-error-message-skip-selfhosted-frames.js	0
+staging/sm/extensions/RegExp-error-message-skip-selfhosted-frames.js	1
+staging/sm/object/setPrototypeOf-cross-realm-cycle.js	0
+staging/sm/object/setPrototypeOf-cross-realm-cycle.js	1
