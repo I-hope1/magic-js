@@ -757,7 +757,7 @@ public class JSCompiler {
 	}
 
 	private static boolean isMathCall(Node node, CompileContext ctx) {
-		if (!BuiltinProtector.isMathProtectorValid()) {
+		if (!JSContext.isCurrentMathProtectorValid()) {
 			return false;
 		}
 		if (isMathShadowed(ctx)) {
@@ -5531,7 +5531,7 @@ public class JSCompiler {
 			return params.contains(ident.name);
 		}
 		if (node instanceof Node.MemberAccessExpr mem) {
-			return BuiltinProtector.isMathProtectorValid() && mem.target instanceof Node.IdentifierExpr t && t.name.equals("Math");
+			return JSContext.isCurrentMathProtectorValid() && mem.target instanceof Node.IdentifierExpr t && t.name.equals("Math");
 		}
 		if (node instanceof Node.BinaryExpr bin) {
 			if (isNumericBinaryOp(bin.op)) {
@@ -5559,7 +5559,7 @@ public class JSCompiler {
 			if (call.callee instanceof Node.IdentifierExpr ident && ident.name.equals(functionName)) {
 				return true;
 			}
-			return BuiltinProtector.isMathProtectorValid() && call.callee instanceof Node.MemberAccessExpr mem && mem.target instanceof Node.IdentifierExpr t && t.name.equals("Math");
+			return JSContext.isCurrentMathProtectorValid() && call.callee instanceof Node.MemberAccessExpr mem && mem.target instanceof Node.IdentifierExpr t && t.name.equals("Math");
 		}
 		if (node instanceof Node.TernaryExpr ternary) {
 			return isNumericReturnExpr(ternary.thenExpr, params, functionName)
@@ -5587,7 +5587,7 @@ public class JSCompiler {
 			if (functionName != null && call.callee instanceof Node.IdentifierExpr ident && ident.name.equals(functionName)) {
 				return true;
 			}
-			return BuiltinProtector.isMathProtectorValid() && call.callee instanceof Node.MemberAccessExpr mem && mem.target instanceof Node.IdentifierExpr t && t.name.equals("Math");
+			return JSContext.isCurrentMathProtectorValid() && call.callee instanceof Node.MemberAccessExpr mem && mem.target instanceof Node.IdentifierExpr t && t.name.equals("Math");
 		}
 		return false;
 	}

@@ -423,13 +423,10 @@ public class JSObjectPrototypeSwitchPointTest {
 	@Test
 	public void testArraySpeciesOverrideInvalidatesProtector() {
 		JSContext cx = new JSContext();
-		// First reset to get a fresh SP
-		BuiltinProtector.resetAll();
-		java.lang.invoke.SwitchPoint sp = BuiltinProtector.getArraySpeciesSwitchPoint();
-		Assertions.assertFalse(sp.hasBeenInvalidated(), "Must start valid");
+		Assertions.assertTrue(cx.isArraySpeciesValid(), "Must start valid");
 
 		// This mutation (writing Symbol.species on the Array constructor) should
-		// trigger onStructuralOrPropertyChange on LazyArray.ARRAY and invalidate the SP.
+		// trigger onStructuralOrPropertyChange on this context's Array constructor and invalidate ONLY this context.
 		cx.eval("""
 		 // Override Array[Symbol.species] on the constructor object
 		 Object.defineProperty(Array, Symbol.species, {
@@ -437,9 +434,9 @@ public class JSObjectPrototypeSwitchPointTest {
 		 });
 		 """);
 
-		// The SP should now be invalidated
-		Assertions.assertTrue(sp.hasBeenInvalidated(),
-		 "arraySpeciesSwitchPoint must be invalidated after Array[Symbol.species] override");
+		// This context's array species protector should now be invalidated
+		Assertions.assertFalse(cx.isArraySpeciesValid(),
+		 "per-context arraySpeciesValid must be invalidated after Array[Symbol.species] override");
 
 		// map should still produce correct results (falls back to slow spec path)
 		Object result = cx.eval("[1,2,3].map(x => x + 10).join(',')");

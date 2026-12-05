@@ -331,18 +331,13 @@ public class ContextIsolationTest {
 
 		// 3. Slow path forced via Array.prototype mutation invalidating iterator fast path
 		JSContext slowCx = new JSContext();
-		try {
-			slowCx.eval("Array.prototype.__forceSlowIter = 1;");
-			assertEquals("1,2,3,4", slowCx.eval(script));
-		} finally {
-			hope.magic.js.runtime.BuiltinProtector.resetAll();
-		}
+		slowCx.eval("Array.prototype.__forceSlowIter = 1;");
+		assertEquals("1,2,3,4", slowCx.eval(script));
 	}
 
 	@Test
 	void testArraySpeciesCreateNonArrayDoesNotAccessConstructor() {
 		JSContext cx = new JSContext();
-		try {
 		cx.eval("Array.prototype.__invalidateSpecies = 1;");
 		Object res = cx.eval(
 		 "var obj = { length: 0 }; var calls = 0;\n" +
@@ -352,9 +347,6 @@ public class ContextIsolationTest {
 		 "calls + ':' + Array.isArray(c) + ':' + c.length + ':' + Array.isArray(s) + ':' + s.length;"
 		);
 		assertEquals("0:true:1:true:0", res);
-		} finally {
-			hope.magic.js.runtime.BuiltinProtector.resetAll();
-		}
 	}
 
 	@Test
@@ -368,5 +360,49 @@ public class ContextIsolationTest {
 		assertEquals(Boolean.TRUE, cx.eval(
 		 "var ok = false; try { var fn = RegExp.prototype.toString; fn(); } catch (e) { ok = e instanceof TypeError; } ok;"
 		));
+	}
+
+	@Test
+	void testPerContextBuiltinProtectorIsolation() {
+		JSContext ctxA = new JSContext();
+		JSContext ctxB = new JSContext();
+
+		assertTrue(ctxA.isArrayProtoValid());
+		assertTrue(ctxA.isIteratorValid());
+		assertTrue(ctxA.isArraySpeciesValid());
+		assertTrue(ctxA.isMathProtectorValid());
+		assertTrue(ctxB.isArrayProtoValid());
+		assertTrue(ctxB.isIteratorValid());
+		assertTrue(ctxB.isArraySpeciesValid());
+		assertTrue(ctxB.isMathProtectorValid());
+
+		// Warm up B's fast paths
+		assertEquals(3.0, ((Number) ctxB.eval("var a = [1, 2]; a.push(3); a.length;")).doubleValue(), 1e-9);
+		assertEquals(20.0, ((Number) ctxB.eval("Math.max(10, 20)")).doubleValue(), 1e-9);
+
+		// Context A aggressively mutates Array.prototype, Array[Symbol.species], and Math
+		ctxA.eval(
+		 "Array.prototype.push = function() { return 999; };\n" +
+		 "Array.prototype[Symbol.iterator] = function() { return { next: function() { return { value: 42, done: true }; } }; };\n" +
+		 "Object.defineProperty(Array, Symbol.species, { get: function() { return Array; } });\n" +
+		 "Math.max = function() { return -1; };"
+		);
+
+		// Context A's protectors MUST be invalidated
+		assertFalse(ctxA.isArrayProtoValid());
+		assertFalse(ctxA.isIteratorValid());
+		assertFalse(ctxA.isArraySpeciesValid());
+		assertFalse(ctxA.isMathProtectorValid());
+		assertEquals(999.0, ((Number) ctxA.eval("[1].push(2)")).doubleValue(), 1e-9);
+		assertEquals(-1.0, ((Number) ctxA.eval("Math.max(10, 20)")).doubleValue(), 1e-9);
+
+		// Context B's protectors AND observable behavior MUST remain 100% intact
+		assertTrue(ctxB.isArrayProtoValid(), "Context A must not invalidate Context B's arrayProtoValid");
+		assertTrue(ctxB.isIteratorValid(), "Context A must not invalidate Context B's iteratorValid");
+		assertTrue(ctxB.isArraySpeciesValid(), "Context A must not invalidate Context B's arraySpeciesValid");
+		assertTrue(ctxB.isMathProtectorValid(), "Context A must not invalidate Context B's mathProtectorValid");
+		assertEquals(2.0, ((Number) ctxB.eval("var b = [1]; b.push(2); b.length;")).doubleValue(), 1e-9);
+		assertEquals("1,2,3", ctxB.eval("var s = []; for (var v of [1, 2, 3]) s.push(v); s.join(',');"));
+		assertEquals(20.0, ((Number) ctxB.eval("Math.max(10, 20)")).doubleValue(), 1e-9);
 	}
 }

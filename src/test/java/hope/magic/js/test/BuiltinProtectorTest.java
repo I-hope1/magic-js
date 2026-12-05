@@ -32,10 +32,10 @@ public class BuiltinProtectorTest {
 
 	@Test
 	public void testArrayProtoProtectorValidityAndInvalidation() {
-		Assertions.assertTrue(BuiltinProtector.isArrayProtoValid(), "ArrayProtoProtector should be initially valid");
+		JSContext cx = new JSContext();
+		Assertions.assertTrue(cx.isArrayProtoValid(), "ArrayProtoProtector should be initially valid");
 
 		// 执行原生 push 测试
-		JSContext cx = new JSContext();
 		Object res1 = cx.eval("""
 			var arr = [1, 2];
 			arr.push(3);
@@ -50,7 +50,7 @@ public class BuiltinProtectorTest {
 			};
 		""");
 
-		Assertions.assertFalse(BuiltinProtector.isArrayProtoValid(), "ArrayProtoProtector must invalidate after modifying Array.prototype.push");
+		Assertions.assertFalse(cx.isArrayProtoValid(), "ArrayProtoProtector must invalidate after modifying Array.prototype.push");
 
 		// 再次调用 push，应当调用篡改后的函数返回 999
 		Object res2 = cx.eval("""
@@ -101,9 +101,8 @@ public class BuiltinProtectorTest {
 
 	@Test
 	public void testIteratorProtectorAndMonkeyPatching() {
-		Assertions.assertTrue(BuiltinProtector.isIteratorValid(), "IteratorProtector should be initially valid");
-
 		JSContext cx = new JSContext();
+		Assertions.assertTrue(cx.isIteratorValid(), "IteratorProtector should be initially valid");
 		Object res1 = cx.eval("""
 			var arr = ["a", "b", "c"];
 			var out = "";
@@ -130,7 +129,7 @@ public class BuiltinProtectorTest {
 			};
 		""");
 
-		Assertions.assertFalse(BuiltinProtector.isIteratorValid(), "IteratorProtector must invalidate after modifying Array.prototype[Symbol.iterator]");
+		Assertions.assertFalse(cx.isIteratorValid(), "IteratorProtector must invalidate after modifying Array.prototype[Symbol.iterator]");
 
 		// 再次遍历，应当走被篡改的迭代器
 		Object res2 = cx.eval("""
@@ -146,9 +145,8 @@ public class BuiltinProtectorTest {
 
 	@Test
 	public void testGlobalSlotProtectorAndReassignment() {
-		Assertions.assertTrue(BuiltinProtector.isGlobalSlotValid(JSContext.SLOT_MATH));
-
 		JSContext cx = new JSContext();
+		Assertions.assertTrue(cx.isMathProtectorValid());
 		Object res1 = cx.eval("""
 			Math.max(10, 20);
 		""");
@@ -163,7 +161,7 @@ public class BuiltinProtectorTest {
 			};
 		""");
 
-		Assertions.assertFalse(BuiltinProtector.isGlobalSlotValid(JSContext.SLOT_MATH), "SLOT_MATH protector must be invalidated after reassigning Math");
+		Assertions.assertFalse(cx.isMathProtectorValid(), "Math protector must be invalidated after reassigning Math");
 
 		Object res2 = cx.eval("""
 			Math.max(10, 20);

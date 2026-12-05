@@ -1117,7 +1117,8 @@ public class JSOps {
 		if (target instanceof JSObject jo) {
 			// 原生 JSArray 在未被局部重写 Symbol.iterator 且全局迭代器保护器有效时走极速直接迭代器
 			if (jo instanceof JSArray arr && !arr.hasOwnProperty(JSSymbol.ITERATOR)) {
-				if (BuiltinProtector.isIteratorValid()) {
+				JSContext eff = cx != null ? cx : JSContext.current();
+				if (eff != null ? (eff.isIteratorValid() && arr.getPrototype() == eff.getArrayPrototypeInstance()) : BuiltinProtector.isIteratorValid()) {
 					return arr.iterator();
 				}
 			}

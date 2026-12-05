@@ -2368,7 +2368,7 @@ public class JSLinker {
 						}
 						int          arity         = args.length;
 						MethodHandle exactFuncCall = null;
-						if (jsObj instanceof JSArray && ownOffset < 0 && BuiltinProtector.isArrayProtoValid()) {
+						if (jsObj instanceof JSArray && ownOffset < 0 && (proto != null && proto.realm != null ? proto.realm.isArrayProtoValid() : JSContext.isCurrentArrayProtoValid())) {
 							if ("push".equals(methodName)) {
 								if (arity == 0) {
 									exactFuncCall = MH_JS_ARRAY_FAST_PUSH0;
@@ -2412,7 +2412,8 @@ public class JSLinker {
 					}
 					site.installGuardOrSwitchMegamorphic(test, callMh.asType(site.type()));
 				}
-				if (jsObj instanceof JSArray jsArr && ownOffset < 0 && BuiltinProtector.isArrayProtoValid()) {
+				JSObject arrProto = jsObj instanceof JSArray ? jsObj.getPrototype() : null;
+				if (jsObj instanceof JSArray jsArr && ownOffset < 0 && (arrProto != null && arrProto.realm != null ? arrProto.realm.isArrayProtoValid() : JSContext.isCurrentArrayProtoValid())) {
 					if ("push".equals(methodName)) {
 						if (args.length == 0) return jsArrayFastPush0(jsArr);
 						if (args.length == 1) return jsArrayFastPush1(jsArr, args[0]);
@@ -2765,6 +2766,33 @@ public class JSLinker {
 		return invokeGeneric(mathObj, args, method);
 	}
 
+	private static boolean isSameContext(JSContext expected, JSContext actual) {
+		return actual == expected;
+	}
+
+	private static boolean isContextMathValid(JSContext cx) {
+		return cx != null ? cx.isMathProtectorValid() : BuiltinProtector.isMathProtectorValid();
+	}
+
+	private static MethodHandle buildPerContextMathTarget(MethodType type, MethodHandle fast, MethodHandle fallback) throws Throwable {
+		MethodHandle polyTest = LOOKUP.findStatic(JSLinker.class, "isContextMathValid", MethodType.methodType(boolean.class, JSContext.class));
+		if (type.parameterCount() > 1) {
+			polyTest = MethodHandles.dropArguments(polyTest, 1, type.parameterList().subList(1, type.parameterCount()));
+		}
+		MethodHandle polyTarget = MethodHandles.guardWithTest(polyTest, fast, fallback);
+		JSContext current = JSContext.current();
+		if (current != null && current.isMathProtectorValid()) {
+			SwitchPoint sp = current.getMathProtectorSwitchPoint();
+			MethodHandle sameCxTest = LOOKUP.findStatic(JSLinker.class, "isSameContext", MethodType.methodType(boolean.class, JSContext.class, JSContext.class)).bindTo(current);
+			if (type.parameterCount() > 1) {
+				sameCxTest = MethodHandles.dropArguments(sameCxTest, 1, type.parameterList().subList(1, type.parameterCount()));
+			}
+			MethodHandle monoTarget = MethodHandles.guardWithTest(sameCxTest, fast, polyTarget);
+			return sp.guardWithTest(monoTarget, polyTarget);
+		}
+		return polyTarget;
+	}
+
 	public static CallSite bootstrapMathCall(MethodHandles.Lookup lookup, String mathMethod, MethodType type) throws Throwable {
 		int argc = type.parameterCount() - 1;
 		MethodHandle fallback = MethodHandles.insertArguments(
@@ -2773,19 +2801,15 @@ public class JSLinker {
 		            : MethodType.methodType(Object.class, JSContext.class, String.class, Object.class, Object.class)),
 		 1, mathMethod
 		).asType(type);
-		SwitchPoint sp = BuiltinProtector.getMathProtectorSwitchPoint();
-		if (BuiltinProtector.isMathProtectorValid()) {
-			MethodHandle raw = resolveJavaMathMH(mathMethod, argc);
-			MethodHandle withDoubleArgs = (argc == 1)
-			 ? MethodHandles.filterArguments(raw, 0, MH_TO_DOUBLE)
-			 : MethodHandles.filterArguments(raw, 0, MH_TO_DOUBLE, MH_TO_DOUBLE);
-			MethodHandle boxed = MethodHandles.filterReturnValue(
-			 withDoubleArgs, LOOKUP.findStatic(Double.class, "valueOf", MethodType.methodType(Double.class, double.class))
-			);
-			MethodHandle fast = MethodHandles.dropArguments(boxed, 0, JSContext.class).asType(type);
-			return new ConstantCallSite(sp.guardWithTest(fast, fallback));
-		}
-		return new ConstantCallSite(fallback);
+		MethodHandle raw = resolveJavaMathMH(mathMethod, argc);
+		MethodHandle withDoubleArgs = (argc == 1)
+		 ? MethodHandles.filterArguments(raw, 0, MH_TO_DOUBLE)
+		 : MethodHandles.filterArguments(raw, 0, MH_TO_DOUBLE, MH_TO_DOUBLE);
+		MethodHandle boxed = MethodHandles.filterReturnValue(
+		 withDoubleArgs, LOOKUP.findStatic(Double.class, "valueOf", MethodType.methodType(Double.class, double.class))
+		);
+		MethodHandle fast = MethodHandles.dropArguments(boxed, 0, JSContext.class).asType(type);
+		return new ConstantCallSite(buildPerContextMathTarget(type, fast, fallback));
 	}
 
 	public static CallSite bootstrapMathCallDouble(MethodHandles.Lookup lookup, String mathMethod, MethodType type) throws Throwable {
@@ -2796,13 +2820,9 @@ public class JSLinker {
 		            : MethodType.methodType(double.class, JSContext.class, String.class, double.class, double.class)),
 		 1, mathMethod
 		).asType(type);
-		SwitchPoint sp = BuiltinProtector.getMathProtectorSwitchPoint();
-		if (BuiltinProtector.isMathProtectorValid()) {
-			MethodHandle raw  = resolveJavaMathMH(mathMethod, argc);
-			MethodHandle fast = MethodHandles.dropArguments(raw, 0, JSContext.class).asType(type);
-			return new ConstantCallSite(sp.guardWithTest(fast, fallback));
-		}
-		return new ConstantCallSite(fallback);
+		MethodHandle raw  = resolveJavaMathMH(mathMethod, argc);
+		MethodHandle fast = MethodHandles.dropArguments(raw, 0, JSContext.class).asType(type);
+		return new ConstantCallSite(buildPerContextMathTarget(type, fast, fallback));
 	}
 
 	public static void setScopeOrGlobal(JSObject scope, JSContext cx, String name, int slot, Object value) {

@@ -14,8 +14,8 @@ dependencies {
 	implementation 'org.mozilla:rhino:1.9.1'
 	implementation 'org.openjdk.nashorn:nashorn-core:15.7'
 	implementation 'com.googlecode.aviator:aviator:5.4.4'
-	implementation 'org.graalvm.polyglot:polyglot:24.1.2'
-	implementation 'org.graalvm.polyglot:js-community:24.1.2'
+	implementation 'org.graalvm.polyglot:polyglot:23.1.13'
+	implementation 'org.graalvm.polyglot:js-community:23.1.13'
 	implementation 'com.caoccao.javet:javet:5.0.11'
 	implementation 'com.caoccao.javet:javet-v8-windows-x86_64:5.0.11:'
 
@@ -133,3 +133,35 @@ tasks.register('gradientJS', JavaExec) {
 		? project.property('jmhArgs').toString().split('\\s+').toList()
 		: ['hope.magic.example.GradientShapeBenchmark']
 }
+
+bench('jmhShapeMod', 'org.openjdk.jmh.Main',
+	['hope.magic.example.JSShapeModifyBench', '-rf', 'json', '-rff', 'jsshape-mod-results.json'],
+	['--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED',
+	 '--add-exports=java.base/jdk.internal.reflect=ALL-UNNAMED',
+	 '--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED',
+	 '--add-opens=java.base/java.lang=ALL-UNNAMED',
+	 '--add-opens=java.base/java.lang.invoke=ALL-UNNAMED'])
+
+bench('jmhDeltaBlue', 'org.openjdk.jmh.Main',
+	['hope.magic.example.DeltaBlueJmhBench', '-f', '2', '-wi', '5', '-i', '8', '-w', '500ms', '-r', '500ms'],
+	['--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED',
+	 '--add-exports=java.base/jdk.internal.reflect=ALL-UNNAMED',
+	 '--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED',
+	 '--add-opens=java.base/java.lang=ALL-UNNAMED',
+	 '--add-opens=java.base/java.lang.invoke=ALL-UNNAMED'])
+
+bench('jmhMagicVsGraal', 'org.openjdk.jmh.Main',
+	['hope.magic.example.MagicVsGraalJmhBench', '-rf', 'json', '-rff', 'magic-vs-graal-results.json'],
+	['--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED',
+	 '--add-exports=java.base/jdk.internal.reflect=ALL-UNNAMED',
+	 '--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED',
+	 '--add-opens=java.base/java.lang=ALL-UNNAMED',
+	 '--add-opens=java.base/java.lang.invoke=ALL-UNNAMED'])
+
+bench('jmhRigorous', 'org.openjdk.jmh.Main',
+	['hope.magic.example.RigorousMagicVsGraalJmhBench', '-rf', 'json', '-rff', 'rigorous-magic-vs-graal.json'],
+	['--add-exports=java.base/jdk.internal.misc=ALL-UNNAMED',
+	 '--add-exports=java.base/jdk.internal.reflect=ALL-UNNAMED',
+	 '--add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED',
+	 '--add-opens=java.base/java.lang=ALL-UNNAMED',
+	 '--add-opens=java.base/java.lang.invoke=ALL-UNNAMED'])

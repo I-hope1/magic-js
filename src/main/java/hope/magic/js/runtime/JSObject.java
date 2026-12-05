@@ -244,12 +244,24 @@ public class JSObject {
 			invalidatePrototype();
 		}
 		if (this.isArrayPrototype) {
-			BuiltinProtector.invalidateArrayProtector();
-			BuiltinProtector.invalidateIteratorProtector();
-			BuiltinProtector.invalidateArraySpeciesProtector();
+			JSContext owner = this.realm != null ? this.realm : JSContext.current();
+			if (owner != null) {
+				owner.invalidateArrayProtector();
+				owner.invalidateIteratorProtector();
+				owner.invalidateArraySpeciesProtector();
+			} else {
+				BuiltinProtector.invalidateArrayProtector();
+				BuiltinProtector.invalidateIteratorProtector();
+				BuiltinProtector.invalidateArraySpeciesProtector();
+			}
 		}
 		if (this.isProtectedMathObject) {
-			BuiltinProtector.invalidateMathProtector();
+			JSContext owner = this.realm != null ? this.realm : JSContext.current();
+			if (owner != null) {
+				owner.invalidateMathProtector();
+			} else {
+				BuiltinProtector.invalidateMathProtector();
+			}
 		}
 		// 引发循环类加载死锁的静态引用
 		/* if (this == JSContext.LazyArray.ARRAY) {

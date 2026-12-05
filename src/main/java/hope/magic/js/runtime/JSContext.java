@@ -681,10 +681,22 @@ public class JSContext {
 			return arr;
 		}
 
+		boolean speciesInitDone = false;
+
+		private void invalidateOwnArraySpecies() {
+			if (!speciesInitDone) return;
+			JSContext owner = this.realm != null ? this.realm : JSContext.current();
+			if (owner != null) {
+				owner.invalidateArraySpeciesProtector();
+			} else {
+				BuiltinProtector.invalidateArraySpeciesProtector();
+			}
+		}
+
 		@Override
 		public void put(int propId, Object value) {
 			if (propId == JSSymbol.SPECIES.getSymbolId()) {
-				BuiltinProtector.invalidateArraySpeciesProtector();
+				invalidateOwnArraySpecies();
 			}
 			super.put(propId, value);
 		}
@@ -692,7 +704,7 @@ public class JSContext {
 		@Override
 		public void put(JSSymbol sym, Object value) {
 			if (sym == JSSymbol.SPECIES) {
-				BuiltinProtector.invalidateArraySpeciesProtector();
+				invalidateOwnArraySpecies();
 			}
 			super.put(sym, value);
 		}
@@ -700,7 +712,7 @@ public class JSContext {
 		@Override
 		public void delete(int propId) {
 			if (propId == JSSymbol.SPECIES.getSymbolId()) {
-				BuiltinProtector.invalidateArraySpeciesProtector();
+				invalidateOwnArraySpecies();
 			}
 			super.delete(propId);
 		}
@@ -708,7 +720,7 @@ public class JSContext {
 		@Override
 		public void delete(JSSymbol sym) {
 			if (sym == JSSymbol.SPECIES) {
-				BuiltinProtector.invalidateArraySpeciesProtector();
+				invalidateOwnArraySpecies();
 			}
 			super.delete(sym);
 		}
@@ -716,8 +728,8 @@ public class JSContext {
 		@Override
 		public void onStructuralOrPropertyChange() {
 			super.onStructuralOrPropertyChange();
-			// 当且仅当修改 Array 构造函数自身时，精确触发失效，绝不引发任何类加载副作用
-			BuiltinProtector.invalidateArraySpeciesProtector();
+			// 当且仅当修改 Array 构造函数自身时，精确触发当前上下文的 species 失效
+			invalidateOwnArraySpecies();
 		}
 
 		@Override
@@ -2151,6 +2163,7 @@ public class JSContext {
 			ctor.defineAccessor(JSSymbol.SPECIES,
 			 (cx2, thisObj2, args2) -> thisObj2,
 			 null, false);
+			ctor.speciesInitDone = true;
 
 			return ctor;
 		}
@@ -2787,7 +2800,8 @@ public class JSContext {
 		 * 3. otherwise invoke the species constructor with `size` as argument
 		 */
 		static JSArray speciesConstruct(JSContext cx, Object O, long size) throws Throwable {
-			if (BuiltinProtector.isArraySpeciesValid()) {
+			JSContext effCx = cx != null ? cx : JSContext.current();
+			if (effCx != null ? effCx.isArraySpeciesValid() : BuiltinProtector.isArraySpeciesValid()) {
 				// Common 99.999% case: no species override — zero overhead
 				return size > 0 ? new JSArray((int) Math.min(size, 1 << 20)) : new JSArray();
 			}
@@ -4788,6 +4802,71 @@ public class JSContext {
 	private JSObjectConstructor realmObjectCtor;
 	private JSObject            realmFunctionProto;
 	private JSObject            realmFunctionCtor;
+	private static final SwitchPoint INVALIDATED_SP;
+	static {
+		INVALIDATED_SP = new SwitchPoint();
+		SwitchPoint.invalidateAll(new SwitchPoint[]{ INVALIDATED_SP });
+	}
+
+	private volatile boolean     arrayProtoValid        = true;
+	private volatile boolean     iteratorValid          = true;
+	private volatile boolean     arraySpeciesValid      = true;
+	private volatile boolean     promiseSpeciesValid    = true;
+	private volatile boolean     mathProtectorValid     = true;
+	private volatile SwitchPoint mathProtectorSwitchPoint;
+
+	public boolean isArrayProtoValid() { return arrayProtoValid; }
+	public void invalidateArrayProtector() { arrayProtoValid = false; }
+
+	public boolean isIteratorValid() { return iteratorValid; }
+	public void invalidateIteratorProtector() { iteratorValid = false; }
+
+	public boolean isArraySpeciesValid() { return arraySpeciesValid; }
+	public void invalidateArraySpeciesProtector() { arraySpeciesValid = false; }
+
+	public boolean isPromiseSpeciesValid() { return promiseSpeciesValid; }
+	public void invalidatePromiseSpeciesProtector() { promiseSpeciesValid = false; }
+
+	public boolean isMathProtectorValid() { return mathProtectorValid; }
+	public SwitchPoint getMathProtectorSwitchPoint() {
+		if (!mathProtectorValid) return INVALIDATED_SP;
+		SwitchPoint sp = mathProtectorSwitchPoint;
+		if (sp == null) {
+			synchronized (this) {
+				if (!mathProtectorValid) return INVALIDATED_SP;
+				sp = mathProtectorSwitchPoint;
+				if (sp == null) {
+					mathProtectorSwitchPoint = sp = new SwitchPoint();
+				}
+			}
+		}
+		return sp;
+	}
+	public synchronized void invalidateMathProtector() {
+		mathProtectorValid = false;
+		SwitchPoint sp = mathProtectorSwitchPoint;
+		if (sp != null && !sp.hasBeenInvalidated()) {
+			SwitchPoint.invalidateAll(new SwitchPoint[]{ sp });
+		}
+	}
+
+	public static boolean isCurrentArrayProtoValid() {
+		JSContext cx = CURRENT.get();
+		return cx != null ? cx.isArrayProtoValid() : BuiltinProtector.isArrayProtoValid();
+	}
+	public static boolean isCurrentIteratorValid() {
+		JSContext cx = CURRENT.get();
+		return cx != null ? cx.isIteratorValid() : BuiltinProtector.isIteratorValid();
+	}
+	public static boolean isCurrentArraySpeciesValid() {
+		JSContext cx = CURRENT.get();
+		return cx != null ? cx.isArraySpeciesValid() : BuiltinProtector.isArraySpeciesValid();
+	}
+	public static boolean isCurrentMathProtectorValid() {
+		JSContext cx = CURRENT.get();
+		return cx != null ? cx.isMathProtectorValid() : BuiltinProtector.isMathProtectorValid();
+	}
+
 	private JSArray             realmArrayProto;
 	private JSArrayConstructor  realmArrayCtor;
 	private JSObject            realmRegExpProto;
@@ -4902,9 +4981,12 @@ public class JSContext {
 					return realmArrayProto;
 				}
 				p = created;
+				p.realm = this;
 				realmArrayProto = p;
 				if (realmArrayCtor == null) {
-					realmArrayCtor = LazyArray.createArrayConstructor(p, null);
+					JSArrayConstructor ac = LazyArray.createArrayConstructor(p, null);
+					ac.realm = this;
+					realmArrayCtor = ac;
 				}
 			} finally {
 				CURRENT.set(prev);
@@ -4920,6 +5002,7 @@ public class JSContext {
 			CURRENT.set(this);
 			try {
 				c = LazyArray.createArrayConstructor(getArrayPrototypeInstance(), getFunctionPrototype());
+				c.realm = this;
 				realmArrayCtor = c;
 			} finally {
 				CURRENT.set(prev);
@@ -5157,6 +5240,7 @@ public class JSContext {
 			CURRENT.set(this);
 			try {
 				m = LazyMath.createMath();
+				m.realm = this;
 				realmMathObj = m;
 			} finally {
 				CURRENT.set(prev);
@@ -5522,8 +5606,8 @@ public class JSContext {
 		globalSlots[slot] = value == null ? NULL_VALUE : value;
 		invalidateSlotSwitchPoint(slot, true);
 		invalidateWatchedSlot(slot);
-		if (BuiltinProtector.isProtectedGlobalSlot(slot)) {
-			BuiltinProtector.invalidateGlobalSlot(slot);
+		if (slot == SLOT_MATH) {
+			invalidateMathProtector();
 		}
 	}
 
@@ -5585,8 +5669,8 @@ public class JSContext {
 		globalSlots[slot] = value == null ? NULL_VALUE : value;
 		invalidateSlotSwitchPoint(slot, true);
 		invalidateWatchedSlot(slot);
-		if (BuiltinProtector.isProtectedGlobalSlot(slot)) {
-			BuiltinProtector.invalidateGlobalSlot(slot);
+		if (slot == SLOT_MATH) {
+			invalidateMathProtector();
 		}
 	}
 

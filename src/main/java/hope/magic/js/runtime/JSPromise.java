@@ -494,7 +494,7 @@ public class JSPromise extends JSObject {
 	}
 
 	private static List<Object> toList(JSContext cx, Object iterable) {
-		if (iterable instanceof JSArray arr && !arr.hasOwnProperty(JSSymbol.ITERATOR) && BuiltinProtector.isIteratorValid()) {
+		if (iterable instanceof JSArray arr && !arr.hasOwnProperty(JSSymbol.ITERATOR) && JSContext.isCurrentIteratorValid()) {
 			int len = (int) arr.length();
 			List<Object> list = new ArrayList<>(len);
 			for (int i = 0; i < len; i++) {
