@@ -2006,7 +2006,7 @@ public class JSLinker {
 	public static double invokeDoubleFallback(ChainedCallSite site, Object target, Object[] args, String methodName)
 	 throws Throwable {
 		if (target == null || target == JSUndefined.INSTANCE) {
-			throw new NullPointerException("Cannot invoke method '" + methodName + "' on null/undefined");
+			throw JSContext.makeTypeError("Cannot invoke method '" + methodName + "' on null/undefined");
 		}
 
 		if (target instanceof JSObject jsObj) {
@@ -2209,7 +2209,7 @@ public class JSLinker {
 	public static Object invokeFallback(ChainedCallSite site, Object target, Object[] args, String methodName)
 	 throws Throwable {
 		if (target == null || target == JSUndefined.INSTANCE) {
-			throw new NullPointerException("Cannot invoke method '" + methodName + "' on null/undefined");
+			throw JSContext.makeTypeError("Cannot invoke method '" + methodName + "' on null/undefined");
 		}
 
 		if (target instanceof JSFunction func && "$invoke$".equals(methodName)) {

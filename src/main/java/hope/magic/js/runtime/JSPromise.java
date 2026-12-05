@@ -394,29 +394,37 @@ public class JSPromise extends JSObject {
 	public static JSPromise race(JSContext cx, Object iterable) {
 		JSContext currentCx = cx != null ? cx : JSContext.current();
 		JSPromise outPromise = new JSPromise(currentCx);
-		List<Object> items = tryToList(currentCx, iterable, outPromise);
-		if (items == null) {
-			return outPromise;
-		}
-
 		AtomicBoolean settled = new AtomicBoolean(false);
-		for (Object item : items) {
-			resolve(currentCx, item).then(currentCx,
-				val -> {
-					if (settled.compareAndSet(false, true)) {
-						outPromise.fulfill(val);
-					}
-					return JSUndefined.INSTANCE;
-				},
-				err -> {
-					if (settled.compareAndSet(false, true)) {
-						outPromise.reject(err);
-					}
-					return JSUndefined.INSTANCE;
+		try {
+			Iterator<?> it = JSOps.toIterator(currentCx, iterable);
+			while (it.hasNext()) {
+				if (Thread.currentThread().isInterrupted()) {
+					throw new RuntimeException("Interrupted during Promise.race iteration");
 				}
-			);
+				Object item = it.next();
+				resolve(currentCx, item).then(currentCx,
+					val -> {
+						if (settled.compareAndSet(false, true)) {
+							outPromise.fulfill(val);
+						}
+						return JSUndefined.INSTANCE;
+					},
+					err -> {
+						if (settled.compareAndSet(false, true)) {
+							outPromise.reject(err);
+						}
+						return JSUndefined.INSTANCE;
+					}
+				);
+				if (settled.get()) {
+					break;
+				}
+			}
+		} catch (Throwable t) {
+			if (settled.compareAndSet(false, true)) {
+				outPromise.reject(unwrapError(t));
+			}
 		}
-
 		return outPromise;
 	}
 
@@ -503,6 +511,9 @@ public class JSPromise extends JSObject {
 		Iterator<?> it = JSOps.toIterator(cx, iterable);
 		List<Object> list = new ArrayList<>();
 		while (it.hasNext()) {
+			if (Thread.currentThread().isInterrupted()) {
+				throw new RuntimeException("Interrupted during Promise iterable collection");
+			}
 			list.add(it.next());
 		}
 		return list;

@@ -179,7 +179,7 @@ public class JSJavaInterop {
 
 	public static Object invokeIndex(Object target, Object index, Object[] args) throws Throwable {
 		if (target == null || target == JSUndefined.INSTANCE) {
-			throw new NullPointerException("Cannot invoke method on null/undefined");
+			throw JSContext.makeTypeError("Cannot invoke method on null/undefined");
 		}
 		Object fn = JSIndexOps.getIndex(target, index);
 		if (fn instanceof JSFunction func) {
@@ -194,7 +194,7 @@ public class JSJavaInterop {
 
 	public static Object invokeGeneric(Object target, Object[] args, String methodName) throws Throwable {
 		if (target == null || target == JSUndefined.INSTANCE) {
-			throw new NullPointerException("Cannot invoke method '" + methodName + "' on null/undefined");
+			throw JSContext.makeTypeError("Cannot invoke method '" + methodName + "' on null/undefined");
 		}
 
 		if (target instanceof JSFunction func && "$invoke$".equals(methodName)) {
