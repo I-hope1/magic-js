@@ -205,7 +205,7 @@ public class JSJavaInterop {
 			if (args.length == 1) {
 				return invokeInterfaceAdapter1(clazz, args[0]);
 			}
-			throw new NoSuchMethodException("Interface " + clazz.getName() + " cannot be invoked with " + args.length + " args");
+			throw JSContext.makeTypeError("Interface " + clazz.getName() + " cannot be invoked with " + args.length + " args");
 		}
 
 		if (target instanceof JSFunction func && "call".equals(methodName)) {
@@ -267,7 +267,7 @@ public class JSJavaInterop {
 					if (args.length == 1) {
 						return invokeInterfaceAdapter1(clazz, args[0]);
 					}
-					throw new NoSuchMethodException("Interface " + clazz.getName() + " cannot be invoked with " + args.length + " args");
+					throw JSContext.makeTypeError("Interface " + clazz.getName() + " cannot be invoked with " + args.length + " args");
 				}
 			}
 		}
@@ -558,7 +558,7 @@ public class JSJavaInterop {
 				if (args.length == 1) {
 					return invokeInterfaceAdapter1(clazz, args[0]);
 				}
-				throw new NoSuchMethodException("Interface " + clazz.getName() + " cannot be instantiated with " + args.length + " args");
+				throw JSContext.makeTypeError("Interface " + clazz.getName() + " cannot be instantiated with " + args.length + " args");
 			}
 			Constructor<?> c = MethodResolver.findBestMatchingConstructor(clazz, args);
 			if (c != null) {
@@ -571,7 +571,7 @@ public class JSJavaInterop {
 				}
 				return c.newInstance(castedArgs);
 			}
-			throw new NoSuchMethodException("No matching constructor for " + clazz.getName() + " with " + args.length + " args");
+			throw JSContext.makeTypeError("No matching constructor for " + clazz.getName() + " with " + args.length + " args");
 		}
 
 		if (ctor instanceof JSContext.JSBuiltinMethod bm) {
@@ -885,6 +885,6 @@ public class JSJavaInterop {
 			return spreader.invoke(target, args);
 		}
 
-		throw new NoSuchMethodException("Method '" + methodName + "' with " + args.length + " args not found on " + clazz.getName());
+		throw JSContext.makeTypeError("Method '" + methodName + "' with " + args.length + " args not found on " + clazz.getName());
 	}
 }

@@ -218,4 +218,19 @@ public class ParserAndBytecodeFixTest {
 			""");
 		assertEquals("true:SyntaxError|true:SyntaxError|true:SyntaxError", res);
 	}
+
+	@Test
+	void missingMethodThrowsCatchableJsTypeError() {
+		JSContext ctx = new JSContext();
+		Object res = ctx.eval("""
+			function check(fn) {
+			  try { fn(); return 'NO_THROW'; } catch (e) { return (e instanceof TypeError) + ':' + e.name; }
+			}
+			var r1 = check(function() { ({}).noSuchMethod(1); });
+			var r2 = check(function() { Object.noSuchStaticMethod(); });
+			var r3 = check(function() { 'abc'.noSuchStringMethod(); });
+			r1 + '|' + r2 + '|' + r3;
+			""");
+		assertEquals("true:TypeError|true:TypeError|true:TypeError", res);
+	}
 }

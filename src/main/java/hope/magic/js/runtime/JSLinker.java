@@ -2282,7 +2282,7 @@ public class JSLinker {
 				} catch (Throwable ignored) { }
 				return invokeInterfaceAdapter1(clazz, args[0]);
 			}
-			throw new NoSuchMethodException("Interface " + clazz.getName() + " cannot be invoked with " + arity + " args");
+			throw JSContext.makeTypeError("Interface " + clazz.getName() + " cannot be invoked with " + arity + " args");
 		}
 
 		if (target instanceof JSFunction func && "call".equals(methodName)) {
@@ -2440,7 +2440,7 @@ public class JSLinker {
 					if (args.length == 1) {
 						return invokeInterfaceAdapter1(clazz, args[0]);
 					}
-					throw new NoSuchMethodException("Interface " + clazz.getName() + " cannot be invoked with " + args.length + " args");
+					throw JSContext.makeTypeError("Interface " + clazz.getName() + " cannot be invoked with " + args.length + " args");
 				}
 			}
 		}
@@ -2483,7 +2483,7 @@ public class JSLinker {
 			if (args.length == 1) {
 				return invokeInterfaceAdapter1(clazz, args[0]);
 			}
-			throw new NoSuchMethodException("Interface " + clazz.getName() + " cannot be invoked with " + args.length + " args");
+			throw JSContext.makeTypeError("Interface " + clazz.getName() + " cannot be invoked with " + args.length + " args");
 		}
 
 		// 查找最匹配的重载方法
@@ -3008,7 +3008,7 @@ public class JSLinker {
 					} catch (Throwable ignored) { }
 					return invokeInterfaceAdapter1(clazz, args[0]);
 				}
-				throw new NoSuchMethodException("Interface " + clazz.getName() + " cannot be instantiated with " + arity + " arguments");
+				throw JSContext.makeTypeError("Interface " + clazz.getName() + " cannot be instantiated with " + arity + " arguments");
 			}
 
 			Constructor<?> targetCtor = MethodResolver.findBestMatchingConstructor(clazz, args);
@@ -3089,7 +3089,7 @@ public class JSLinker {
 				}
 				return targetCtor.newInstance(casted);
 			}
-			throw new NoSuchMethodException("No matching constructor for " + clazz.getName() + " with " + arity + " args");
+			throw JSContext.makeTypeError("No matching constructor for " + clazz.getName() + " with " + arity + " args");
 		}
 
 		if (ctor instanceof JSContext.JSBuiltinMethod bm) {
