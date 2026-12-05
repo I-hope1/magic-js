@@ -8148,7 +8148,7 @@ public class JSCompiler {
 				Node newVal = rewriteNode(e.value(), scope, idGen);
 				newEntries.add(new Node.ObjectLiteralExpr.Entry(e.key(), newKeyExpr, newVal, e.kind()));
 			}
-			return new Node.ObjectLiteralExpr(newEntries, ol.line, ol.column);
+			return new Node.ObjectLiteralExpr(newEntries, ol.line, ol.column, ol.dupProtoLine, ol.dupProtoCol);
 		}
 		if (node instanceof Node.AwaitExpr ae) {
 			return new Node.AwaitExpr(rewriteNode(ae.expr, scope, idGen), ae.line, ae.column);

@@ -84,6 +84,3 @@ language/identifiers/vertical-tilde-continue.js	0
 language/identifiers/vertical-tilde-continue.js	1
 language/identifiers/vertical-tilde-start.js	0
 language/identifiers/vertical-tilde-start.js	1
-# Destructuring LHS reinterpreted from ObjectLiteralExpr rejects duplicate __proto__ (2 cases)
-language/expressions/assignment/destructuring/obj-prop-__proto__dup.js	0
-language/expressions/assignment/destructuring/obj-prop-__proto__dup.js	1

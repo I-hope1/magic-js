@@ -451,4 +451,26 @@ public class Phase2ExtensibilityTest {
 		int afterPrune = cx.getObjectPrototype().getProtoSiteCount();
 		assertTrue(afterPrune < 60, "Dead eval protoSites should be weak-GC'd and pruned, got: " + afterPrune);
 	}
+
+	@Test
+	void testDuplicateProtoAllowedInDestructuringRejectedInObjectLiteral() {
+		JSContext cx = new JSContext();
+		Object res = cx.eval("""
+			// 1. Valid as destructuring assignment pattern (ES6 12.15.5)
+			var p = { k: 1 }; var x = 0, y = 0;
+			({ __proto__: x, __proto__: y } = Object.create(p));
+			var destrOk = (x === p && y === p);
+
+			// 2. Illegal as object literal expression (early SyntaxError at compile time)
+			var exprThrew = false;
+			try { eval('({ __proto__: null, __proto__: null })'); } catch (e) { exprThrew = e instanceof SyntaxError; }
+
+			// 3. Illegal even inside an uncalled function body (early error)
+			var uncalledThrew = false;
+			try { eval('function f() { return { __proto__: null, __proto__: null }; }'); } catch (e) { uncalledThrew = e instanceof SyntaxError; }
+
+			[destrOk, exprThrew, uncalledThrew].join(',');
+		""");
+		assertEquals("true,true,true", res);
+	}
 }

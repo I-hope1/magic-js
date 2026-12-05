@@ -20,6 +20,8 @@ public class JSParser {
 		this.tokens = tokens;
 	}
 
+	private List<Node.ObjectLiteralExpr> dupProtoCandidates = null;
+
 	public Node.Program parse() {
 		List<Node> body = new ArrayList<>();
 		int line = peek().line;
@@ -32,6 +34,13 @@ public class JSParser {
 			}
 		}
 
+		if (dupProtoCandidates != null) {
+			for (Node.ObjectLiteralExpr ol : dupProtoCandidates) {
+				if (!ol.consumedAsPattern) {
+					throw syntaxError("SyntaxError: Duplicate __proto__ fields are not allowed in object literals at line " + ol.dupProtoLine + ":" + ol.dupProtoCol);
+				}
+			}
+		}
 		return new Node.Program(body, line, col);
 	}
 
@@ -695,6 +704,7 @@ public class JSParser {
 					return desugarArrayDestructuringAssignment(arrLit, right, op.line, op.column);
 				}
 				if (left instanceof Node.ObjectLiteralExpr objLit) {
+					objLit.consumedAsPattern = true;
 					return desugarObjectDestructuringAssignment(objLit, right, op.line, op.column);
 				}
 			}
@@ -1064,6 +1074,7 @@ public class JSParser {
 			Token lbrace = previous();
 			List<Node.ObjectLiteralExpr.Entry> entries = new ArrayList<>();
 			boolean seenProtoSetter = false;
+			int dupProtoLine = -1, dupProtoCol = -1;
 			if (!check(TokenType.RBRACE)) {
 				do {
 					if (check(TokenType.RBRACE)) break;
@@ -1173,8 +1184,9 @@ public class JSParser {
 						if (match(TokenType.COLON)) {
 							val = parseAssignment();
 							if ("__proto__".equals(key)) {
-								if (seenProtoSetter) {
-									throw syntaxError("SyntaxError: Duplicate __proto__ fields are not allowed in object literals");
+								if (seenProtoSetter && dupProtoLine < 0) {
+									dupProtoLine = keyToken.line;
+									dupProtoCol = keyToken.column;
 								}
 								seenProtoSetter = true;
 								propKind = Node.PropertyKind.PROTO_SETTER;
@@ -1196,7 +1208,12 @@ public class JSParser {
 				} while (match(TokenType.COMMA));
 			}
 			consume(TokenType.RBRACE, "Expected '}' after object literal");
-			return new Node.ObjectLiteralExpr(entries, lbrace.line, lbrace.column);
+			Node.ObjectLiteralExpr olExpr = new Node.ObjectLiteralExpr(entries, lbrace.line, lbrace.column, dupProtoLine, dupProtoCol);
+			if (dupProtoLine >= 0) {
+				if (dupProtoCandidates == null) dupProtoCandidates = new ArrayList<>(2);
+				dupProtoCandidates.add(olExpr);
+			}
+			return olExpr;
 		}
 
 		// 数组字面量 [ 1, 2, 3 ]
@@ -1621,6 +1638,7 @@ public class JSParser {
 	}
 
 	private ObjectPattern convertObjectLiteralToPattern(Node.ObjectLiteralExpr objLit) {
+		objLit.consumedAsPattern = true;
 		ObjectPattern pattern = new ObjectPattern();
 		for (Node.ObjectLiteralExpr.Entry prop : objLit.entries) {
 			String key = prop.key();

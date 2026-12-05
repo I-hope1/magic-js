@@ -573,6 +573,9 @@ public abstract class Node {
 
 	public static class ObjectLiteralExpr extends Node {
 		public final List<Entry> entries;
+		public final int         dupProtoLine;
+		public final int         dupProtoCol;
+		public       boolean     consumedAsPattern = false;
 
 		public record Entry(String key, Node keyExpr, Node value, PropertyKind kind) {
 			public Entry(String key, Node value, PropertyKind kind) {
@@ -597,8 +600,14 @@ public abstract class Node {
 		}
 
 		public ObjectLiteralExpr(List<Entry> entries, int line, int column) {
+			this(entries, line, column, -1, -1);
+		}
+
+		public ObjectLiteralExpr(List<Entry> entries, int line, int column, int dupProtoLine, int dupProtoCol) {
 			super(line, column);
 			this.entries = entries;
+			this.dupProtoLine = dupProtoLine;
+			this.dupProtoCol = dupProtoCol;
 		}
 
 		@Override
