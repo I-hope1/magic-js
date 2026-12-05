@@ -299,4 +299,74 @@ public class ContextIsolationTest {
 			if (errors[1] != null) throw new AssertionError("worker1 failed at rep " + rep, errors[1]);
 		}
 	}
+
+	@Test
+	void testForOfArrayExpandFastAndSlowPathMatch() {
+		String script =
+		 "var a = [1, 2]; var seen = [];\n" +
+		 "for (var x of a) {\n" +
+		 "  seen.push(x);\n" +
+		 "  if (x === 1) a.push(3);\n" +
+		 "  if (x === 3) a.push(4);\n" +
+		 "}\n" +
+		 "seen.join(',');";
+
+		// 1. Fast path (fresh context, Array.prototype untouched)
+		JSContext fastCx = new JSContext();
+		assertEquals("1,2,3,4", fastCx.eval(script));
+
+		// 2. Slow path forced via explicit Array.prototype.values() iterator
+		JSContext iterCx = new JSContext();
+		Object iterRes = iterCx.eval(
+		 "var a = [1, 2]; var it = a[Symbol.iterator](); var seen = [];\n" +
+		 "for (var step = it.next(); !step.done; step = it.next()) {\n" +
+		 "  seen.push(step.value);\n" +
+		 "  if (step.value === 1) a.push(3);\n" +
+		 "  if (step.value === 3) a.push(4);\n" +
+		 "}\n" +
+		 "a.push(99);\n" + // Exhausted iterator must stay done even after further push
+		 "seen.join(',') + '|' + it.next().done;"
+		);
+		assertEquals("1,2,3,4|true", iterRes);
+
+		// 3. Slow path forced via Array.prototype mutation invalidating iterator fast path
+		JSContext slowCx = new JSContext();
+		try {
+			slowCx.eval("Array.prototype.__forceSlowIter = 1;");
+			assertEquals("1,2,3,4", slowCx.eval(script));
+		} finally {
+			hope.magic.js.runtime.BuiltinProtector.resetAll();
+		}
+	}
+
+	@Test
+	void testArraySpeciesCreateNonArrayDoesNotAccessConstructor() {
+		JSContext cx = new JSContext();
+		try {
+		cx.eval("Array.prototype.__invalidateSpecies = 1;");
+		Object res = cx.eval(
+		 "var obj = { length: 0 }; var calls = 0;\n" +
+		 "Object.defineProperty(obj, 'constructor', { get: function() { calls++; return Array; } });\n" +
+		 "var c = Array.prototype.concat.call(obj);\n" +
+		 "var s = Array.prototype.slice.call(obj);\n" +
+		 "calls + ':' + Array.isArray(c) + ':' + c.length + ':' + Array.isArray(s) + ':' + s.length;"
+		);
+		assertEquals("0:true:1:true:0", res);
+		} finally {
+			hope.magic.js.runtime.BuiltinProtector.resetAll();
+		}
+	}
+
+	@Test
+	void testRegExpPrototypeToString() {
+		JSContext cx = new JSContext();
+		assertEquals("/abc/gi", cx.eval("(/abc/gi).toString()"));
+		assertEquals("/x/g", cx.eval("RegExp.prototype.toString.call({ source: 'x', flags: 'g' })"));
+		assertEquals(Boolean.TRUE, cx.eval(
+		 "var ok = false; try { RegExp.prototype.toString.call(null); } catch (e) { ok = e instanceof TypeError; } ok;"
+		));
+		assertEquals(Boolean.TRUE, cx.eval(
+		 "var ok = false; try { var fn = RegExp.prototype.toString; fn(); } catch (e) { ok = e instanceof TypeError; } ok;"
+		));
+	}
 }

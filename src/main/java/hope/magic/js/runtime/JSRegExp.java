@@ -21,6 +21,14 @@ public class JSRegExp extends JSObject {
 			}
 			throw JSContext.makeTypeError("Method RegExp.prototype.exec called on incompatible receiver");
 		}));
+		proto.put("toString", JSContext.makeMethod("toString", 0, (cx, thisObj, args) -> {
+			if (!(thisObj instanceof JSObject r)) {
+				throw JSContext.makeTypeError("Method RegExp.prototype.toString called on incompatible receiver");
+			}
+			String srcStr = JSOps.toStr(r.get("source"));
+			String flagsStr = JSOps.toStr(r.get("flags"));
+			return "/" + srcStr + "/" + flagsStr;
+		}));
 		return proto;
 	}
 

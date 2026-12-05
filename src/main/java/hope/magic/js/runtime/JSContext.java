@@ -2017,7 +2017,7 @@ public class JSContext {
 				if (items instanceof JSObject jo) {
 					usingIterator = jo.get(JSSymbol.ITERATOR);
 				} else if (items instanceof CharSequence) {
-					usingIterator = LazyPrimitiveConstructors.STRING_PROTOTYPE.get(JSSymbol.ITERATOR);
+					usingIterator = currentCx.getStringPrototype().get(JSSymbol.ITERATOR);
 				}
 				if (usingIterator != JSUndefined.INSTANCE && usingIterator != null) {
 					if (!(usingIterator instanceof JSFunction itFn)) {
@@ -2791,8 +2791,8 @@ public class JSContext {
 				// Common 99.999% case: no species override — zero overhead
 				return size > 0 ? new JSArray((int) Math.min(size, 1 << 20)) : new JSArray();
 			}
-			// Slow path: look up O.constructor[Symbol.species]
-			if (O instanceof JSObject jsO) {
+			// Slow path: ES6 9.4.2.3 step 3-4: non-Array receivers ignore constructor and return plain Array
+			if (O instanceof JSArray jsO) {
 				Object ctor = jsO.get("constructor");
 				if (ctor instanceof JSObject jsCtor) {
 					if (ctor instanceof JSArrayConstructor) {
@@ -3065,25 +3065,29 @@ public class JSContext {
 
 		public static class JSArrayIterator extends JSObject {
 			private final Object  target;
-			private final long    length;
 			private       long    index = 0;
 			private       boolean done  = false;
 
 			public JSArrayIterator(Object target) {
 				super(currentObjectPrototype());
 				this.target = target;
-				this.length = toLength(target);
 				put("next", makeMethod("next", 0, (cx, thisObj, args) -> {
 					JSObject res = new JSObject();
-					if (index >= length || done) {
-						done = true;
+					if (done) {
 						res.put("value", JSUndefined.INSTANCE);
 						res.put("done", Boolean.TRUE);
 					} else {
-						Object val = getProperty(target, index);
-						index++;
-						res.put("value", val);
-						res.put("done", Boolean.FALSE);
+						long len = toLength(target);
+						if (index >= len) {
+							done = true;
+							res.put("value", JSUndefined.INSTANCE);
+							res.put("done", Boolean.TRUE);
+						} else {
+							Object val = getProperty(target, index);
+							index++;
+							res.put("value", val);
+							res.put("done", Boolean.FALSE);
+						}
 					}
 					return res;
 				}));
