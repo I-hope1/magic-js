@@ -159,10 +159,10 @@ public class ContextIsolationTest {
 			var rParser  = check(function() { eval('['); }, SyntaxError);
 			var rInterop = check(function() { new RegExp('['); }, SyntaxError);
 			var rRange   = check(function() { new Array(-1); }, RangeError);
-			var rCtor    = (({}).constructor === Object) + ':' + ([].constructor === Array);
+			var rCtor    = (({}).constructor === Object) + ':' + ([].constructor === Array) + ':' + (Object.getPrototypeOf(Function.prototype) === Object.prototype);
 			rBuiltin + '|' + rRegExp + '|' + rLinker + '|' + rParser + '|' + rInterop + '|' + rRange + '|' + rCtor;
 			""";
-		String expected = "true:TypeError|true:TypeError|true:TypeError|true:SyntaxError|true:SyntaxError|true:RangeError|true:true";
+		String expected = "true:TypeError|true:TypeError|true:TypeError|true:SyntaxError|true:SyntaxError|true:RangeError|true:true:true";
 
 		JSContext ctxA = new JSContext();
 		JSContext ctxB = new JSContext();
