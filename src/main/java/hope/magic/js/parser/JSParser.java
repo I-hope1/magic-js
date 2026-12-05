@@ -1096,7 +1096,7 @@ public class JSParser {
 						List<Node> allStmts = new ArrayList<>(paramRes.unpackStmts);
 						allStmts.addAll(rawBody.statements);
 						Node.BlockStmt body = new Node.BlockStmt(allStmts, rawBody.line, rawBody.column);
-						Node val = new Node.FunctionExpr(key, paramRes.params, body, true, nameToken.line, nameToken.column);
+						Node val = new Node.FunctionExpr(null, paramRes.params, body, true, nameToken.line, nameToken.column);
 						if (keyExpr != null) {
 							entries.add(new Node.ObjectLiteralExpr.Entry(keyExpr, val, Node.PropertyKind.NORMAL));
 						} else {
@@ -1132,7 +1132,7 @@ public class JSParser {
 						List<Node> allStmts = new ArrayList<>(paramRes.unpackStmts);
 						allStmts.addAll(rawBody.statements);
 						Node.BlockStmt body = new Node.BlockStmt(allStmts, rawBody.line, rawBody.column);
-						Node val = new Node.FunctionExpr(key, paramRes.params, body, nameToken.line, nameToken.column);
+						Node val = new Node.FunctionExpr(null, paramRes.params, body, nameToken.line, nameToken.column);
 						if (keyExpr != null) {
 							entries.add(new Node.ObjectLiteralExpr.Entry(keyExpr, val, kind));
 						} else {
@@ -1172,7 +1172,7 @@ public class JSParser {
 							List<Node> allStmts = new ArrayList<>(paramRes.unpackStmts);
 							allStmts.addAll(rawBody.statements);
 							Node.BlockStmt body = new Node.BlockStmt(allStmts, rawBody.line, rawBody.column);
-							val = new Node.FunctionExpr(key, paramRes.params, body, keyToken.line, keyToken.column);
+							val = new Node.FunctionExpr(null, paramRes.params, body, keyToken.line, keyToken.column);
 						} else {
 							val = new Node.IdentifierExpr(key, keyToken.line, keyToken.column);
 						}
@@ -1719,6 +1719,7 @@ public class JSParser {
 	private static boolean isValidAssignmentTarget(Node target) {
 		return target instanceof Node.IdentifierExpr
 			|| target instanceof Node.MemberAccessExpr
-			|| target instanceof Node.IndexAccessExpr;
+			|| target instanceof Node.IndexAccessExpr
+			|| (target instanceof Node.LiteralExpr lit && lit.value == JSUndefined.INSTANCE);
 	}
 }

@@ -7,16 +7,16 @@ public abstract class JSScript {
 		if (prev == cx) {
 			try {
 			return runImpl(cx);
-		} catch (LinkageError err) {
-			throw JSContext.makeError("Internal bytecode verification failed: " + err.getClass().getSimpleName() + ": " + err.getMessage());
+		} catch (VerifyError | ClassFormatError err) {
+			throw new JSBytecodeVerificationException(getClass().getName(), err);
 		}
 		}
 		JSContext.CURRENT.set(cx);
 		try {
 			try {
 			return runImpl(cx);
-		} catch (LinkageError err) {
-			throw JSContext.makeError("Internal bytecode verification failed: " + err.getClass().getSimpleName() + ": " + err.getMessage());
+		} catch (VerifyError | ClassFormatError err) {
+			throw new JSBytecodeVerificationException(getClass().getName(), err);
 		}
 		} finally {
 			if (prev != null) {

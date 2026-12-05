@@ -108,8 +108,8 @@ public class JSCompiler {
 					definedClasses.put(name.replace('/', '.'), clazz);
 				}
 				return clazz;
-			} catch (LinkageError err) {
-				throw JSContext.makeError("Internal bytecode verification failed for " + name + ": " + err.getClass().getSimpleName() + ": " + err.getMessage());
+			} catch (VerifyError | ClassFormatError err) {
+				throw new JSBytecodeVerificationException(name, err);
 			}
 		}
 
@@ -3402,6 +3402,11 @@ public class JSCompiler {
 				if (!needResult) {
 					mv.visitInsn(Opcodes.POP);
 				}
+				return;
+			}
+			if (name.equals(ctx.selfRefName)) {
+				// Immutable named function expression self-binding (JVM slot 0 = 'this'): never emit ASTORE 0!
+				compileNode(assign.value, ctx, needResult);
 				return;
 			}
 			LocalVar var   = ctx.getLocal(name);

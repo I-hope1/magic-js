@@ -4,6 +4,7 @@ import hope.magic.js.ast.Node;
 import hope.magic.js.compiler.JSCompiler;
 import hope.magic.js.parser.JSLexer;
 import hope.magic.js.parser.JSParser;
+import hope.magic.js.runtime.JSBytecodeVerificationException;
 import hope.magic.js.runtime.JSContext;
 import hope.magic.js.runtime.JSObject;
 import hope.magic.js.runtime.JSOps;
@@ -209,6 +210,8 @@ public class Test262Worker {
 			var tokens = new JSLexer(program).tokenize();
 			Node.Program ast = new JSParser(tokens).parse();
 			script = JSCompiler.compile(ast, file.getFileName().toString());
+		} catch (JSBytecodeVerificationException bve) {
+			return new String[]{"FAIL_COMPILER_BUG", safeMsg(bve.getMessage())};
 		} catch (Error err) {
 			return new String[]{"FAIL_CRASH", err.getClass().getSimpleName() + ": " + safeMsg(err.getMessage())};
 		} catch (Throwable t) {
@@ -237,6 +240,8 @@ public class Test262Worker {
 				return new String[]{"FAIL_DEFECT", "Expected " + expectedPhase + " error " + expectedType + " but succeeded"};
 			}
 			return new String[]{"PASS", ""};
+		} catch (JSBytecodeVerificationException bve) {
+			return new String[]{"FAIL_COMPILER_BUG", safeMsg(bve.getMessage())};
 		} catch (Error err) {
 			return new String[]{"FAIL_CRASH", err.getClass().getSimpleName() + ": " + safeMsg(err.getMessage())};
 		} catch (Throwable t) {
@@ -295,6 +300,8 @@ public class Test262Worker {
 				}
 				return new String[]{"FAIL_DEFECT", actualType + ": " + safeMsg(pe.getMessage())};
 			}
+		} catch (JSBytecodeVerificationException bve) {
+			return new String[]{"FAIL_COMPILER_BUG", safeMsg(bve.getMessage())};
 		} catch (Error err) {
 			return new String[]{"FAIL_CRASH", err.getClass().getSimpleName() + ": " + safeMsg(err.getMessage())};
 		} catch (Throwable t) {

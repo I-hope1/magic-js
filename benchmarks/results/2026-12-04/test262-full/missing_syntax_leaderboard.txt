@@ -1,0 +1,35 @@
+=== Missing Syntax Feature Leaderboard (GraalJS PASS & MagicJS Parse SyntaxError: n=17159) ===
+
+Top 15 Directories:
+   4318  language/statements/class
+   4046  language/expressions/class
+    969  language/expressions/object
+    502  built-ins/TypedArray/prototype
+    467  language/expressions/generators
+    459  language/expressions/assignment
+    446  language/statements/generators
+    410  language/statements/for-of
+    360  built-ins/Array/prototype
+    228  language/expressions/async-generator
+    181  language/statements/try
+    160  annexB/language/eval-code
+    158  language/statements/for
+    131  language/expressions/compound-assignment
+    117  language/expressions/yield
+
+Top 15 First Failing Token / Construct:
+   4642  SyntaxError: Unexpected character '#'      at hope.magic.js.parser.JSLexer.synta | ex: built-ins/Function/prototype/toString/private-method-class-expression.js
+   1888  SyntaxError: Expected method name in class body (found '*' )     at hope.magic.j | ex: built-ins/Function/prototype/toString/async-generator-method-class-expression-static.js
+   1815  SyntaxError: Expected '(' in function expression (found '*' )     at hope.magic. | ex: built-ins/Array/from/iter-set-elem-prop-non-writable.js
+   1360  SyntaxError: Expected function name (found '*' )     at hope.magic.js.parser.JSP | ex: annexB/built-ins/RegExp/RegExp-control-escape-russian-letter.js
+    996  SyntaxError: Unexpected character '\'      at hope.magic.js.parser.JSLexer.synta | ex: built-ins/Function/prototype/toString/unicode.js
+    759  SyntaxError: Expected method name in class body (found '[' )     at hope.magic.j | ex: built-ins/Function/prototype/toString/async-method-class-expression-static.js
+    689  SyntaxError: Unexpected token Token(COMMA, ',', line=N)      at hope.magic.js.pa | ex: built-ins/Array/from/from-array.js
+    595  SyntaxError: Expected ']' after array literal (found 'n' )     at hope.magic.js. | ex: built-ins/Array/prototype/toSorted/comparefn-not-a-function.js
+    558  SyntaxError: Expected ')' after arguments (found 'n' )     at hope.magic.js.pars | ex: annexB/built-ins/escape/argument_bigint.js
+    479  SyntaxError: Expected ')' after expression (found ',' )     at hope.magic.js.par | ex: annexB/language/eval-code/indirect/global-block-decl-eval-global-block-scoping.js
+    360  SyntaxError: Expected '}' after object literal (found 'method' )     at hope.mag | ex: language/arguments-object/gen-meth-args-trailing-comma-multiple.js
+    339  SyntaxError: Unexpected token Token(RPAREN, ')', line=N)      at hope.magic.js.p | ex: annexB/language/statements/for-in/nonstrict-initializer.js
+    276  SyntaxError: Expected '(' after method name (found '=' )     at hope.magic.js.pa | ex: language/expressions/class/constructor-this-tdz-during-initializers.js
+    188  SyntaxError: Expected parameter name (found '...' )     at hope.magic.js.parser. | ex: built-ins/Array/prototype/toLocaleString/invoke-element-tolocalestring.js
+    134  SyntaxError: Unexpected token Token(STAR, '*', line=N)      at hope.magic.js.par | ex: built-ins/Array/prototype/pop/clamps-to-integer-limit.js
