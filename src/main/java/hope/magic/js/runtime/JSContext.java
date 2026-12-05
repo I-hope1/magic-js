@@ -587,6 +587,12 @@ public class JSContext {
 		}
 
 		@Override
+		public JSObject getPrototype() {
+			JSObject p = super.getPrototype();
+			return (p != null && !p.isObjectPrototype()) ? p : currentFunctionPrototype();
+		}
+
+		@Override
 		public Object call(JSContext cx, Object thisObj, Object[] args) {
 			if (args.length > 0 && args[0] != null && args[0] != JSUndefined.INSTANCE) {
 				if (args[0] instanceof JSObject) {
