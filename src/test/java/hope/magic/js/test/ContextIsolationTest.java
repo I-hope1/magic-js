@@ -405,4 +405,19 @@ public class ContextIsolationTest {
 		assertEquals("1,2,3", ctxB.eval("var s = []; for (var v of [1, 2, 3]) s.push(v); s.join(',');"));
 		assertEquals(20.0, ((Number) ctxB.eval("Math.max(10, 20)")).doubleValue(), 1e-9);
 	}
+
+	@Test
+	void testArraySpeciesOwnConstructorRespectedWhenProtectorValid() {
+		JSContext cx = new JSContext();
+		assertTrue(cx.isArraySpeciesValid());
+		Object res = cx.eval(
+		 "var a = [1, 2]; var hits = 0;\n" +
+		 "Object.defineProperty(a, 'constructor', { get: function() { hits++; throw new TypeError('poisoned'); } });\n" +
+		 "var threw = false;\n" +
+		 "try { a.slice(); } catch (e) { threw = e instanceof TypeError; }\n" +
+		 "hits + ':' + threw;"
+		);
+		assertEquals("1:true", res);
+		assertTrue(cx.isArraySpeciesValid(), "Own property on array instance must not invalidate realm species protector");
+	}
 }

@@ -2800,13 +2800,19 @@ public class JSContext {
 		 * 3. otherwise invoke the species constructor with `size` as argument
 		 */
 		static JSArray speciesConstruct(JSContext cx, Object O, long size) throws Throwable {
-			JSContext effCx = cx != null ? cx : JSContext.current();
-			if (effCx != null ? effCx.isArraySpeciesValid() : BuiltinProtector.isArraySpeciesValid()) {
-				// Common 99.999% case: no species override — zero overhead
+			// ES6 9.4.2.3 step 3-4: non-Array receivers ignore constructor and return plain Array
+			if (!(O instanceof JSArray jsO)) {
 				return size > 0 ? new JSArray((int) Math.min(size, 1 << 20)) : new JSArray();
 			}
-			// Slow path: ES6 9.4.2.3 step 3-4: non-Array receivers ignore constructor and return plain Array
-			if (O instanceof JSArray jsO) {
+			JSContext effCx = cx != null ? cx : JSContext.current();
+			if ((effCx != null ? effCx.isArraySpeciesValid() : BuiltinProtector.isArraySpeciesValid())
+			    && (jsO.shape.propertyCount == 0 || !jsO.hasOwn("constructor"))
+			    && (effCx == null || jsO.getPrototype() == effCx.getArrayPrototypeInstance())) {
+				// Common 99.999% case: plain Array with untouched constructor/prototype/species
+				return size > 0 ? new JSArray((int) Math.min(size, 1 << 20)) : new JSArray();
+			}
+			// Slow path: look up O.constructor[Symbol.species]
+			{
 				Object ctor = jsO.get("constructor");
 				if (ctor instanceof JSObject jsCtor) {
 					if (ctor instanceof JSArrayConstructor) {
