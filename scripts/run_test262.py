@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """
 Chunked, hygienic TC39 Test262 runner for MagicJS + GraalJS reference comparison.
-Restarts JVM every --chunk-size cases (default 500) to bound Metaspace and logs peak Metaspace.
+- Upfront scope declaration (INTENTIONALLY_UNSUPPORTED vs NOT_YET_IMPLEMENTED vs REAL_DEFECT vs TIMEOUT_OR_CRASH).
+- Restarts JVM every --chunk-size cases (default 500) and immediately on timeout (exit 124) to prevent thread leaks.
+- Emits full PASS list (magic_passed.txt) and supports --regression-baseline for CI regression gating.
 """
 import argparse
 import collections
@@ -15,39 +17,58 @@ from pathlib import Path
 
 FRONTMATTER_RE = re.compile(r"^/\*---([\s\S]*?)---\*/", re.MULTILINE)
 
-# Features explicitly outside MagicJS's implemented built-in/runtime scope
-# (verified via runtime typeof checks on JSContext globals).
-UNSUPPORTED_FEATURES = {
+# Declared UPFRONT as intentionally outside MagicJS's embedded-runtime target scope:
+INTENTIONALLY_UNSUPPORTED_FEATURES = {
     "Temporal", "Atomics", "Atomics.waitAsync", "SharedArrayBuffer",
-    "BigInt", "TypedArray", "ArrayBuffer", "DataView", "Float16Array",
-    "Float32Array", "Float64Array", "Int8Array", "Uint8Array", "Uint8ClampedArray",
-    "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "BigInt64Array", "BigUint64Array",
-    "resizable-arraybuffer", "arraybuffer-transfer", "uint8array-base64",
-    "Map", "Set", "WeakMap", "WeakSet", "WeakRef", "FinalizationRegistry",
-    "ShadowRealm", "decorators", "explicit-resource-management", "iterator-helpers",
+    "ShadowRealm", "WeakRef", "FinalizationRegistry",
+    "decorators", "explicit-resource-management", "iterator-helpers",
     "set-methods", "import-attributes", "import-assertions", "source-phase-imports",
-    "import-defer", "dynamic-import", "import.meta", "top-level-await",
-    "regexp-v-flag", "regexp-modifiers", "regexp-duplicate-named-groups",
-    "tail-call-optimization", "hashbang", "json-modules", "arbitrary-module-namespace-names",
-    "Symbol.asyncIterator", "async-iteration", "async-generators",
-    "Intl.DateTimeFormat-extend-timezonename", "Intl.DisplayNames", "Intl.DurationFormat",
-    "Intl.ListFormat", "Intl.Locale", "Intl.NumberFormat-v3", "Intl.RelativeTimeFormat",
-    "Intl.Segmenter", "Intl-enumeration", "Intl.Locale-info",
-    "cross-realm", "caller", "IsHTMLDDA", "host-gc-required",
+    "import-defer", "json-modules", "arbitrary-module-namespace-names",
+    "tail-call-optimization", "hashbang", "Float16Array", "resizable-arraybuffer",
+    "arraybuffer-transfer", "uint8array-base64", "regexp-v-flag", "regexp-modifiers",
+    "regexp-duplicate-named-groups", "cross-realm", "caller", "IsHTMLDDA", "host-gc-required",
+}
+INTENTIONALLY_UNSUPPORTED_PREFIXES = (
+    "Intl.", "Temporal", "Atomics", "SharedArrayBuffer", "ShadowRealm",
+    "WeakRef", "FinalizationRegistry", "decorators", "explicit-resource-management",
+    "iterator-helpers", "set-methods", "import-", "source-phase-", "resizable-arraybuffer", "Float16",
+)
+INTENTIONALLY_UNSUPPORTED_BUILTIN_DIRS = {
+    "Atomics", "SharedArrayBuffer", "WeakRef", "FinalizationRegistry",
+    "ShadowRealm", "Temporal", "Iterator", "DisposableStack", "AsyncDisposableStack", "SuppressedError",
 }
 
-UNSUPPORTED_FEATURE_PREFIXES = (
-    "Intl.", "Temporal", "Atomics", "SharedArrayBuffer", "TypedArray",
-    "Float16", "BigInt", "ShadowRealm", "WeakRef", "FinalizationRegistry",
-    "decorators", "explicit-resource-management", "iterator-helpers",
-    "set-methods", "import-", "source-phase-", "resizable-arraybuffer",
-)
+# Core ES6+ features that real scripts rely on, tracked separately as NOT_YET_IMPLEMENTED (NOT excluded from core denominator!):
+NOT_YET_IMPLEMENTED_FEATURES = {
+    "Map", "Set", "WeakMap", "WeakSet", "BigInt",
+    "TypedArray", "ArrayBuffer", "DataView",
+    "Float32Array", "Float64Array", "Int8Array", "Uint8Array", "Uint8ClampedArray",
+    "Int16Array", "Uint16Array", "Int32Array", "Uint32Array", "BigInt64Array", "BigUint64Array",
+    "Symbol.asyncIterator", "async-iteration", "async-generators", "dynamic-import", "import.meta", "top-level-await",
+}
+NOT_YET_IMPLEMENTED_BUILTIN_DIRS = {
+    "Map", "Set", "WeakMap", "WeakSet", "BigInt",
+    "ArrayBuffer", "DataView", "TypedArray", "TypedArrayConstructors",
+}
 
-UNSUPPORTED_BUILTIN_DIRS = {
-    "Atomics", "SharedArrayBuffer", "BigInt", "ArrayBuffer", "DataView",
-    "TypedArray", "TypedArrayConstructors", "Map", "Set", "WeakMap", "WeakSet",
-    "WeakRef", "FinalizationRegistry", "ShadowRealm", "Temporal", "Iterator",
-    "DisposableStack", "AsyncDisposableStack", "SuppressedError",
+ES6_FEATURES = {
+    "arrow-function", "class", "const", "let", "default-parameters", "destructuring-assignment",
+    "destructuring-binding", "for-of", "generators", "new.target", "object-super", "Promise",
+    "Proxy", "Reflect", "Reflect.construct", "Reflect.set", "Reflect.setPrototypeOf",
+    "rest-parameters", "spread", "super", "Symbol", "Symbol.hasInstance", "Symbol.isConcatSpreadable",
+    "Symbol.iterator", "Symbol.match", "Symbol.replace", "Symbol.search", "Symbol.species",
+    "Symbol.split", "Symbol.toPrimitive", "Symbol.toStringTag", "Symbol.unscopables",
+    "template", "u180e", "computed-property-names", "Map", "Set", "WeakMap", "WeakSet",
+    "TypedArray", "ArrayBuffer", "DataView", "Int8Array", "Uint8Array", "Int16Array",
+    "Uint16Array", "Int32Array", "Uint32Array", "Float32Array", "Float64Array", "Uint8ClampedArray",
+}
+ES2016_2020_FEATURES = {
+    "exponentiation", "async-functions", "object-rest", "object-spread", "async-iteration",
+    "async-generators", "Promise.prototype.finally", "regexp-dotall", "regexp-lookbehind",
+    "regexp-named-groups", "regexp-unicode-property-escapes", "optional-catch-binding",
+    "Array.prototype.flat", "Array.prototype.flatMap", "Object.fromEntries", "Symbol.prototype.description",
+    "BigInt", "BigInt64Array", "BigUint64Array", "Promise.allSettled", "globalThis",
+    "optional-chaining", "coalesce-expression", "dynamic-import", "import.meta", "String.prototype.matchAll",
 }
 
 
@@ -101,35 +122,50 @@ def parse_frontmatter(text: str):
 
 
 def infer_es_version(meta, rel_path: str):
-    if meta["es5id"]:
-        return "ES5"
-    if meta["es6id"]:
-        return "ES6"
+    # Check directory buckets FIRST so intl402/annexB/staging files with es5id never pollute ES5!
     if rel_path.startswith("intl402/"):
         return "Intl402"
     if rel_path.startswith("annexB/"):
         return "AnnexB"
-    if meta["features"]:
-        return "ES2016+"
-    return "ES2016+/Modern"
-
-
-def is_unsupported_case(meta, rel_path: str):
-    if rel_path.startswith("intl402/"):
-        return "dir:intl402"
     if rel_path.startswith("staging/"):
-        return "dir:staging"
+        return "Staging"
+    feats = set(meta["features"])
+    if feats:
+        if any(f not in ES6_FEATURES and f not in ES2016_2020_FEATURES for f in feats):
+            return "ES2021+"
+        if any(f in ES2016_2020_FEATURES for f in feats):
+            return "ES2016-2020"
+        return "ES6"
+    if meta["es5id"]:
+        return "ES5"
+    if meta["es6id"]:
+        return "ES6"
+    return "ES2016+"
+
+
+def classify_scope(meta, rel_path: str):
+    """Returns ('INTENTIONALLY_UNSUPPORTED', reason) or ('NOT_YET_IMPLEMENTED', reason) or (None, None)."""
+    if rel_path.startswith("intl402/"):
+        return ("INTENTIONALLY_UNSUPPORTED", "dir:intl402")
+    if rel_path.startswith("staging/"):
+        return ("INTENTIONALLY_UNSUPPORTED", "dir:staging")
     parts = rel_path.split("/")
-    if len(parts) >= 2 and parts[0] == "built-ins" and parts[1] in UNSUPPORTED_BUILTIN_DIRS:
-        return f"builtin:{parts[1]}"
-    if "module" in meta["flags"]:
-        return "flag:module"
+    if len(parts) >= 2 and parts[0] == "built-ins" and parts[1] in INTENTIONALLY_UNSUPPORTED_BUILTIN_DIRS:
+        return ("INTENTIONALLY_UNSUPPORTED", f"builtin:{parts[1]}")
     if "CanBlockIsFalse" in meta["flags"] or "CanBlockIsTrue" in meta["flags"]:
-        return "flag:CanBlock"
+        return ("INTENTIONALLY_UNSUPPORTED", "flag:CanBlock")
     for feat in meta["features"]:
-        if feat in UNSUPPORTED_FEATURES or any(feat.startswith(p) for p in UNSUPPORTED_FEATURE_PREFIXES):
-            return f"feature:{feat}"
-    return None
+        if feat in INTENTIONALLY_UNSUPPORTED_FEATURES or any(feat.startswith(p) for p in INTENTIONALLY_UNSUPPORTED_PREFIXES):
+            return ("INTENTIONALLY_UNSUPPORTED", f"feature:{feat}")
+
+    if len(parts) >= 2 and parts[0] == "built-ins" and parts[1] in NOT_YET_IMPLEMENTED_BUILTIN_DIRS:
+        return ("NOT_YET_IMPLEMENTED", f"builtin:{parts[1]}")
+    if "module" in meta["flags"]:
+        return ("NOT_YET_IMPLEMENTED", "flag:module")
+    for feat in meta["features"]:
+        if feat in NOT_YET_IMPLEMENTED_FEATURES:
+            return ("NOT_YET_IMPLEMENTED", f"feature:{feat}")
+    return (None, None)
 
 
 def collect_cases(test262_root: Path, max_per_subdir: int, include_dirs):
@@ -152,7 +188,6 @@ def collect_cases(test262_root: Path, max_per_subdir: int, include_dirs):
     for subdir in sorted(by_subdir.keys()):
         flist = sorted(by_subdir[subdir])
         if max_per_subdir > 0 and len(flist) > max_per_subdir:
-            # Deterministic uniform stride sampling across the full sorted list
             step = len(flist) / max_per_subdir
             picked = [flist[int(i * step)] for i in range(max_per_subdir)]
         else:
@@ -164,7 +199,7 @@ def collect_cases(test262_root: Path, max_per_subdir: int, include_dirs):
         text = (test_dir / rel).read_text(encoding="utf-8", errors="replace")
         meta = parse_frontmatter(text)
         flags = set(meta["flags"])
-        unsup = is_unsupported_case(meta, rel)
+        scope_cat, scope_reason = classify_scope(meta, rel)
         es_ver = infer_es_version(meta, rel)
         if "raw" in flags or "module" in flags or "noStrict" in flags:
             strict_modes = [False]
@@ -179,7 +214,8 @@ def collect_cases(test262_root: Path, max_per_subdir: int, include_dirs):
                 "top_dir": rel.split("/")[0],
                 "subdir": "/".join(rel.split("/")[:2]) if "/" in rel else rel,
                 "es_ver": es_ver,
-                "unsupported_reason": unsup,
+                "scope_cat": scope_cat,
+                "scope_reason": scope_reason,
             })
     return cases
 
@@ -201,31 +237,45 @@ def run_engine_chunks(engine: str, cases, test262_root: Path, cp: str, java_bin:
     total_chunks = (len(cases) + chunk_size - 1) // chunk_size
     t_start = time.perf_counter()
     for ci in range(total_chunks):
-        chunk = cases[ci * chunk_size:(ci + 1) * chunk_size]
-        manifest = work_dir / f"{engine}_chunk_{ci:04d}.tsv"
-        out_jsonl = work_dir / f"{engine}_chunk_{ci:04d}.jsonl"
-        manifest.write_text("\n".join(f"{c['file']}\t{1 if c['strict'] else 0}" for c in chunk) + "\n", encoding="utf-8")
+        remaining = list(cases[ci * chunk_size:(ci + 1) * chunk_size])
+        sub_idx = 0
+        while remaining:
+            manifest = work_dir / f"{engine}_chunk_{ci:04d}_{sub_idx}.tsv"
+            out_jsonl = work_dir / f"{engine}_chunk_{ci:04d}_{sub_idx}.jsonl"
+            manifest.write_text("\n".join(f"{c['file']}\t{1 if c['strict'] else 0}" for c in remaining) + "\n", encoding="utf-8")
 
-        proc = subprocess.run(
-            base_args + [engine, str(test262_root), str(manifest), str(out_jsonl)],
-            capture_output=True, text=True
-        )
-        for line in proc.stdout.splitlines():
-            if line.startswith("[METASPACE"):
-                m = re.search(r"used=([0-9.]+) MB", line)
-                if m:
-                    metaspace_peaks.append(float(m.group(1)))
-        if proc.returncode != 0 or not out_jsonl.exists():
-            # Mark entire chunk as crash if JVM died (e.g. Metaspace OOM)
-            err = (proc.stderr or proc.stdout or f"exit={proc.returncode}").strip()[:180]
-            for c in chunk:
-                results[(c["file"], c["strict"])] = {"status": "FAIL_CRASH", "msg": f"JVM crash: {err}", "ms": 0.0}
-        else:
-            for line in out_jsonl.read_text(encoding="utf-8").splitlines():
-                if not line.strip():
-                    continue
-                rec = json.loads(line)
-                results[(rec["file"], rec["strict"])] = rec
+            proc = subprocess.run(
+                base_args + [engine, str(test262_root), str(manifest), str(out_jsonl)],
+                capture_output=True, text=True
+            )
+            for line in proc.stdout.splitlines():
+                if line.startswith("[METASPACE"):
+                    m = re.search(r"used=([0-9.]+) MB", line)
+                    if m:
+                        metaspace_peaks.append(float(m.group(1)))
+
+            done_count = 0
+            if out_jsonl.exists():
+                for line in out_jsonl.read_text(encoding="utf-8").splitlines():
+                    if not line.strip():
+                        continue
+                    rec = json.loads(line)
+                    results[(rec["file"], rec["strict"])] = rec
+                    done_count += 1
+
+            if proc.returncode == 124 and done_count > 0:
+                # Worker exited cleanly after a timeout to kill uninterruptible thread; resume remaining cases in fresh JVM
+                remaining = remaining[done_count:]
+                sub_idx += 1
+                continue
+            elif proc.returncode != 0:
+                err = (proc.stderr or proc.stdout or f"exit={proc.returncode}").strip()[:180]
+                for c in remaining[done_count:]:
+                    results[(c["file"], c["strict"])] = {"status": "FAIL_CRASH", "msg": f"JVM crash: {err}", "ms": 0.0, "neg": False}
+                break
+            else:
+                break
+
         if (ci + 1) % 5 == 0 or (ci + 1) == total_chunks:
             elapsed = time.perf_counter() - t_start
             peak_ms = max(metaspace_peaks) if metaspace_peaks else 0.0
@@ -239,19 +289,28 @@ def summarize(engine: str, cases, results):
     by_sub = collections.defaultdict(collections.Counter)
     by_es = collections.defaultdict(collections.Counter)
     failures = []
+    passed_keys = []
+    neg_pass = 0
+    neg_fail = 0
 
     for c in cases:
-        rec = results.get((c["file"], c["strict"]), {"status": "FAIL_CRASH", "msg": "missing"})
+        rec = results.get((c["file"], c["strict"]), {"status": "FAIL_CRASH", "msg": "missing", "neg": False})
         raw_status = rec["status"]
-        unsup = c["unsupported_reason"]
+        scope_cat = c["scope_cat"]
         if raw_status == "PASS":
             cat = "PASS"
-        elif unsup is not None and engine == "magic":
-            cat = "UNSUPPORTED_FEATURE"
-        elif raw_status in ("FAIL_TIMEOUT", "FAIL_CRASH"):
-            cat = "TIMEOUT_OR_CRASH"
+            passed_keys.append(f"{c['file']}\t{1 if c['strict'] else 0}")
+            if rec.get("neg"):
+                neg_pass += 1
         else:
-            cat = "REAL_DEFECT"
+            if rec.get("neg"):
+                neg_fail += 1
+            if raw_status in ("FAIL_TIMEOUT", "FAIL_CRASH"):
+                cat = "TIMEOUT_OR_CRASH"
+            elif engine == "magic" and scope_cat is not None:
+                cat = scope_cat  # INTENTIONALLY_UNSUPPORTED or NOT_YET_IMPLEMENTED
+            else:
+                cat = "REAL_DEFECT"
 
         counts[cat] += 1
         by_top[c["top_dir"]][cat] += 1
@@ -262,26 +321,31 @@ def summarize(engine: str, cases, results):
                 "file": c["file"],
                 "strict": c["strict"],
                 "category": cat,
-                "unsupported_reason": unsup,
+                "scope_reason": c["scope_reason"],
                 "msg": rec.get("msg", ""),
             })
 
     total = len(cases)
-    in_scope = total - counts["UNSUPPORTED_FEATURE"]
+    # Target scope excludes ONLY INTENTIONALLY_UNSUPPORTED (NOT_YET_IMPLEMENTED stays in denominator!)
+    target_scope = total - counts["INTENTIONALLY_UNSUPPORTED"]
     return {
         "engine": engine,
         "total_cases": total,
         "passed": counts["PASS"],
-        "unsupported_feature": counts["UNSUPPORTED_FEATURE"],
+        "intentionally_unsupported": counts["INTENTIONALLY_UNSUPPORTED"],
+        "not_yet_implemented": counts["NOT_YET_IMPLEMENTED"],
         "real_defect": counts["REAL_DEFECT"],
         "timeout_or_crash": counts["TIMEOUT_OR_CRASH"],
+        "neg_passed": neg_pass,
+        "neg_failed": neg_fail,
         "overall_pass_rate_pct": round(100.0 * counts["PASS"] / total, 2) if total else 0.0,
-        "in_scope_cases": in_scope,
-        "in_scope_pass_rate_pct": round(100.0 * counts["PASS"] / in_scope, 2) if in_scope else 0.0,
+        "target_scope_cases": target_scope,
+        "target_scope_pass_rate_pct": round(100.0 * counts["PASS"] / target_scope, 2) if target_scope else 0.0,
         "by_top_dir": {k: dict(v) for k, v in sorted(by_top.items())},
         "by_subdir": {k: dict(v) for k, v in sorted(by_sub.items())},
         "by_es_version": {k: dict(v) for k, v in sorted(by_es.items())},
         "failures": failures,
+        "passed_keys": sorted(passed_keys),
     }
 
 
@@ -290,9 +354,11 @@ def main():
     ap.add_argument("--test262-dir", required=True)
     ap.add_argument("--out-dir", required=True)
     ap.add_argument("--chunk-size", type=int, default=500)
-    ap.add_argument("--max-per-subdir", type=int, default=40, help="0 = full suite; >0 = deterministic stratified sample per subdir")
+    ap.add_argument("--max-per-subdir", type=int, default=20, help="0 = full suite; >0 = deterministic stratified sample")
     ap.add_argument("--dirs", default="language,built-ins,annexB,intl402,staging")
     ap.add_argument("--timeout-ms", type=int, default=2000)
+    ap.add_argument("--engines", default="magic,graal")
+    ap.add_argument("--regression-baseline", default=None, help="Path to previous magic_passed.txt; exit 1 if any passed test regresses")
     ap.add_argument("--skip-hygiene", action="store_true")
     args = ap.parse_args()
 
@@ -306,65 +372,97 @@ def main():
     java_bin = os.environ.get("JAVA_HOME", str(Path.home() / "graalvm-21")) + "/bin/java"
 
     include_dirs = set(d.strip() for d in args.dirs.split(",") if d.strip())
+    engines = [e.strip() for e in args.engines.split(",") if e.strip()]
     cases = collect_cases(test262_root, args.max_per_subdir, include_dirs)
-    print(f"Collected {len(cases)} expanded test cases (strict+non-strict) from test262@{t262_sha[:12]} (max_per_subdir={args.max_per_subdir})")
+    mode_label = "FULL" if args.max_per_subdir == 0 else f"STRATIFIED(max_per_subdir={args.max_per_subdir})"
+    print(f"Collected {len(cases)} expanded test cases [{mode_label}] from test262@{t262_sha[:12]}")
 
     out_dir = Path(args.out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    work_dir = Path("/tmp/test262_work")
+    work_dir = Path("/tmp/test262_work_v2")
     work_dir.mkdir(parents=True, exist_ok=True)
-
-    magic_res, magic_meta = run_engine_chunks("magic", cases, test262_root, cp, java_bin, args.chunk_size, work_dir, args.timeout_ms)
-    graal_res, graal_meta = run_engine_chunks("graal", cases, test262_root, cp, java_bin, args.chunk_size, work_dir, args.timeout_ms)
-
-    magic_sum = summarize("magic", cases, magic_res)
-    graal_sum = summarize("graal", cases, graal_res)
 
     report = {
         "date": time.strftime("%Y-%m-%d"),
+        "mode": mode_label,
         "magic_js_commit": magic_sha,
         "test262_commit": t262_sha,
         "max_per_subdir": args.max_per_subdir,
         "chunk_size": args.chunk_size,
         "timeout_ms": args.timeout_ms,
-        "magic_metaspace_peak_mb": round(max(magic_meta), 1) if magic_meta else 0.0,
-        "graal_metaspace_peak_mb": round(max(graal_meta), 1) if graal_meta else 0.0,
-        "magic": {k: v for k, v in magic_sum.items() if k != "failures"},
-        "graal": {k: v for k, v in graal_sum.items() if k != "failures"},
     }
+
+    magic_sum = None
+    graal_sum = None
+    if "magic" in engines:
+        magic_res, magic_meta = run_engine_chunks("magic", cases, test262_root, cp, java_bin, args.chunk_size, work_dir, args.timeout_ms)
+        magic_sum = summarize("magic", cases, magic_res)
+        report["magic_metaspace_peak_mb"] = round(max(magic_meta), 1) if magic_meta else 0.0
+        report["magic"] = {k: v for k, v in magic_sum.items() if k not in ("failures", "passed_keys")}
+        (out_dir / "magic_failures.json").write_text(json.dumps(magic_sum["failures"], indent=2), encoding="utf-8")
+        (out_dir / "magic_passed.txt").write_text("\n".join(magic_sum["passed_keys"]) + "\n", encoding="utf-8")
+
+    if "graal" in engines:
+        graal_res, graal_meta = run_engine_chunks("graal", cases, test262_root, cp, java_bin, args.chunk_size, work_dir, args.timeout_ms)
+        graal_sum = summarize("graal", cases, graal_res)
+        report["graal_metaspace_peak_mb"] = round(max(graal_meta), 1) if graal_meta else 0.0
+        report["graal"] = {k: v for k, v in graal_sum.items() if k not in ("failures", "passed_keys")}
+        (out_dir / "graal_failures.json").write_text(json.dumps(graal_sum["failures"], indent=2), encoding="utf-8")
+        (out_dir / "graal_passed.txt").write_text("\n".join(graal_sum["passed_keys"]) + "\n", encoding="utf-8")
+
     (out_dir / "test262_summary.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
-    (out_dir / "magic_failures.json").write_text(json.dumps(magic_sum["failures"], indent=2), encoding="utf-8")
-    (out_dir / "graal_failures.json").write_text(json.dumps(graal_sum["failures"], indent=2), encoding="utf-8")
 
     print("\n================ TEST262 SUMMARY ================")
+    print(f"Mode        : {mode_label}")
     print(f"test262 SHA : {t262_sha}")
     print(f"magic-js SHA: {magic_sha}")
     print(f"Total cases : {len(cases)} (strict + non-strict expanded)")
-    print(f"MagicJS     : PASS={magic_sum['passed']} ({magic_sum['overall_pass_rate_pct']}% overall | {magic_sum['in_scope_pass_rate_pct']}% in-scope [{magic_sum['passed']}/{magic_sum['in_scope_cases']}])")
-    print(f"              UNSUPPORTED_FEATURE={magic_sum['unsupported_feature']} | REAL_DEFECT={magic_sum['real_defect']} | TIMEOUT_OR_CRASH={magic_sum['timeout_or_crash']} | peakMetaspace={report['magic_metaspace_peak_mb']} MB")
-    print(f"GraalJS ref : PASS={graal_sum['passed']} ({graal_sum['overall_pass_rate_pct']}% overall) | DEFECT={graal_sum['real_defect']} | TIMEOUT_OR_CRASH={graal_sum['timeout_or_crash']} | peakMetaspace={report['graal_metaspace_peak_mb']} MB")
+    if magic_sum:
+        print(f"MagicJS     : PASS={magic_sum['passed']} ({magic_sum['overall_pass_rate_pct']}% overall | {magic_sum['target_scope_pass_rate_pct']}% target-scope [{magic_sum['passed']}/{magic_sum['target_scope_cases']}])")
+        print(f"              INTENTIONALLY_UNSUPPORTED={magic_sum['intentionally_unsupported']} | NOT_YET_IMPLEMENTED={magic_sum['not_yet_implemented']} | REAL_DEFECT={magic_sum['real_defect']} | TIMEOUT_OR_CRASH={magic_sum['timeout_or_crash']}")
+        print(f"              negative tests: pass={magic_sum['neg_passed']}, fail={magic_sum['neg_failed']} | peakMetaspace={report['magic_metaspace_peak_mb']} MB")
+    if graal_sum:
+        print(f"GraalJS ref : PASS={graal_sum['passed']} ({graal_sum['overall_pass_rate_pct']}% overall) | DEFECT={graal_sum['real_defect']} | TIMEOUT_OR_CRASH={graal_sum['timeout_or_crash']} | neg(pass={graal_sum['neg_passed']}, fail={graal_sum['neg_failed']}) | peakMetaspace={report['graal_metaspace_peak_mb']} MB")
 
-    print("\n--- By Top-Level Directory (MagicJS vs GraalJS) ---")
-    for d in sorted(magic_sum["by_top_dir"].keys()):
-        m = magic_sum["by_top_dir"][d]
-        g = graal_sum["by_top_dir"][d]
-        mt = sum(m.values())
-        m_in = mt - m.get("UNSUPPORTED_FEATURE", 0)
-        mp = m.get("PASS", 0)
-        gp = g.get("PASS", 0)
-        in_str = f"{100.0*mp/m_in:5.1f}%" if m_in > 0 else "  N/A "
-        print(f"  {d:12s} | cases={mt:5d} | Magic: {mp:5d} ({100.0*mp/mt:5.1f}% all, {in_str} in-scope, unsup={m.get('UNSUPPORTED_FEATURE',0):4d}, defect={m.get('REAL_DEFECT',0):4d}, to/cr={m.get('TIMEOUT_OR_CRASH',0):3d}) | Graal: {gp:5d} ({100.0*gp/mt:5.1f}%)")
+    if magic_sum:
+        print("\n--- By Top-Level Directory ---")
+        for d in sorted(magic_sum["by_top_dir"].keys()):
+            m = magic_sum["by_top_dir"][d]
+            mt = sum(m.values())
+            mp = m.get("PASS", 0)
+            m_t = mt - m.get("INTENTIONALLY_UNSUPPORTED", 0)
+            t_str = f"{100.0*mp/m_t:5.1f}%" if m_t > 0 else "  N/A "
+            g_str = ""
+            if graal_sum:
+                gp = graal_sum["by_top_dir"][d].get("PASS", 0)
+                g_str = f" | Graal: {gp:5d} ({100.0*gp/mt:5.1f}%)"
+            print(f"  {d:10s} | n={mt:5d} | Magic: {mp:5d} ({100.0*mp/mt:5.1f}% all, {t_str} target, unsup={m.get('INTENTIONALLY_UNSUPPORTED',0):4d}, nyi={m.get('NOT_YET_IMPLEMENTED',0):4d}, def={m.get('REAL_DEFECT',0):4d}, to={m.get('TIMEOUT_OR_CRASH',0):2d}){g_str}")
 
-    print("\n--- By ES Version (MagicJS vs GraalJS) ---")
-    for v in sorted(magic_sum["by_es_version"].keys()):
-        m = magic_sum["by_es_version"][v]
-        g = graal_sum["by_es_version"][v]
-        mt = sum(m.values())
-        m_in = mt - m.get("UNSUPPORTED_FEATURE", 0)
-        mp = m.get("PASS", 0)
-        gp = g.get("PASS", 0)
-        in_str = f"{100.0*mp/m_in:5.1f}%" if m_in > 0 else "  N/A "
-        print(f"  {v:15s} | cases={mt:5d} | Magic: {mp:5d} ({100.0*mp/mt:5.1f}% all, {in_str} in-scope) | Graal: {gp:5d} ({100.0*gp/mt:5.1f}%)")
+        print("\n--- By ES Version (feature-mapped) ---")
+        for v in sorted(magic_sum["by_es_version"].keys()):
+            m = magic_sum["by_es_version"][v]
+            mt = sum(m.values())
+            mp = m.get("PASS", 0)
+            m_t = mt - m.get("INTENTIONALLY_UNSUPPORTED", 0)
+            t_str = f"{100.0*mp/m_t:5.1f}%" if m_t > 0 else "  N/A "
+            g_str = ""
+            if graal_sum:
+                gp = graal_sum["by_es_version"][v].get("PASS", 0)
+                g_str = f" | Graal: {gp:5d} ({100.0*gp/mt:5.1f}%)"
+            print(f"  {v:12s} | n={mt:5d} | Magic: {mp:5d} ({100.0*mp/mt:5.1f}% all, {t_str} target, unsup={m.get('INTENTIONALLY_UNSUPPORTED',0):4d}, nyi={m.get('NOT_YET_IMPLEMENTED',0):4d}, def={m.get('REAL_DEFECT',0):4d}){g_str}")
+
+    if args.regression_baseline and magic_sum:
+        base_set = set(l.strip() for l in Path(args.regression_baseline).read_text().splitlines() if l.strip())
+        cur_set = set(magic_sum["passed_keys"])
+        regressed = sorted(base_set - cur_set)
+        gained = sorted(cur_set - base_set)
+        print(f"\n=== REGRESSION GATE vs {args.regression_baseline} ===")
+        print(f"  Baseline passed: {len(base_set)} | Current passed: {len(cur_set)} | Gained: +{len(gained)} | Regressed: -{len(regressed)}")
+        if regressed:
+            print("  REGRESSED CASES (first 20):")
+            for r in regressed[:20]:
+                print("   ", r)
+            sys.exit(1)
 
 
 if __name__ == "__main__":

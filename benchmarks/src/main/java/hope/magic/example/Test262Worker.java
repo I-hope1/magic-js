@@ -1,10 +1,18 @@
 package hope.magic.example;
 
+import hope.magic.js.ast.Node;
+import hope.magic.js.compiler.JSCompiler;
+import hope.magic.js.parser.JSLexer;
+import hope.magic.js.parser.JSParser;
 import hope.magic.js.runtime.JSContext;
+import hope.magic.js.runtime.JSObject;
+import hope.magic.js.runtime.JSOps;
+import hope.magic.js.runtime.JSScript;
 import org.graalvm.polyglot.Context;
 import org.graalvm.polyglot.Engine;
 import org.graalvm.polyglot.PolyglotException;
 import org.graalvm.polyglot.Source;
+import org.graalvm.polyglot.Value;
 
 import java.lang.management.ManagementFactory;
 import java.lang.management.MemoryPoolMXBean;
@@ -17,9 +25,10 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Chunked in-process Test262 worker supporting both MagicJS and GraalJS reference runs.
- * Invoked by scripts/run_test262.py with a chunk manifest (e.g., 500 cases per JVM process)
- * to keep Metaspace bounded and enforce per-case watchdog timeouts.
+ * Chunked in-process Test262 worker with:
+ * - Strict negative phase (parse/resolution vs runtime) AND exact JS error constructor verification;
+ * - Per-case watchdog timeout that terminates the chunk JVM cleanly on hang (zero leaked threads);
+ * - Metaspace peak reporting per chunk.
  */
 public class Test262Worker {
 
@@ -31,8 +40,8 @@ public class Test262Worker {
 		final List<String> includes = new ArrayList<>();
 		final List<String> flags = new ArrayList<>();
 		final List<String> features = new ArrayList<>();
-		String negativePhase;
-		String negativeType;
+		String negativePhase; // "parse", "resolution", "runtime"
+		String negativeType;  // e.g. "SyntaxError", "TypeError", "ReferenceError", "RangeError", "Test262Error"
 	}
 
 	static Meta parseMeta(String src) {
@@ -138,56 +147,154 @@ public class Test262Worker {
 		return sb.toString();
 	}
 
-	private static boolean errorMatchesType(String msg, String expectedType) {
-		if (expectedType == null || expectedType.isEmpty()) return true;
-		if (msg == null) return false;
-		return msg.contains(expectedType);
+	/**
+	 * Extracts exact JS error constructor name from a MagicJS Throwable.
+	 * Only matches real JS Error objects (JSException wrapping a JSObject with .name) or
+	 * explicit parser/runtime Error prefixes ("SyntaxError:", "TypeError:", etc.),
+	 * never loose substring matching inside arbitrary assertion messages.
+	 */
+	private static String extractMagicErrorType(Throwable t) {
+		Throwable cur = t;
+		while (cur != null) {
+			if (cur instanceof JSOps.JSException jse) {
+				Object val = jse.value;
+				if (val instanceof JSObject obj) {
+					Object name = obj.get("name");
+					if (name instanceof String s && !s.isEmpty()) {
+						return s;
+					}
+				}
+				return "JSException(non-Error)";
+			}
+			String msg = cur.getMessage();
+			if (msg != null) {
+				for (String known : new String[]{"SyntaxError", "TypeError", "ReferenceError", "RangeError", "URIError", "EvalError", "Test262Error"}) {
+					if (msg.startsWith(known + ":") || msg.startsWith(known + " ")) {
+						return known;
+					}
+				}
+			}
+			cur = cur.getCause();
+		}
+		return t.getClass().getSimpleName();
+	}
+
+	private static String extractGraalErrorType(PolyglotException pe) {
+		if (pe.isSyntaxError()) return "SyntaxError";
+		if (pe.isGuestException()) {
+			Value guest = pe.getGuestObject();
+			if (guest != null && guest.hasMember("name")) {
+				Value n = guest.getMember("name");
+				if (n != null && n.isString()) return n.asString();
+			}
+		}
+		String msg = pe.getMessage();
+		if (msg != null) {
+			int colon = msg.indexOf(':');
+			if (colon > 0 && colon < 32) {
+				return msg.substring(0, colon).trim();
+			}
+		}
+		return "PolyglotException";
 	}
 
 	static String[] runMagicOne(Path harnessDir, Path file, Meta meta, String body, boolean strict) {
 		String program = buildProgram(harnessDir, meta, body, strict);
+		String expectedPhase = meta.negativePhase; // null, "parse", "resolution", "runtime"
+		String expectedType = meta.negativeType;
+
+		// Phase 1: Parse + Compile (strictly separated from runtime!)
+		JSScript script;
+		try {
+			var tokens = new JSLexer(program).tokenize();
+			Node.Program ast = new JSParser(tokens).parse();
+			script = JSCompiler.compile(ast, file.getFileName().toString());
+		} catch (Error err) {
+			return new String[]{"FAIL_CRASH", err.getClass().getSimpleName() + ": " + safeMsg(err.getMessage())};
+		} catch (Throwable t) {
+			String actualType = extractMagicErrorType(t);
+			if (expectedType != null) {
+				boolean phaseOk = "parse".equals(expectedPhase) || "early".equals(expectedPhase) || "resolution".equals(expectedPhase);
+				boolean typeOk = expectedType.equals(actualType);
+				if (phaseOk && typeOk) {
+					return new String[]{"PASS", ""};
+				}
+				return new String[]{"FAIL_DEFECT", "Negative mismatch at parse: expected (" + expectedPhase + "," + expectedType + ") got (parse," + actualType + "): " + safeMsg(t.getMessage())};
+			}
+			return new String[]{"FAIL_DEFECT", "Parse error (" + actualType + "): " + safeMsg(t.getMessage())};
+		}
+
+		// If parse was expected to fail, reaching runtime is a defect
+		if (expectedType != null && ("parse".equals(expectedPhase) || "early".equals(expectedPhase))) {
+			return new String[]{"FAIL_DEFECT", "Expected parse error " + expectedType + " but parse succeeded"};
+		}
+
+		// Phase 2: Runtime execution
 		try {
 			JSContext ctx = new JSContext();
-			ctx.eval(program, file.getFileName().toString());
-			if (meta.negativeType != null) {
-				return new String[]{"FAIL_DEFECT", "Expected " + meta.negativePhase + " error " + meta.negativeType + " but succeeded"};
+			script.run(ctx);
+			if (expectedType != null) {
+				return new String[]{"FAIL_DEFECT", "Expected " + expectedPhase + " error " + expectedType + " but succeeded"};
 			}
 			return new String[]{"PASS", ""};
 		} catch (Error err) {
 			return new String[]{"FAIL_CRASH", err.getClass().getSimpleName() + ": " + safeMsg(err.getMessage())};
 		} catch (Throwable t) {
-			String msg = t.getClass().getSimpleName() + ": " + safeMsg(t.getMessage());
-			if (meta.negativeType != null) {
-				if (errorMatchesType(msg, meta.negativeType)) {
+			String actualType = extractMagicErrorType(t);
+			if (expectedType != null) {
+				boolean phaseOk = "runtime".equals(expectedPhase) || "resolution".equals(expectedPhase);
+				boolean typeOk = expectedType.equals(actualType);
+				if (phaseOk && typeOk) {
 					return new String[]{"PASS", ""};
 				}
-				return new String[]{"FAIL_DEFECT", "Expected " + meta.negativeType + " got " + msg};
+				return new String[]{"FAIL_DEFECT", "Negative mismatch at runtime: expected (" + expectedPhase + "," + expectedType + ") got (runtime," + actualType + "): " + safeMsg(t.getMessage())};
 			}
-			return new String[]{"FAIL_DEFECT", msg};
+			return new String[]{"FAIL_DEFECT", actualType + ": " + safeMsg(t.getMessage())};
 		}
 	}
 
 	static String[] runGraalOne(Engine sharedEngine, Path harnessDir, Path file, Meta meta, String body, boolean strict) {
 		String program = buildProgram(harnessDir, meta, body, strict);
 		boolean isModule = meta.flags.contains("module");
+		String expectedPhase = meta.negativePhase;
+		String expectedType = meta.negativeType;
+
 		try (Context ctx = Context.newBuilder("js").engine(sharedEngine).build()) {
 			Source src = Source.newBuilder("js", program, isModule ? file.getFileName().toString().replace(".js", ".mjs") : file.getFileName().toString())
 				.cached(false)
 				.buildLiteral();
-			ctx.eval(src);
-			if (meta.negativeType != null) {
-				return new String[]{"FAIL_DEFECT", "Expected " + meta.negativePhase + " error " + meta.negativeType + " but succeeded"};
-			}
-			return new String[]{"PASS", ""};
-		} catch (PolyglotException pe) {
-			String msg = safeMsg(pe.getMessage());
-			if (meta.negativeType != null) {
-				if (errorMatchesType(msg, meta.negativeType)) {
-					return new String[]{"PASS", ""};
+			// Phase 1: parse
+			Value parsed;
+			try {
+				parsed = ctx.parse(src);
+			} catch (PolyglotException pe) {
+				String actualType = extractGraalErrorType(pe);
+				if (expectedType != null) {
+					boolean phaseOk = "parse".equals(expectedPhase) || "early".equals(expectedPhase) || "resolution".equals(expectedPhase);
+					if (phaseOk && expectedType.equals(actualType)) return new String[]{"PASS", ""};
+					return new String[]{"FAIL_DEFECT", "Negative mismatch at parse: expected (" + expectedPhase + "," + expectedType + ") got (parse," + actualType + ")"};
 				}
-				return new String[]{"FAIL_DEFECT", "Expected " + meta.negativeType + " got " + msg};
+				return new String[]{"FAIL_DEFECT", actualType + ": " + safeMsg(pe.getMessage())};
 			}
-			return new String[]{"FAIL_DEFECT", msg};
+			if (expectedType != null && ("parse".equals(expectedPhase) || "early".equals(expectedPhase))) {
+				return new String[]{"FAIL_DEFECT", "Expected parse error " + expectedType + " but parse succeeded"};
+			}
+			// Phase 2: runtime
+			try {
+				parsed.execute();
+				if (expectedType != null) {
+					return new String[]{"FAIL_DEFECT", "Expected " + expectedPhase + " error " + expectedType + " but succeeded"};
+				}
+				return new String[]{"PASS", ""};
+			} catch (PolyglotException pe) {
+				String actualType = extractGraalErrorType(pe);
+				if (expectedType != null) {
+					boolean phaseOk = "runtime".equals(expectedPhase) || "resolution".equals(expectedPhase);
+					if (phaseOk && expectedType.equals(actualType)) return new String[]{"PASS", ""};
+					return new String[]{"FAIL_DEFECT", "Negative mismatch at runtime: expected (" + expectedPhase + "," + expectedType + ") got (runtime," + actualType + ")"};
+				}
+				return new String[]{"FAIL_DEFECT", actualType + ": " + safeMsg(pe.getMessage())};
+			}
 		} catch (Error err) {
 			return new String[]{"FAIL_CRASH", err.getClass().getSimpleName() + ": " + safeMsg(err.getMessage())};
 		} catch (Throwable t) {
@@ -232,6 +339,7 @@ public class Test262Worker {
 		});
 
 		StringBuilder out = new StringBuilder(lines.size() * 120);
+		boolean timedOut = false;
 		try {
 			for (String line : lines) {
 				if (line.isBlank()) continue;
@@ -258,14 +366,8 @@ public class Test262Worker {
 				} catch (TimeoutException te) {
 					fut.cancel(true);
 					status = "FAIL_TIMEOUT";
-					msg = "Timeout > " + TIMEOUT_MS + " ms";
-					// Replace stuck worker thread so subsequent tests aren't blocked
-					exec.shutdownNow();
-					exec = Executors.newSingleThreadExecutor(r -> {
-						Thread t = new Thread(r, "t262-worker");
-						t.setDaemon(true);
-						return t;
-					});
+					msg = "Timeout > " + TIMEOUT_MS + " ms (worker JVM terminated to prevent thread leak)";
+					timedOut = true;
 				} catch (Throwable t) {
 					status = "FAIL_CRASH";
 					msg = t.getClass().getSimpleName() + ": " + safeMsg(t.getMessage());
@@ -273,9 +375,16 @@ public class Test262Worker {
 				double ms = (System.nanoTime() - t0) / 1e6;
 				out.append("{\"file\":\"").append(jsonEsc(rel))
 				   .append("\",\"strict\":").append(strict)
+				   .append(",\"neg\":").append(meta.negativeType != null)
 				   .append(",\"status\":\"").append(status)
 				   .append("\",\"ms\":").append(String.format(Locale.ROOT, "%.2f", ms))
 				   .append(",\"msg\":\"").append(jsonEsc(msg)).append("\"}\n");
+				if (timedOut) {
+					// Flush partial chunk output and terminate JVM immediately so uninterruptible infinite loops
+					// cannot leak CPU into subsequent test cases. Orchestrator resumes remaining cases in a fresh JVM.
+					Files.writeString(outFile, out.toString(), StandardCharsets.UTF_8);
+					System.exit(124);
+				}
 			}
 		} finally {
 			exec.shutdownNow();
@@ -284,7 +393,6 @@ public class Test262Worker {
 
 		Files.writeString(outFile, out.toString(), StandardCharsets.UTF_8);
 
-		// Report Metaspace usage for this chunk
 		for (MemoryPoolMXBean pool : ManagementFactory.getMemoryPoolMXBeans()) {
 			if ("Metaspace".equals(pool.getName())) {
 				var u = pool.getUsage();

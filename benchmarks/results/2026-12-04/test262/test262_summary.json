@@ -1,51 +1,57 @@
 {
-  "date": "2026-12-04",
-  "magic_js_commit": "5496f99268dca74456edc1ad9f2fe20f7721ccec",
+  "date": "2026-12-05",
+  "mode": "STRATIFIED(max_per_subdir=20)",
+  "magic_js_commit": "eb25ddee27fa2565dfa6042868cf65abef7aab34",
   "test262_commit": "b0f0d0972a66d8d35665c16edba725889faef15b",
   "max_per_subdir": 20,
   "chunk_size": 500,
   "timeout_ms": 2000,
-  "magic_metaspace_peak_mb": 62.8,
-  "graal_metaspace_peak_mb": 50.2,
+  "magic_metaspace_peak_mb": 62.9,
   "magic": {
     "engine": "magic",
     "total_cases": 3980,
     "passed": 801,
-    "unsupported_feature": 1830,
+    "intentionally_unsupported": 1348,
+    "not_yet_implemented": 480,
     "real_defect": 1347,
-    "timeout_or_crash": 2,
+    "timeout_or_crash": 4,
+    "neg_passed": 0,
+    "neg_failed": 262,
     "overall_pass_rate_pct": 20.13,
-    "in_scope_cases": 2150,
-    "in_scope_pass_rate_pct": 37.26,
+    "target_scope_cases": 2632,
+    "target_scope_pass_rate_pct": 30.43,
     "by_top_dir": {
       "annexB": {
-        "UNSUPPORTED_FEATURE": 4,
+        "INTENTIONALLY_UNSUPPORTED": 4,
         "REAL_DEFECT": 47,
         "PASS": 10
       },
       "built-ins": {
-        "UNSUPPORTED_FEATURE": 972,
-        "REAL_DEFECT": 823,
-        "PASS": 486,
+        "INTENTIONALLY_UNSUPPORTED": 547,
+        "REAL_DEFECT": 819,
+        "PASS": 492,
+        "NOT_YET_IMPLEMENTED": 423,
         "TIMEOUT_OR_CRASH": 2
       },
       "intl402": {
-        "UNSUPPORTED_FEATURE": 628,
+        "INTENTIONALLY_UNSUPPORTED": 628,
         "PASS": 4
       },
       "language": {
-        "REAL_DEFECT": 477,
-        "PASS": 286,
-        "UNSUPPORTED_FEATURE": 108
+        "REAL_DEFECT": 481,
+        "PASS": 280,
+        "NOT_YET_IMPLEMENTED": 57,
+        "INTENTIONALLY_UNSUPPORTED": 51,
+        "TIMEOUT_OR_CRASH": 2
       },
       "staging": {
-        "UNSUPPORTED_FEATURE": 118,
+        "INTENTIONALLY_UNSUPPORTED": 118,
         "PASS": 15
       }
     },
     "by_subdir": {
       "annexB/built-ins": {
-        "UNSUPPORTED_FEATURE": 4,
+        "INTENTIONALLY_UNSUPPORTED": 4,
         "REAL_DEFECT": 32,
         "PASS": 4
       },
@@ -54,81 +60,85 @@
         "PASS": 6
       },
       "built-ins/AbstractModuleSource": {
-        "UNSUPPORTED_FEATURE": 8
+        "INTENTIONALLY_UNSUPPORTED": 8
       },
       "built-ins/AggregateError": {
         "REAL_DEFECT": 36,
         "PASS": 2,
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "built-ins/Array": {
         "PASS": 28,
         "REAL_DEFECT": 11
       },
       "built-ins/ArrayBuffer": {
-        "UNSUPPORTED_FEATURE": 40
+        "NOT_YET_IMPLEMENTED": 20,
+        "INTENTIONALLY_UNSUPPORTED": 20
       },
       "built-ins/ArrayIteratorPrototype": {
         "REAL_DEFECT": 16,
-        "UNSUPPORTED_FEATURE": 12,
+        "NOT_YET_IMPLEMENTED": 12,
         "PASS": 6
       },
       "built-ins/AsyncDisposableStack": {
-        "UNSUPPORTED_FEATURE": 40
+        "INTENTIONALLY_UNSUPPORTED": 40
       },
       "built-ins/AsyncFromSyncIteratorPrototype": {
-        "UNSUPPORTED_FEATURE": 40
+        "NOT_YET_IMPLEMENTED": 40
       },
       "built-ins/AsyncFunction": {
         "PASS": 10,
         "REAL_DEFECT": 24,
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "built-ins/AsyncGeneratorFunction": {
-        "UNSUPPORTED_FEATURE": 38,
-        "REAL_DEFECT": 2
+        "NOT_YET_IMPLEMENTED": 36,
+        "REAL_DEFECT": 2,
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "built-ins/AsyncGeneratorPrototype": {
-        "UNSUPPORTED_FEATURE": 40
+        "NOT_YET_IMPLEMENTED": 40
       },
       "built-ins/AsyncIteratorPrototype": {
-        "UNSUPPORTED_FEATURE": 26
+        "INTENTIONALLY_UNSUPPORTED": 18,
+        "NOT_YET_IMPLEMENTED": 8
       },
       "built-ins/Atomics": {
-        "UNSUPPORTED_FEATURE": 40
+        "INTENTIONALLY_UNSUPPORTED": 40
       },
       "built-ins/BigInt": {
-        "UNSUPPORTED_FEATURE": 40
+        "NOT_YET_IMPLEMENTED": 40
       },
       "built-ins/Boolean": {
         "PASS": 28,
         "REAL_DEFECT": 12
       },
       "built-ins/DataView": {
-        "UNSUPPORTED_FEATURE": 40
+        "INTENTIONALLY_UNSUPPORTED": 12,
+        "NOT_YET_IMPLEMENTED": 28
       },
       "built-ins/Date": {
         "REAL_DEFECT": 16,
         "PASS": 24
       },
       "built-ins/DisposableStack": {
-        "UNSUPPORTED_FEATURE": 40
+        "INTENTIONALLY_UNSUPPORTED": 40
       },
       "built-ins/Error": {
         "REAL_DEFECT": 25,
         "PASS": 15
       },
       "built-ins/FinalizationRegistry": {
-        "UNSUPPORTED_FEATURE": 40
+        "INTENTIONALLY_UNSUPPORTED": 40
       },
       "built-ins/Function": {
         "REAL_DEFECT": 14,
         "PASS": 19,
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "built-ins/GeneratorFunction": {
         "REAL_DEFECT": 38,
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "built-ins/GeneratorPrototype": {
         "REAL_DEFECT": 40
@@ -138,15 +148,15 @@
         "REAL_DEFECT": 4
       },
       "built-ins/Iterator": {
-        "UNSUPPORTED_FEATURE": 40
+        "INTENTIONALLY_UNSUPPORTED": 40
       },
       "built-ins/JSON": {
         "PASS": 14,
         "REAL_DEFECT": 24,
-        "UNSUPPORTED_FEATURE": 2
+        "NOT_YET_IMPLEMENTED": 2
       },
       "built-ins/Map": {
-        "UNSUPPORTED_FEATURE": 33,
+        "NOT_YET_IMPLEMENTED": 33,
         "PASS": 6
       },
       "built-ins/MapIteratorPrototype": {
@@ -178,33 +188,35 @@
         "TIMEOUT_OR_CRASH": 2
       },
       "built-ins/Proxy": {
-        "UNSUPPORTED_FEATURE": 8,
-        "REAL_DEFECT": 28,
-        "PASS": 4
+        "INTENTIONALLY_UNSUPPORTED": 6,
+        "REAL_DEFECT": 26,
+        "PASS": 8
       },
       "built-ins/Reflect": {
-        "REAL_DEFECT": 40
+        "REAL_DEFECT": 38,
+        "PASS": 2
       },
       "built-ins/RegExp": {
         "REAL_DEFECT": 28,
         "PASS": 8,
-        "UNSUPPORTED_FEATURE": 4
+        "INTENTIONALLY_UNSUPPORTED": 4
       },
       "built-ins/RegExpStringIteratorPrototype": {
         "REAL_DEFECT": 34
       },
       "built-ins/Set": {
-        "UNSUPPORTED_FEATURE": 38,
+        "NOT_YET_IMPLEMENTED": 20,
+        "INTENTIONALLY_UNSUPPORTED": 18,
         "PASS": 2
       },
       "built-ins/SetIteratorPrototype": {
         "REAL_DEFECT": 22
       },
       "built-ins/ShadowRealm": {
-        "UNSUPPORTED_FEATURE": 39
+        "INTENTIONALLY_UNSUPPORTED": 39
       },
       "built-ins/SharedArrayBuffer": {
-        "UNSUPPORTED_FEATURE": 40
+        "INTENTIONALLY_UNSUPPORTED": 40
       },
       "built-ins/String": {
         "PASS": 8,
@@ -214,40 +226,43 @@
         "REAL_DEFECT": 14
       },
       "built-ins/SuppressedError": {
-        "UNSUPPORTED_FEATURE": 38,
+        "INTENTIONALLY_UNSUPPORTED": 38,
         "PASS": 2
       },
       "built-ins/Symbol": {
         "PASS": 11,
-        "UNSUPPORTED_FEATURE": 4,
+        "NOT_YET_IMPLEMENTED": 2,
+        "INTENTIONALLY_UNSUPPORTED": 2,
         "REAL_DEFECT": 24
       },
       "built-ins/Temporal": {
-        "UNSUPPORTED_FEATURE": 40
+        "INTENTIONALLY_UNSUPPORTED": 40
       },
       "built-ins/ThrowTypeError": {
-        "UNSUPPORTED_FEATURE": 2,
+        "INTENTIONALLY_UNSUPPORTED": 2,
         "REAL_DEFECT": 16,
         "PASS": 10
       },
       "built-ins/TypedArray": {
-        "UNSUPPORTED_FEATURE": 39
+        "NOT_YET_IMPLEMENTED": 33,
+        "INTENTIONALLY_UNSUPPORTED": 6
       },
       "built-ins/TypedArrayConstructors": {
-        "UNSUPPORTED_FEATURE": 39
+        "NOT_YET_IMPLEMENTED": 35,
+        "INTENTIONALLY_UNSUPPORTED": 4
       },
       "built-ins/Uint8Array": {
-        "UNSUPPORTED_FEATURE": 40
+        "INTENTIONALLY_UNSUPPORTED": 40
       },
       "built-ins/WeakMap": {
-        "UNSUPPORTED_FEATURE": 36,
+        "NOT_YET_IMPLEMENTED": 36,
         "PASS": 4
       },
       "built-ins/WeakRef": {
-        "UNSUPPORTED_FEATURE": 40
+        "INTENTIONALLY_UNSUPPORTED": 40
       },
       "built-ins/WeakSet": {
-        "UNSUPPORTED_FEATURE": 38,
+        "NOT_YET_IMPLEMENTED": 38,
         "PASS": 2
       },
       "built-ins/decodeURI": {
@@ -293,134 +308,134 @@
         "REAL_DEFECT": 5
       },
       "intl402/Array": {
-        "UNSUPPORTED_FEATURE": 4
+        "INTENTIONALLY_UNSUPPORTED": 4
       },
       "intl402/BigInt": {
-        "UNSUPPORTED_FEATURE": 22
+        "INTENTIONALLY_UNSUPPORTED": 22
       },
       "intl402/Collator": {
-        "UNSUPPORTED_FEATURE": 40
+        "INTENTIONALLY_UNSUPPORTED": 40
       },
       "intl402/Date": {
-        "UNSUPPORTED_FEATURE": 24
+        "INTENTIONALLY_UNSUPPORTED": 24
       },
       "intl402/DateTimeFormat": {
-        "UNSUPPORTED_FEATURE": 40
+        "INTENTIONALLY_UNSUPPORTED": 40
       },
       "intl402/DisplayNames": {
-        "UNSUPPORTED_FEATURE": 38,
+        "INTENTIONALLY_UNSUPPORTED": 38,
         "PASS": 2
       },
       "intl402/DurationFormat": {
-        "UNSUPPORTED_FEATURE": 38,
+        "INTENTIONALLY_UNSUPPORTED": 38,
         "PASS": 2
       },
       "intl402/FallbackSymbol": {
-        "UNSUPPORTED_FEATURE": 4
+        "INTENTIONALLY_UNSUPPORTED": 4
       },
       "intl402/Intl": {
-        "UNSUPPORTED_FEATURE": 40
+        "INTENTIONALLY_UNSUPPORTED": 40
       },
       "intl402/ListFormat": {
-        "UNSUPPORTED_FEATURE": 40
+        "INTENTIONALLY_UNSUPPORTED": 40
       },
       "intl402/Locale": {
-        "UNSUPPORTED_FEATURE": 40
+        "INTENTIONALLY_UNSUPPORTED": 40
       },
       "intl402/Number": {
-        "UNSUPPORTED_FEATURE": 14
+        "INTENTIONALLY_UNSUPPORTED": 14
       },
       "intl402/NumberFormat": {
-        "UNSUPPORTED_FEATURE": 40
+        "INTENTIONALLY_UNSUPPORTED": 40
       },
       "intl402/PluralRules": {
-        "UNSUPPORTED_FEATURE": 40
+        "INTENTIONALLY_UNSUPPORTED": 40
       },
       "intl402/RelativeTimeFormat": {
-        "UNSUPPORTED_FEATURE": 40
+        "INTENTIONALLY_UNSUPPORTED": 40
       },
       "intl402/Segmenter": {
-        "UNSUPPORTED_FEATURE": 40
+        "INTENTIONALLY_UNSUPPORTED": 40
       },
       "intl402/String": {
-        "UNSUPPORTED_FEATURE": 38
+        "INTENTIONALLY_UNSUPPORTED": 38
       },
       "intl402/Temporal": {
-        "UNSUPPORTED_FEATURE": 40
+        "INTENTIONALLY_UNSUPPORTED": 40
       },
       "intl402/TypedArray": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "intl402/constructors-string-and-single-element-array.js": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "intl402/constructors-taint-Object-prototype-2.js": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "intl402/constructors-taint-Object-prototype.js": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "intl402/default-locale-is-canonicalized.js": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "intl402/default-locale-is-supported.js": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "intl402/fallback-locales-are-supported.js": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "intl402/language-tags-canonicalized.js": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "intl402/language-tags-invalid.js": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "intl402/language-tags-valid.js": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "intl402/language-tags-with-underscore.js": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "intl402/supportedLocalesOf-consistent-with-resolvedOptions.js": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "intl402/supportedLocalesOf-default-locale-and-zxx-locale.js": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "intl402/supportedLocalesOf-duplicate-elements-removed.js": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "intl402/supportedLocalesOf-empty-and-undefined.js": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "intl402/supportedLocalesOf-locales-arg-coered-to-object.js": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "intl402/supportedLocalesOf-locales-arg-empty-array.js": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "intl402/supportedLocalesOf-returned-array-elements-are-not-frozen.js": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "intl402/supportedLocalesOf-taint-Array-2.js": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "intl402/supportedLocalesOf-taint-Array.js": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "intl402/supportedLocalesOf-test-option-localeMatcher.js": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "intl402/supportedLocalesOf-throws-if-element-not-string-or-object.js": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "intl402/supportedLocalesOf-unicode-extensions-ignored.js": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "language/arguments-object": {
         "REAL_DEFECT": 19,
         "PASS": 7,
-        "UNSUPPORTED_FEATURE": 8
+        "NOT_YET_IMPLEMENTED": 8
       },
       "language/asi": {
         "REAL_DEFECT": 22,
@@ -429,12 +444,12 @@
       "language/block-scope": {
         "PASS": 10,
         "REAL_DEFECT": 20,
-        "UNSUPPORTED_FEATURE": 10
+        "NOT_YET_IMPLEMENTED": 10
       },
       "language/comments": {
         "PASS": 16,
         "REAL_DEFECT": 4,
-        "UNSUPPORTED_FEATURE": 12
+        "INTENTIONALLY_UNSUPPORTED": 12
       },
       "language/computed-property-names": {
         "REAL_DEFECT": 30,
@@ -443,7 +458,7 @@
       "language/destructuring": {
         "REAL_DEFECT": 9,
         "PASS": 26,
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "language/directive-prologue": {
         "PASS": 9,
@@ -454,11 +469,13 @@
         "PASS": 4
       },
       "language/export": {
-        "UNSUPPORTED_FEATURE": 3
+        "NOT_YET_IMPLEMENTED": 3
       },
       "language/expressions": {
-        "REAL_DEFECT": 25,
-        "UNSUPPORTED_FEATURE": 12,
+        "REAL_DEFECT": 23,
+        "TIMEOUT_OR_CRASH": 2,
+        "NOT_YET_IMPLEMENTED": 8,
+        "INTENTIONALLY_UNSUPPORTED": 4,
         "PASS": 2
       },
       "language/function-code": {
@@ -482,30 +499,33 @@
         "PASS": 2
       },
       "language/import": {
-        "UNSUPPORTED_FEATURE": 21
+        "NOT_YET_IMPLEMENTED": 1,
+        "INTENTIONALLY_UNSUPPORTED": 20
       },
       "language/keywords": {
         "REAL_DEFECT": 40
       },
       "language/line-terminators": {
-        "REAL_DEFECT": 30,
-        "PASS": 10
+        "REAL_DEFECT": 36,
+        "PASS": 4
       },
       "language/literals": {
-        "UNSUPPORTED_FEATURE": 12,
+        "NOT_YET_IMPLEMENTED": 6,
         "PASS": 10,
-        "REAL_DEFECT": 17
+        "REAL_DEFECT": 17,
+        "INTENTIONALLY_UNSUPPORTED": 6
       },
       "language/module-code": {
-        "UNSUPPORTED_FEATURE": 11,
-        "PASS": 9
+        "NOT_YET_IMPLEMENTED": 10,
+        "PASS": 9,
+        "INTENTIONALLY_UNSUPPORTED": 1
       },
       "language/punctuators": {
         "PASS": 2,
         "REAL_DEFECT": 20
       },
       "language/reserved-words": {
-        "UNSUPPORTED_FEATURE": 1,
+        "NOT_YET_IMPLEMENTED": 1,
         "REAL_DEFECT": 20,
         "PASS": 18
       },
@@ -521,103 +541,117 @@
       },
       "language/statements": {
         "REAL_DEFECT": 24,
-        "UNSUPPORTED_FEATURE": 14,
+        "INTENTIONALLY_UNSUPPORTED": 4,
+        "NOT_YET_IMPLEMENTED": 10,
         "PASS": 2
       },
       "language/types": {
         "PASS": 29,
         "REAL_DEFECT": 6,
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "language/white-space": {
         "PASS": 26,
         "REAL_DEFECT": 14
       },
       "staging/Temporal": {
-        "UNSUPPORTED_FEATURE": 4
+        "INTENTIONALLY_UNSUPPORTED": 4
       },
       "staging/Uint8Array": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "staging/built-ins": {
-        "UNSUPPORTED_FEATURE": 16
+        "INTENTIONALLY_UNSUPPORTED": 16
       },
       "staging/decorators": {
-        "UNSUPPORTED_FEATURE": 14
+        "INTENTIONALLY_UNSUPPORTED": 14
       },
       "staging/explicit-resource-management": {
         "PASS": 9,
-        "UNSUPPORTED_FEATURE": 30
+        "INTENTIONALLY_UNSUPPORTED": 30
       },
       "staging/set-is-subset-of-empty-index.js": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "staging/set-is-subset-on-set-like.js": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "staging/set-is-subset-table-receiver-cleared.js": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "staging/set-is-subset-table-transition.js": {
-        "UNSUPPORTED_FEATURE": 2
+        "INTENTIONALLY_UNSUPPORTED": 2
       },
       "staging/set-methods": {
-        "UNSUPPORTED_FEATURE": 6
+        "INTENTIONALLY_UNSUPPORTED": 6
       },
       "staging/sm": {
-        "UNSUPPORTED_FEATURE": 33,
+        "INTENTIONALLY_UNSUPPORTED": 33,
         "PASS": 6
       },
       "staging/source-phase-imports": {
-        "UNSUPPORTED_FEATURE": 4
+        "INTENTIONALLY_UNSUPPORTED": 4
       },
       "staging/top-level-await": {
-        "UNSUPPORTED_FEATURE": 1
+        "INTENTIONALLY_UNSUPPORTED": 1
       }
     },
     "by_es_version": {
       "AnnexB": {
-        "UNSUPPORTED_FEATURE": 4,
-        "REAL_DEFECT": 23,
-        "PASS": 8
+        "INTENTIONALLY_UNSUPPORTED": 4,
+        "REAL_DEFECT": 47,
+        "PASS": 10
       },
       "ES2016+": {
-        "UNSUPPORTED_FEATURE": 1070,
-        "REAL_DEFECT": 360,
-        "PASS": 146
+        "PASS": 239,
+        "REAL_DEFECT": 355,
+        "NOT_YET_IMPLEMENTED": 95,
+        "TIMEOUT_OR_CRASH": 4
       },
-      "ES2016+/Modern": {
-        "PASS": 245,
-        "REAL_DEFECT": 357,
-        "UNSUPPORTED_FEATURE": 120,
-        "TIMEOUT_OR_CRASH": 2
+      "ES2016-2020": {
+        "NOT_YET_IMPLEMENTED": 216,
+        "REAL_DEFECT": 37,
+        "PASS": 7
+      },
+      "ES2021+": {
+        "INTENTIONALLY_UNSUPPORTED": 598,
+        "REAL_DEFECT": 170,
+        "PASS": 48,
+        "NOT_YET_IMPLEMENTED": 69
       },
       "ES5": {
-        "PASS": 318,
-        "REAL_DEFECT": 260,
-        "UNSUPPORTED_FEATURE": 134
+        "PASS": 308,
+        "REAL_DEFECT": 266
       },
       "ES6": {
-        "REAL_DEFECT": 347,
-        "PASS": 80,
-        "UNSUPPORTED_FEATURE": 8
+        "REAL_DEFECT": 472,
+        "NOT_YET_IMPLEMENTED": 100,
+        "PASS": 170
       },
       "Intl402": {
-        "UNSUPPORTED_FEATURE": 494,
+        "INTENTIONALLY_UNSUPPORTED": 628,
         "PASS": 4
+      },
+      "Staging": {
+        "INTENTIONALLY_UNSUPPORTED": 118,
+        "PASS": 15
       }
     }
   },
+  "graal_metaspace_peak_mb": 50.3,
   "graal": {
     "engine": "graal",
     "total_cases": 3980,
     "passed": 3063,
-    "unsupported_feature": 0,
+    "intentionally_unsupported": 0,
+    "not_yet_implemented": 0,
     "real_defect": 917,
     "timeout_or_crash": 0,
+    "neg_passed": 254,
+    "neg_failed": 8,
     "overall_pass_rate_pct": 76.96,
-    "in_scope_cases": 3980,
-    "in_scope_pass_rate_pct": 76.96,
+    "target_scope_cases": 3980,
+    "target_scope_pass_rate_pct": 76.96,
     "by_top_dir": {
       "annexB": {
         "REAL_DEFECT": 5,
@@ -1142,26 +1176,34 @@
     "by_es_version": {
       "AnnexB": {
         "REAL_DEFECT": 5,
-        "PASS": 30
+        "PASS": 56
       },
       "ES2016+": {
-        "REAL_DEFECT": 725,
-        "PASS": 851
+        "PASS": 680,
+        "REAL_DEFECT": 13
       },
-      "ES2016+/Modern": {
-        "PASS": 707,
-        "REAL_DEFECT": 17
+      "ES2016-2020": {
+        "REAL_DEFECT": 107,
+        "PASS": 153
+      },
+      "ES2021+": {
+        "REAL_DEFECT": 529,
+        "PASS": 356
       },
       "ES5": {
-        "PASS": 712
+        "PASS": 574
       },
       "ES6": {
-        "PASS": 417,
-        "REAL_DEFECT": 18
+        "PASS": 717,
+        "REAL_DEFECT": 25
       },
       "Intl402": {
-        "PASS": 346,
+        "PASS": 480,
         "REAL_DEFECT": 152
+      },
+      "Staging": {
+        "REAL_DEFECT": 86,
+        "PASS": 47
       }
     }
   }

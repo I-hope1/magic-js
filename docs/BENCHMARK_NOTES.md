@@ -28,7 +28,7 @@
 - **Java Lambda + JS→Java Callback (`i03`)**: MagicJS Graal `4.34 ± 0.07 us/op` (`760 B/op`) / C2 `7.59 ± 0.65 us/op` (`12.9 KB/op`) vs GraalJS `82.34 ± 10.23 us/op` (`368.9 KB/op`) — **19.0× faster on Graal JIT**, **10.8× on C2**.
 
 ### 2. Cold Start: Worst-Case Fresh `Engine` vs Shared-`Engine` Multi-Tenant
-- **Worst-case (includes fresh GraalJS `Engine` init, e.g. CLI / one-shot JVM)**:
+- **Worst-case (includes fresh GraalJS `Engine` init, e.g. CLI / one-shot JVM; caveat: GraalJS initializes the full ECMAScript built-in surface including `Intl`, `Temporal`, `Map`/`Set`, `TypedArray`, whereas MagicJS initializes a much smaller subset, so startup costs are not strictly apples-to-apples; steady-state numbers must also be re-checked as missing `TypeError`/spec checks are added)**:
   - JMH `SingleShot` (`-f 5`, includes `Engine` init): MagicJS **2.3–5.7× faster** (`188–660 ms` vs GraalJS `1011–1504 ms`).
   - Whole-process wall-clock median (`n=10`, `i01`, includes `Engine` init): MagicJS `369.6 ms` vs GraalJS `1295.0 ms` (**3.50× faster**).
   - Adaptive `fanout` MXBean cost (interleaved 2×2, `n=20`, `benchmarks/results/2026-12-04/cold_2x2_interleaved.txt`): **+8.6 ms** one-time on JVMCI JDKs (`285.5` vs `276.9 ms`); **0 ms** on non-JVMCI JDKs (`jdk.internal.vm.ci.enabled` fast-path) or when `-Dmagic.js.nested.fanout.limit` is explicitly set.
@@ -52,22 +52,24 @@ Warm-JVM breakdown (`n=20`, median total `82.52 ms`):
 - **Octane DeltaBlue (`r10`, `-wi 10`)**: MagicJS Graal (`fanout=0`) `488.9 ± 18.5 us/op` / C2 (`fanout=6`) `732.9 ± 19.6 us/op` vs GraalJS `176.5 ± 14.6 us/op` (~2.77× slower on Graal JIT).
 
 ### 5. Semantic Coverage (TC39 Test262, `benchmarks/results/2026-12-04/test262/`)
-- **Snapshot**: `tc39/test262@b0f0d0972a66d8d35665c16edba725889faef15b` (2026-12-04), `magic-js@5496f99`, 3,980 expanded cases (strict + non-strict dual execution, deterministic uniform stratified sample of up to 20 files/subdir across `language`, `built-ins`, `annexB`, `intl402`, `staging`; JVM restarted every 500 cases, peak Metaspace `62.8 MB` MagicJS / `50.2 MB` GraalJS, watchdog `2,000 ms`).
-- **Explicitly Out-of-Scope Built-ins / Features** (`UNSUPPORTED_FEATURE`, 1,830 / 3,980 = 46.0%): `Intl` (`intl402`), `Temporal`, `Atomics`, `SharedArrayBuffer`, `BigInt`, `ArrayBuffer`/`DataView`/`TypedArray`, `Map`/`Set`/`WeakMap`/`WeakSet`, `WeakRef`/`FinalizationRegistry`, `ShadowRealm`, `staging`, `module`, plus post-ES2020 proposals (`decorators`, `explicit-resource-management`, `iterator-helpers`, `set-methods`, etc.).
-- **Overall & In-Scope Pass Rates (MagicJS vs GraalJS 23.1.13 Reference)**:
-  - **MagicJS**: **`801 / 3,980` (20.13% overall)** | **`801 / 2,150` (37.26% in-scope)** — `UNSUPPORTED_FEATURE=1,830`, `REAL_DEFECT=1,347`, `TIMEOUT_OR_CRASH=2` (`Promise/race/resolve-throws-iterator-return-null-or-undefined.js` strict + non-strict).
-  - **GraalJS 23.1.13 ref**: **`3,063 / 3,980` (76.96% overall)**, `0` timeouts/crashes (validates runner: **100.0% ES5** `[712/712]`, **95.9% ES6** `[417/435]`, **90.1% `language/`**).
-- **By Directory (MagicJS in-scope / all vs GraalJS)**:
-  - `language/`: MagicJS **37.5%** in-scope (32.8% all, `286/763`) vs GraalJS **90.1%** (`785/871`)
-  - `built-ins/`: MagicJS **37.1%** in-scope (21.3% all, `486/1,311`) vs GraalJS **74.2%** (`1,695/2,283`)
-  - `annexB/`: MagicJS **17.5%** in-scope (16.4% all, `10/57`) vs GraalJS **91.8%** (`56/61`)
-  - `intl402/`: out-of-scope (`unsup=628/632`) vs GraalJS **75.9%**
-  - `staging/`: out-of-scope (`unsup=118/133`) vs GraalJS **35.3%**
-- **By ES Version (MagicJS in-scope vs GraalJS)**:
-  - **ES5**: MagicJS **55.0%** (`318/578` in-scope; 44.7% all) vs GraalJS **100.0%** (`712/712`)
-  - **ES6**: MagicJS **18.7%** (`80/428` in-scope) vs GraalJS **95.9%** (`417/435`)
-  - **ES2016+**: MagicJS **28.9%** in-scope vs GraalJS **54.0%**
-- **Primary In-Scope Defect Clusters**: `GeneratorFunction`/`GeneratorPrototype` (0%), `Reflect` (0%), `language/rest-parameters` (0%), `language/keywords` (0%), `null`/`undefined` method invocation throwing Java `NullPointerException` instead of JS `TypeError` (85 cases), missing early `SyntaxError` checks (53 cases), and missing own `name`/`length` property descriptors. **Implication**: MagicJS's speed advantages apply to a **restricted ES5/ES6 subset**, not full ECMAScript conformance.
+- **Snapshot & Methodology**: `tc39/test262@b0f0d0972a66d8d35665c16edba725889faef15b` (2026-12-04), **stratified sample** of **3,980** expanded cases (strict + non-strict dual execution, up to 20 files/subdir across `language`, `built-ins`, `annexB`, `intl402`, `staging`; note: stratified sampling weights small subdirectories more heavily than a full 53,828-file run — report as **stratified sample pass rate**, not full-suite pass rate). JVM restarted every 500 cases and terminated immediately on timeout (`exit 124`) to prevent thread leaks; peak Metaspace `62.9 MB` (MagicJS) / `50.3 MB` (GraalJS).
+- **Upfront 4-Way Failure Classification** (declared *before* running, not post-hoc `typeof === 'undefined'`):
+  - **`INTENTIONALLY_UNSUPPORTED`**: `Intl` (`intl402`), `Temporal`, `Atomics`, `SharedArrayBuffer`, `ShadowRealm`, `WeakRef`, `FinalizationRegistry`, `staging`, `cross-realm`, `IsHTMLDDA`, `CanBlock`, `tail-call-optimization`, post-ES2020 stage proposals (`decorators`, `explicit-resource-management`, `iterator-helpers`, `set-methods`, etc.).
+  - **`NOT_YET_IMPLEMENTED`** *(kept inside target-scope denominator — real scripts rely on these)*: `Map`, `Set`, `WeakMap`, `WeakSet`, `BigInt`, `ArrayBuffer`, `DataView`, `TypedArray`, `module`, `async-generators`, `async-iteration`.
+  - **`REAL_DEFECT`**: in-scope language / built-in failures.
+  - **`TIMEOUT_OR_CRASH`**: watchdog timeout (>2,000 ms) or JVM `Error` (`VerifyError`, etc.).
+- **Strict Negative-Test Audit**: Enforcing separate parse vs runtime phase checking and exact JS error constructor matching caught 6 false-positive passes in `language/` from the initial loose check. Under strict checking, MagicJS currently passes **`0 / 262`** negative tests (vs GraalJS **`254 / 262`**), largely because MagicJS's parser throws plain `RuntimeException` rather than `SyntaxError`.
+- **Stratified Sample Pass Rates (MagicJS vs GraalJS 23.1.13 Reference)**:
+  - **MagicJS (before NPE→TypeError fix, `eb25dde`)**: **`801 / 3,980` (20.13% overall | 30.43% target-scope `[801/2,632]`)** — `INTENTIONALLY_UNSUPPORTED=1,348`, `NOT_YET_IMPLEMENTED=480`, `REAL_DEFECT=1,347`, `TIMEOUT_OR_CRASH=4`.
+  - **MagicJS (after slow-path NPE→TypeError fix)**: **`867 / 3,980` (21.78% overall | 32.72% target-scope `[867/2,650]`, +66 PASS, 0 regressions)** — `INTENTIONALLY_UNSUPPORTED=1,330`, `NOT_YET_IMPLEMENTED=440`, `REAL_DEFECT=1,339`, `TIMEOUT_OR_CRASH=4` (2 `Promise.race` infinite-iterator timeouts where `Promise.race.call(BadPromise, ...)` ignores species/receiver `resolve()`, plus 2 `VerifyError: Operand stack underflow` in `JSCompiler`).
+  - **GraalJS 23.1.13 ref**: **`3,063 / 3,980` (76.96% overall)**, `0` timeouts/crashes — **100.0% ES5** (`574/574`), **96.6% ES6** (`717/742`), **90.1% `language/`** (`785/871`).
+- **By ES Version (feature-mapped, post-fix MagicJS vs GraalJS)**:
+  - **ES5** (`n=574`, `unsup=0, nyi=0`): MagicJS **53.7%** (`308/574`) vs GraalJS **100.0%** (`574/574`)
+  - **ES6** (`n=742`, `unsup=0, nyi=92`): MagicJS **24.3%** (`180/742`) vs GraalJS **96.6%** (`717/742`)
+  - **ES2016–2020** (`n=260`, `nyi=216`): MagicJS **2.7%** (`7/260`) vs GraalJS **58.8%** (`153/260`)
+  - **ES2021+** (`n=885`, `unsup=592, nyi=69`): MagicJS **6.3% all / 19.1% target** vs GraalJS **40.2%**
+- **Accurate Scope Summary**: MagicJS currently implements **partial ES5 plus a small subset of ES6** (stratified sample: ES5 53.7%, ES6 24.3%; overall 21.8%, target-scope 32.7%). Performance comparisons against GraalJS must be read within this narrowed feature surface.
+- **CI Regression Gate**: `benchmarks/results/2026-12-04/test262/magic_passed.txt` records all passing cases; run `scripts/run_test262.py --regression-baseline benchmarks/results/2026-12-04/test262/magic_passed.txt` to enforce zero regressions.
 
 ## Verified Dead-Ends & Retractions
 1. **C2 inline-budget exhaustion hypothesis (Falsified + Retraction)**:
