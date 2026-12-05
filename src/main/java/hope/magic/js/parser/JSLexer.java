@@ -2,6 +2,8 @@ package hope.magic.js.parser;
 
 import hope.magic.js.ast.Token;
 import hope.magic.js.ast.TokenType;
+import hope.magic.js.runtime.JSContext;
+import hope.magic.js.runtime.JSOps;
 import hope.magic.js.runtime.SymbolTable;
 
 import java.util.ArrayList;
@@ -214,7 +216,7 @@ public class JSLexer {
 						column--;
 						tokens.add(scanIdentifierOrKeyword(startLine, startCol));
 					} else {
-						throw new RuntimeException("Unexpected character '" + c + "' at line " + startLine + ":" + startCol);
+						throw syntaxError("Unexpected character '" + c + "' at line " + startLine + ":" + startCol);
 					}
 					break;
 			}
@@ -283,7 +285,7 @@ public class JSLexer {
 				sb.append(c);
 			}
 		}
-		throw new RuntimeException("Unterminated string starting at line " + startLine + ":" + startCol);
+		throw syntaxError("Unterminated string starting at line " + startLine + ":" + startCol);
 	}
 
 	private Token scanTemplateString(int startLine, int startCol) {
@@ -344,7 +346,7 @@ public class JSLexer {
 				sb.append(c);
 			}
 		}
-		throw new RuntimeException("Unterminated template string starting at line " + startLine + ":" + startCol);
+		throw syntaxError("Unterminated template string starting at line " + startLine + ":" + startCol);
 	}
 
 	private Token scanNumber(int startLine, int startCol) {
@@ -542,7 +544,11 @@ public class JSLexer {
 				pattern.append(c);
 			}
 		}
-		throw new RuntimeException("Unterminated regular expression literal at line " + startLine + ":" + startCol);
+		throw syntaxError("Unterminated regular expression literal at line " + startLine + ":" + startCol);
+	}
+
+	private static JSOps.JSException syntaxError(String message) {
+		return JSContext.makeSyntaxError(message);
 	}
 
 	private boolean isAtEnd() {

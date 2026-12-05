@@ -3,6 +3,8 @@ package hope.magic.js.parser;
 import hope.magic.js.ast.Node;
 import hope.magic.js.ast.Token;
 import hope.magic.js.ast.TokenType;
+import hope.magic.js.runtime.JSContext;
+import hope.magic.js.runtime.JSOps;
 import hope.magic.js.runtime.JSUndefined;
 
 import java.util.ArrayList;
@@ -242,7 +244,7 @@ public class JSParser {
 		if (match(TokenType.STAR)) {
 			Token asToken = consume(TokenType.IDENTIFIER, "Expected 'as' after '*'");
 			if (!"as".equals(asToken.text)) {
-				throw new RuntimeException("Expected 'as' after '*' at line " + asToken.line + ":" + asToken.column);
+				throw syntaxError("Expected 'as' after '*' at line " + asToken.line + ":" + asToken.column);
 			}
 			Token nsToken = consume(TokenType.IDENTIFIER, "Expected namespace identifier");
 			namespaceBinding = nsToken.text;
@@ -267,7 +269,7 @@ public class JSParser {
 
 		Token fromToken = consume(TokenType.IDENTIFIER, "Expected 'from' in import statement");
 		if (!"from".equals(fromToken.text)) {
-			throw new RuntimeException("Expected 'from' at line " + fromToken.line + ":" + fromToken.column);
+			throw syntaxError("Expected 'from' at line " + fromToken.line + ":" + fromToken.column);
 		}
 		Token specToken = consume(TokenType.STRING, "Expected module specifier string");
 		String moduleSpecifier = (String) specToken.value;
@@ -310,7 +312,7 @@ public class JSParser {
 			}
 			Token fromToken = consume(TokenType.IDENTIFIER, "Expected 'from' after export *");
 			if (!"from".equals(fromToken.text)) {
-				throw new RuntimeException("Expected 'from' at line " + fromToken.line + ":" + fromToken.column);
+				throw syntaxError("Expected 'from' at line " + fromToken.line + ":" + fromToken.column);
 			}
 			Token specToken = consume(TokenType.STRING, "Expected module specifier string");
 			match(TokenType.SEMICOLON);
@@ -367,7 +369,7 @@ public class JSParser {
 			return new Node.ExportDecl(false, classDecl, null, null, false, null, exportToken.line, exportToken.column);
 		}
 
-		throw new RuntimeException("Unexpected token '" + next.text + "' after 'export' at line " + next.line + ":" + next.column);
+		throw syntaxError("Unexpected token '" + next.text + "' after 'export' at line " + next.line + ":" + next.column);
 	}
 
 	private Node.ClassDecl parseClassDecl(Token classToken) {
@@ -422,13 +424,13 @@ public class JSParser {
 			consume(TokenType.RPAREN, "Expected ')' after parameters");
 
 			if (kind == Node.PropertyKind.GETTER && !paramRes.params.isEmpty()) {
-				throw new RuntimeException("SyntaxError: Getter must not have any formal parameters");
+				throw syntaxError("SyntaxError: Getter must not have any formal parameters");
 			}
 			if (kind == Node.PropertyKind.SETTER && paramRes.params.size() != 1) {
-				throw new RuntimeException("SyntaxError: Setter must have exactly one formal parameter");
+				throw syntaxError("SyntaxError: Setter must have exactly one formal parameter");
 			}
 			if ("constructor".equals(methodName) && isAsync) {
-				throw new RuntimeException("SyntaxError: Class constructor may not be an async method");
+				throw syntaxError("SyntaxError: Class constructor may not be an async method");
 			}
 
 			Node.BlockStmt rawBody = parseBlockStatement();
@@ -638,7 +640,7 @@ public class JSParser {
 				}
 				cases.add(new Node.CaseClause(null, stmts, defaultToken.line, defaultToken.column));
 			} else {
-				throw new RuntimeException("Expected 'case' or 'default' in switch at line " + peek().line + ":" + peek().column);
+				throw syntaxError("Expected 'case' or 'default' in switch at line " + peek().line + ":" + peek().column);
 			}
 		}
 		consume(TokenType.RBRACE, "Expected '}' after switch cases");
@@ -689,6 +691,9 @@ public class JSParser {
 				if (left instanceof Node.ObjectLiteralExpr objLit) {
 					return desugarObjectDestructuringAssignment(objLit, right, op.line, op.column);
 				}
+			}
+			if (!isValidAssignmentTarget(left)) {
+				throw syntaxError("Invalid left-hand side in assignment at line " + op.line + ":" + op.column);
 			}
 			return new Node.AssignExpr(left, op.type, right, op.line, op.column);
 		}
@@ -812,6 +817,9 @@ public class JSParser {
 		if (match(TokenType.NOT, TokenType.BIT_NOT, TokenType.MINUS, TokenType.PLUS, TokenType.PLUS_PLUS, TokenType.MINUS_MINUS)) {
 			Token op = previous();
 			Node right = parseUnary();
+			if ((op.type == TokenType.PLUS_PLUS || op.type == TokenType.MINUS_MINUS) && !isValidAssignmentTarget(right)) {
+				throw syntaxError("Invalid left-hand side expression in prefix operation at line " + op.line + ":" + op.column);
+			}
 			return new Node.UnaryExpr(op.type, right, true, op.line, op.column);
 		}
 		if (match(TokenType.TYPEOF)) {
@@ -864,6 +872,9 @@ public class JSParser {
 				expr = new Node.CallExpr(expr, args, rparen.line, rparen.column);
 			} else if (match(TokenType.PLUS_PLUS, TokenType.MINUS_MINUS)) {
 				Token op = previous();
+				if (!isValidAssignmentTarget(expr)) {
+					throw syntaxError("Invalid left-hand side expression in postfix operation at line " + op.line + ":" + op.column);
+				}
 				expr = new Node.UnaryExpr(op.type, expr, false, op.line, op.column);
 			} else {
 				break;
@@ -949,7 +960,7 @@ public class JSParser {
 				consume(TokenType.RPAREN, "Expected ')' after import(...)");
 				return new Node.DynamicImportExpr(specifier, importToken.line, importToken.column);
 			}
-			throw new RuntimeException("Unexpected 'import' keyword in expression at line " + importToken.line + ":" + importToken.column);
+			throw syntaxError("Unexpected 'import' keyword in expression at line " + importToken.line + ":" + importToken.column);
 		}
 		if (match(TokenType.CLASS)) {
 			return parseClassDecl(previous());
@@ -1112,10 +1123,10 @@ public class JSParser {
 						ParamParseResult paramRes = parseFunctionParams(nameToken);
 						consume(TokenType.RPAREN, "Expected ')' after parameters");
 						if (kind == Node.PropertyKind.GETTER && !paramRes.params.isEmpty()) {
-							throw new RuntimeException("SyntaxError: Getter must not have any formal parameters");
+							throw syntaxError("SyntaxError: Getter must not have any formal parameters");
 						}
 						if (kind == Node.PropertyKind.SETTER && paramRes.params.size() != 1) {
-							throw new RuntimeException("SyntaxError: Setter must have exactly one formal parameter");
+							throw syntaxError("SyntaxError: Setter must have exactly one formal parameter");
 						}
 						Node.BlockStmt rawBody = parseBlockStatement();
 						List<Node> allStmts = new ArrayList<>(paramRes.unpackStmts);
@@ -1144,7 +1155,7 @@ public class JSParser {
 							Node.BlockStmt body = new Node.BlockStmt(allStmts, rawBody.line, rawBody.column);
 							val = new Node.FunctionExpr(null, paramRes.params, body, lbracket.line, lbracket.column);
 						} else {
-							throw new RuntimeException("Expected ':' or '(' after computed property key at line " + lbracket.line + ":" + lbracket.column);
+							throw syntaxError("Expected ':' or '(' after computed property key at line " + lbracket.line + ":" + lbracket.column);
 						}
 						entries.add(new Node.ObjectLiteralExpr.Entry(keyExpr, val, Node.PropertyKind.NORMAL));
 					} else {
@@ -1218,7 +1229,7 @@ public class JSParser {
 			return expr;
 		}
 
-		throw new RuntimeException("Unexpected token " + t + " at line " + t.line + ":" + t.column);
+		throw syntaxError("Unexpected token " + t + " at line " + t.line + ":" + t.column);
 	}
 	//endregion
 
@@ -1319,7 +1330,7 @@ public class JSParser {
 						targetName = alias.text;
 					}
 				} else if (keyExpr != null || targetName == null) {
-					throw new RuntimeException("Expected ':' after non-identifier property in destructuring pattern");
+					throw syntaxError("Expected ':' after non-identifier property in destructuring pattern");
 				}
 
 				Node defaultValue = null;
@@ -1672,7 +1683,7 @@ public class JSParser {
 	private Token consume(TokenType type, String message) {
 		if (check(type)) return advance();
 		Token t = peek();
-		throw new RuntimeException(message + " (found '" + t.text + "' at line " + t.line + ":" + t.column + ")");
+		throw syntaxError(message + " (found '" + t.text + "' at line " + t.line + ":" + t.column + ")");
 	}
 
 	private Token consumePropertyName(String message) {
@@ -1680,7 +1691,7 @@ public class JSParser {
 		if (t.type == TokenType.IDENTIFIER || t.type == TokenType.STRING || t.type == TokenType.NUMBER || t.type.ordinal() <= TokenType.UNDEFINED.ordinal()) {
 			return advance();
 		}
-		throw new RuntimeException(message + " (found '" + t.text + "' at line " + t.line + ":" + t.column + ")");
+		throw syntaxError(message + " (found '" + t.text + "' at line " + t.line + ":" + t.column + ")");
 	}
 
 	private Token peek() {
@@ -1700,4 +1711,14 @@ public class JSParser {
 		return peek().type == TokenType.EOF;
 	}
 	//endregion
+
+	private static JSOps.JSException syntaxError(String message) {
+		return JSContext.makeSyntaxError(message);
+	}
+
+	private static boolean isValidAssignmentTarget(Node target) {
+		return target instanceof Node.IdentifierExpr
+			|| target instanceof Node.MemberAccessExpr
+			|| target instanceof Node.IndexAccessExpr;
+	}
 }

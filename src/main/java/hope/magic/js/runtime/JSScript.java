@@ -5,11 +5,19 @@ public abstract class JSScript {
 	public final Object run(JSContext cx) throws Throwable {
 		JSContext prev = JSContext.CURRENT.get();
 		if (prev == cx) {
+			try {
 			return runImpl(cx);
+		} catch (LinkageError err) {
+			throw JSContext.makeError("Internal bytecode verification failed: " + err.getClass().getSimpleName() + ": " + err.getMessage());
+		}
 		}
 		JSContext.CURRENT.set(cx);
 		try {
+			try {
 			return runImpl(cx);
+		} catch (LinkageError err) {
+			throw JSContext.makeError("Internal bytecode verification failed: " + err.getClass().getSimpleName() + ": " + err.getMessage());
+		}
 		} finally {
 			if (prev != null) {
 				JSContext.CURRENT.set(prev);

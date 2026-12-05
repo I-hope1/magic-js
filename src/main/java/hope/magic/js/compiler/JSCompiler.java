@@ -102,11 +102,15 @@ public class JSCompiler {
 			super(parent);
 		}
 		public Class<?> defineScriptClass(String name, byte[] bytes) {
-			Class<?> clazz = Magic.defineClass(this, bytes);
-			if (name != null) {
-				definedClasses.put(name.replace('/', '.'), clazz);
+			try {
+				Class<?> clazz = Magic.defineClass(this, bytes);
+				if (name != null) {
+					definedClasses.put(name.replace('/', '.'), clazz);
+				}
+				return clazz;
+			} catch (LinkageError err) {
+				throw JSContext.makeError("Internal bytecode verification failed for " + name + ": " + err.getClass().getSimpleName() + ": " + err.getMessage());
 			}
-			return clazz;
 		}
 
 		@Override
