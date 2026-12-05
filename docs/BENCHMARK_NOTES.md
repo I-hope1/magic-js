@@ -57,23 +57,22 @@ Warm-JVM breakdown (`n=20`, median total `82.52 ms`):
   - **`INTENTIONALLY_UNSUPPORTED`** (`26,546` static cases): `Intl` (`intl402`), `Temporal`, `Atomics`, `SharedArrayBuffer`, `ShadowRealm`, `WeakRef`, `FinalizationRegistry`, `staging`, `cross-realm`, `IsHTMLDDA`, `CanBlock`, `tail-call-optimization`, post-ES2020 stage proposals. *(Validated by GraalJS 23.1.13 itself failing 78.9% [20,935/26,546] of these; GraalJS passes 5,611 of them, led by `intl402` [1,942], `staging` [1,539], `Atomics`/`SharedArrayBuffer` [706]).*
   - **`NOT_YET_IMPLEMENTED`** *(kept inside immutable target-scope denominator)*: `Map`, `Set`, `WeakMap`, `WeakSet`, `BigInt`, `ArrayBuffer`, `DataView`, `TypedArray`, `module`, `async-generators`, `async-iteration`.
   - **`REAL_DEFECT`** and **`TIMEOUT_OR_CRASH`** (timeouts tracked separately in `magic_timeouts.txt` so boundary timeout flips are distinguished from hard regressions).
-- **FULL 103,180-Case Dual-Engine Baseline (`magic-js@251b95d` vs GraalJS 23.1.13)**:
-  - **MagicJS**: **`20,951 / 103,180` (`20.31%` overall)** | immutable target-scope **`19,926 / 76,634` (`26.00%`)** — `INTENTIONALLY_UNSUPPORTED_FAILED=25,494/26,546`, `NOT_YET_IMPLEMENTED=17,333`, `REAL_DEFECT=38,722`, `TIMEOUT_OR_CRASH=680` (`562` `VerifyError: Operand stack underflow`, `92` timeouts >2,000 ms, `24` `StackOverflowError`, `2` `VerifyError: Bad type on operand stack`); strict negative tests `9 / 8,799` (`0.10%`).
+- **FULL 103,180-Case Dual-Engine Baseline (`magic-js@b9777d4` vs GraalJS 23.1.13)**:
+  - **MagicJS (`b9777d4`, 748.7 s, peakMetaspace `87.3 MB`)**: **`27,488 / 103,180` (`26.64%` overall)** | immutable target-scope **`25,883 / 76,634` (`33.77%` unadjusted)** / **`22,081 / 76,634` (`28.81%` adjusted, excluding `3,802` in-scope accidental negative passes from unsupported syntax)** — `INTENTIONALLY_UNSUPPORTED_FAILED=24,914/26,546`, `NOT_YET_IMPLEMENTED=15,959`, `REAL_DEFECT=34,703`, `TIMEOUT_OR_CRASH=116` (`92` timeouts >2,000 ms + `24` `StackOverflowError`), **`COMPILER_BUG / VerifyError = 0`**; strict negative tests `6,462 / 8,799` (`73.44%` unadjusted; `4,514 / 6,215` in-scope excl-NYI).
+  - **Regression Gate (`251b95d` → `b9777d4`)**: **`Hard Regressed = 0`**, **`Timeout Flips = 0`**, **`Gained = +6,537`** (programmatically split into `2,155` genuine fixes—including all `562` `VerifyError` + `2` slot-0 `this` corruption fixes—and `4,382` accidental unsupported-syntax negative passes archived in `magic_passed_accidental.txt`).
   - **GraalJS 23.1.13 ref**: **`70,677 / 103,180` (`68.50%` overall)**, `15` timeouts/crashes, strict negative tests `8,745 / 8,799` (`99.39%`).
-  - **True Gap Set (`GraalJS PASS ∧ MagicJS FAIL`)**: **`50,870`** cases (`REAL_DEFECT=36,314`, `NOT_YET_IMPLEMENTED=8,293`, `INTENTIONALLY_UNSUPPORTED=5,611`, `TIMEOUT_OR_CRASH=652`).
-- **By ES Version (FULL 103,180, MagicJS vs GraalJS 23.1.13)**:
-  - **ES5** (`n=15,221`, `unsup=0, nyi=0`): MagicJS **`60.4%`** (`9,200`) vs GraalJS **`99.9%`** (`15,211`)
-  - **ES6** (`n=20,353`): MagicJS **`21.5%`** (`4,386`) vs GraalJS **`96.9%`** (`19,722`)
-  - **ES2016–2020** (`n=13,113`): MagicJS **`4.6%`** (`606`) vs GraalJS **`50.0%`** (`6,563`)
-  - **ES2021+** (`n=31,418`): MagicJS **`3.1%`** (`970`) vs GraalJS **`39.4%`** (`12,371`)
-  - **AnnexB** (`n=1,377`): MagicJS **`19.2%`** (`264`) vs GraalJS **`91.6%`** (`1,262`)
-- **Accurate Scope Summary**: MagicJS implements **partial ES5 (`60.4%` full) plus a small subset of ES6 (`21.5%` full)** (`20.31%` overall / `26.00%` immutable target-scope vs GraalJS `68.50%`).
-- **Known Open Embedding / Correctness Gaps**:
-  - `built-ins/RegExp/prototype/Symbol.split/str-set-lastindex-match.js` (2 cases): valid-JS `VerifyError: Bad type on operand stack` in `JSCompiler` (now caught at `JSScript.run()` boundary as JS `Error` instead of crashing JVM; compiler bug remains open).
-  - `92` timeout cases (including `Promise.race` missing receiver `this.resolve` dispatch and eager `tryToList()` loops on infinite iterators).
-  - `24` `StackOverflowError` cases (should map to JS `RangeError` at embedding boundary).
-  - `2,075` `NoSuchMethodException` cases (missing JS methods leaking Java exception instead of JS `TypeError`).
-- **CI Regression Gate**: `benchmarks/results/2026-12-04/test262-full/magic_passed.txt` (20,951 full-suite cases) is the active baseline (`scripts/run_test262.py --regression-baseline benchmarks/results/2026-12-04/test262-full/magic_passed.txt`).
+- **By ES Version (FULL 103,180, MagicJS `b9777d4` vs GraalJS 23.1.13)**:
+  - **ES5** (`n=15,221`, `unsup=0, nyi=0`): MagicJS **`63.6%`** (`9,686`) vs GraalJS **`99.9%`** (`15,211`)
+  - **ES6** (`n=20,353`): MagicJS **`28.9%`** (`5,882`) vs GraalJS **`96.9%`** (`19,722`)
+  - **ES2016–2020** (`n=13,113`): MagicJS **`14.7%`** (`1,928`) vs GraalJS **`50.0%`** (`6,563`)
+  - **ES2021+** (`n=31,418`): MagicJS **`10.5%`** (`3,306`) vs GraalJS **`39.4%`** (`12,371`)
+  - **AnnexB** (`n=1,377`): MagicJS **`20.1%`** (`277`) vs GraalJS **`91.6%`** (`1,262`)
+- **Accurate Scope Summary**: MagicJS implements **partial ES5 (`63.6%` full) plus a small subset of ES6 (`28.9%` full, unadjusted)** (`26.64%` overall / `28.81%` accidental-adjusted immutable target-scope vs GraalJS `68.50%`).
+- **Known Open Correctness & ES5 Priority Gaps** (`es5_clusters.txt`, `n=5,535` ES5 failures):
+  - **Named Function Expression self-assignment (`reassign-fn-name`)**: non-strict direct/eval reassignment passes (`2/2`), but **strict mode silently ignores instead of throwing `TypeError`** (`3/3` fail) and non-strict arrow-body reassignment also fails (`1/1`).
+  - **Top ES5 failure clusters** (higher priority than ES6+ generators/private fields): `NoSuchMethodException` on missing ES5 built-ins (`Object.isExtensible/preventExtensions/freeze/isFrozen/isSealed`, `String.split`, `String.fromCharCode`), `Object.defineProperty`/property-descriptor semantics (`writable`/`enumerable`/getter-once), missing early `SyntaxError` (`255`) and `TypeError` (`235`), `RegExp` invalid pattern `instanceof SyntaxError` (`140`), ES1 comma operator `(0, eval)` (`77` in ES5 / `479` total) and sparse array elisions `[, , 1]` (`689` total).
+  - `92` timeout cases and `24` `StackOverflowError` cases (should map to JS `RangeError` at embedding boundary).
+- **CI Regression Gate**: `benchmarks/results/2026-12-04/test262-full/magic_passed.txt` (`27,488` full-suite cases) with `--allow-accidental-list benchmarks/results/2026-12-04/test262-full/magic_passed_accidental.txt` so implementing currently unsupported syntax does not falsely trip the hard regression gate.
 
 ## Verified Dead-Ends & Retractions
 1. **C2 inline-budget exhaustion hypothesis (Falsified + Retraction)**:

@@ -1,0 +1,45 @@
+ES5 Failures Clustering (magic-js@b9777d4, fail=5535 / total=15221, pass=9686 [63.64%])
+
+Top Directories:
+   1953  built-ins/Object
+   1018  built-ins/String
+    720  language/expressions
+    429  language/statements
+    392  built-ins/RegExp
+    236  built-ins/Function
+    138  built-ins/Number
+    109  language/literals
+     76  language/eval-code
+     74  language/function-code
+     68  built-ins/Array
+     62  language/line-terminators
+     38  language/asi
+     38  language/types
+     34  language/directive-prologue
+
+Top Error Signatures (top 25):
+    255  Expected parse error SyntaxError but parse succeeded
+    235  JSException(non-Error): Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+    140  JSException(non-Error): Test262Error: The result of evaluating (e instanceof SyntaxError) is expected to be tr
+    118  JSException(non-Error): Test262Error: 0 should be an own property
+    116  NoSuchMethodException: Method 'isExtensible' with 1 args not found on hope.magic.js.runtime.JSContext$JSObject
+    115  JSException(non-Error): Test262Error: 'prototype' getter called once Expected SameValue(«true», «false») to be
+     89  NoSuchMethodException: Method 'preventExtensions' with 1 args not found on hope.magic.js.runtime.JSContext$JSO
+     86  NoSuchMethodException: Method 'freeze' with 1 args not found on hope.magic.js.runtime.JSContext$JSObjectConstr
+     84  SyntaxError: SyntaxError: Unexpected character '
+     77  Parse error (SyntaxError): SyntaxError: Expected ')' after expression (found ',' at L:C)     at hope.magic.js.
+     68  JSException(non-Error): Test262Error: desc.writable Expected SameValue(«undefined», «true») to be true
+     68  NoSuchMethodException: Method 'isFrozen' with 1 args not found on hope.magic.js.runtime.JSContext$JSObjectCons
+     66  NoSuchMethodException: Method 'split' with 2 args not found on hope.magic.js.runtime.JSObject
+     64  NoSuchMethodException: Method 'split' with 1 args not found on hope.magic.js.runtime.JSObject
+     58  JSException(non-Error): Test262Error: 1 should be an own property
+     58  NoSuchMethodException: Method 'isSealed' with 1 args not found on hope.magic.js.runtime.JSContext$JSObjectCons
+     57  JSException(non-Error): Test262Error: desc.enumerable Expected SameValue(«true», «false») to be true
+     57  JSException(non-Error): Test262Error: Expected a ReferenceError to be thrown but no exception was thrown at al
+     56  JSException(non-Error): Test262Error: Expected a RangeError to be thrown but no exception was thrown at all
+     56  Parse error (SyntaxError): SyntaxError: Unexpected token Token(COLON, ':', line=L:C) at L:C     at hope.magic.
+     54  JSException(non-Error): Test262Error: desc.writable Expected SameValue(«true», «false») to be true
+     54  JSException(non-Error): Test262Error: Expected obj[0] to be writable, but was not.
+     52  JSException(non-Error): Test262Error: The result of evaluating (e instanceof TypeError) is expected to be true
+     50  NoSuchMethodException: Method 'fromCharCode' with 1 args not found on hope.magic.js.runtime.JSContext$JSBuilti
+     49  JSException(non-Error): Test262Error: Expected a SyntaxError to be thrown but no exception was thrown at all

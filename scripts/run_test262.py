@@ -384,6 +384,7 @@ def main():
     ap.add_argument("--cp-file", default="/tmp/bench_cp.txt", help="Path to classpath file (use frozen jar copy for full runs)")
     ap.add_argument("--work-dir", default="/tmp/test262_work_v2", help="Working dir for chunk manifests/jsonl (resumable)")
     ap.add_argument("--regression-baseline", default=None, help="Path to previous magic_passed.txt; exit 1 if any non-timeout regression occurs")
+    ap.add_argument("--allow-accidental-list", default=None, help="Path to magic_passed_accidental.txt; PASS->FAIL flips in this list are reported as accidental flips instead of hard regressions")
     ap.add_argument("--skip-hygiene", action="store_true")
     args = ap.parse_args()
 
@@ -479,14 +480,22 @@ def main():
 
     if args.regression_baseline and magic_sum:
         base_set = set(l.strip() for l in Path(args.regression_baseline).read_text().splitlines() if l.strip())
+        allow_acc_set = set()
+        if args.allow_accidental_list:
+            allow_acc_set = set(l.strip() for l in Path(args.allow_accidental_list).read_text().splitlines() if l.strip())
         cur_set = set(magic_sum["passed_keys"])
         timeout_set = set(magic_sum["timeout_keys"])
         all_regressed = sorted(base_set - cur_set)
         timeout_flips = [r for r in all_regressed if r in timeout_set]
-        hard_regressed = [r for r in all_regressed if r not in timeout_set]
+        accidental_flips = [r for r in all_regressed if r not in timeout_set and r in allow_acc_set]
+        hard_regressed = [r for r in all_regressed if r not in timeout_set and r not in allow_acc_set]
         gained = sorted(cur_set - base_set)
         print(f"\n=== REGRESSION GATE vs {args.regression_baseline} ===")
-        print(f"  Baseline passed: {len(base_set)} | Current passed: {len(cur_set)} | Gained: +{len(gained)} | Hard Regressed: -{len(hard_regressed)} | Timeout Flips (PASS->TIMEOUT): {len(timeout_flips)}")
+        print(f"  Baseline passed: {len(base_set)} | Current passed: {len(cur_set)} | Gained: +{len(gained)} | Hard Regressed: -{len(hard_regressed)} | Accidental Flips (review): {len(accidental_flips)} | Timeout Flips (PASS->TIMEOUT): {len(timeout_flips)}")
+        if accidental_flips:
+            print("  ACCIDENTAL FLIPS (allowlisted unsupported-syntax negative passes, review only, first 10):")
+            for r in accidental_flips[:10]:
+                print("   ", r)
         if timeout_flips:
             print("  TIMEOUT FLIPS (boundary jitter, not counted as hard regression, first 10):")
             for r in timeout_flips[:10]:
