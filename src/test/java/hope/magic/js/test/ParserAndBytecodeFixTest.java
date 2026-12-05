@@ -281,4 +281,19 @@ public class ParserAndBytecodeFixTest {
 			""");
 		assertEquals("true:TypeError|true:TypeError|true:TypeError|true:TypeError|true:TypeError|ecvw|99|7", res);
 	}
+
+	@Test
+	void deletedPropertyIsNotReportedByHasOwnOrInOperator() {
+		JSContext ctx = new JSContext();
+		Object res = ctx.eval("""
+			var proto = { get: function() { return 1; } };
+			delete proto.get;
+			var child = Object.create(proto);
+			child.value = 42;
+			var obj = {};
+			Object.defineProperty(obj, 'k', child);
+			proto.hasOwnProperty('get') + ',' + ('get' in proto) + ',' + ('get' in child) + ',' + obj.k;
+			""");
+		assertEquals("false,false,false,42", res);
+	}
 }

@@ -785,7 +785,9 @@ public class JSObject {
 	}
 
 	public boolean hasOwn(int propId) {
-		return propId >= 0 && shape.getOffset(propId) >= 0;
+		if (propId < 0) return false;
+		int offset = shape.getOffset(propId);
+		return offset >= 0 && (isDoubleSlot(offset) || getRawObjectSlot(offset) != NOT_FOUND);
 	}
 
 	public boolean hasOwn(String key) {
