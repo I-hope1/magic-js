@@ -1422,7 +1422,7 @@ public class JSContext {
 				}
 				Object p = args[1];
 				if (p != null && p != JSUndefined.INSTANCE && !(p instanceof JSObject)) {
-					throw new RuntimeException("TypeError: Object prototype may only be an Object or null");
+					throw makeTypeError("Object prototype may only be an Object or null");
 				}
 				if (args[0] instanceof JSObject jsObj) {
 					jsObj.setPrototype(p == null || p == JSUndefined.INSTANCE ? null : (JSObject) p);
@@ -1431,15 +1431,20 @@ public class JSContext {
 			}));
 
 			ctor.put("create", makeMethod("create", 2, (cx, thisObj, args) -> {
-				if (args.length == 0) throw new RuntimeException("TypeError: Object.create requires at least 1 argument");
+				if (args.length == 0) throw makeTypeError("Object.create requires at least 1 argument");
 				Object p = args[0];
-				if (p != null && p != JSUndefined.INSTANCE && !(p instanceof JSObject)) {
-					throw new RuntimeException("TypeError: Object prototype may only be an Object or null");
+				if (p != null && !(p instanceof JSObject)) {
+					throw makeTypeError("Object prototype may only be an Object or null");
 				}
-				JSObject res = new JSObject(p == null || p == JSUndefined.INSTANCE ? null : (JSObject) p);
-				if (args.length > 1 && args[1] instanceof JSObject props) {
-					for (String k : props.keys()) {
-						definePropertyCore(cx, res, k, props.get(k));
+				JSObject res = new JSObject(p == null ? null : (JSObject) p);
+				if (args.length > 1 && args[1] != JSUndefined.INSTANCE) {
+					if (args[1] == null) {
+						throw makeTypeError("Cannot convert undefined or null to object");
+					}
+					if (args[1] instanceof JSObject props) {
+						for (String k : props.keys()) {
+							definePropertyCore(cx, res, k, props.get(k));
+						}
 					}
 				}
 				return res;
@@ -1447,7 +1452,7 @@ public class JSContext {
 
 			ctor.put("getOwnPropertyNames", makeMethod("getOwnPropertyNames", 1, (cx, thisObj, args) -> {
 				if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
-					throw new RuntimeException("TypeError: Cannot convert undefined or null to object");
+					throw makeTypeError("Cannot convert undefined or null to object");
 				}
 				if (args[0] instanceof JSObject jsObj) {
 					JSArray arr = new JSArray();
@@ -1461,7 +1466,7 @@ public class JSContext {
 
 			ctor.put("keys", makeMethod("keys", 1, (cx, thisObj, args) -> {
 				if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
-					throw new RuntimeException("TypeError: Cannot convert undefined or null to object");
+					throw makeTypeError("Cannot convert undefined or null to object");
 				}
 				if (args[0] instanceof JSObject jsObj) {
 					JSArray arr = new JSArray();
@@ -1474,36 +1479,38 @@ public class JSContext {
 			}));
 
 			ctor.put("defineProperty", makeMethod("defineProperty", 3, (cx, thisObj, args) -> {
-				Object target = args.length > 0 ? args[0] : null;
-				Object prop   = args.length > 1 ? args[1] : null;
-				Object desc   = args.length > 2 ? args[2] : null;
+				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				Object prop   = args.length > 1 ? args[1] : JSUndefined.INSTANCE;
+				Object desc   = args.length > 2 ? args[2] : JSUndefined.INSTANCE;
 				return definePropertyCore(cx, target, prop, desc);
 			}));
 
 			ctor.put("defineProperties", makeMethod("defineProperties", 2, (cx, thisObj, args) -> {
-				if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
-					throw new RuntimeException("TypeError: Object.defineProperties called on non-object");
+				if (args.length == 0 || !(args[0] instanceof JSObject || args[0] instanceof JSBridgedObject)) {
+					throw makeTypeError("Object.defineProperties called on non-object");
 				}
 				Object target   = args[0];
-				Object propsObj = args.length > 1 ? args[1] : null;
-				if (propsObj == null || propsObj == JSUndefined.INSTANCE || !(propsObj instanceof JSObject props)) {
-					throw new RuntimeException("TypeError: Properties must be an object");
+				Object propsObj = args.length > 1 ? args[1] : JSUndefined.INSTANCE;
+				if (propsObj == null || propsObj == JSUndefined.INSTANCE) {
+					throw makeTypeError("Cannot convert undefined or null to object");
 				}
-				for (String k : props.keys()) {
-					definePropertyCore(cx, target, k, props.get(k));
+				if (propsObj instanceof JSObject props) {
+					for (String k : props.keys()) {
+						definePropertyCore(cx, target, k, props.get(k));
+					}
 				}
 				return target;
 			}));
 
 			ctor.put("getOwnPropertyDescriptor", makeMethod("getOwnPropertyDescriptor", 2, (cx, thisObj, args) -> {
-				Object target = args.length > 0 ? args[0] : null;
-				Object prop   = args.length > 1 ? args[1] : null;
+				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				Object prop   = args.length > 1 ? args[1] : JSUndefined.INSTANCE;
 				return getOwnPropertyDescriptorCore(cx, target, prop);
 			}));
 
 			ctor.put("getOwnPropertyDescriptors", makeMethod("getOwnPropertyDescriptors", 1, (cx, thisObj, args) -> {
 				if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
-					throw new RuntimeException("TypeError: Cannot convert undefined or null to object");
+					throw makeTypeError("Cannot convert undefined or null to object");
 				}
 				Object target = args[0];
 				JSObject jsObj = (target instanceof JSBridgedObject bridged)
@@ -1529,7 +1536,7 @@ public class JSContext {
 
 			ctor.put("getOwnPropertySymbols", makeMethod("getOwnPropertySymbols", 1, (cx, thisObj, args) -> {
 				if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
-					throw new RuntimeException("TypeError: Cannot convert undefined or null to object");
+					throw makeTypeError("Cannot convert undefined or null to object");
 				}
 				Object target = args[0];
 				JSObject jsObj = (target instanceof JSBridgedObject bridged)
@@ -1549,40 +1556,12 @@ public class JSContext {
 
 		private static Object definePropertyCore(JSContext cx, Object target, Object propKey, Object descObj) {
 			if (!(target instanceof JSObject || target instanceof JSBridgedObject)) {
-				throw new RuntimeException("TypeError: Object.defineProperty called on non-object");
+				throw makeTypeError("Object.defineProperty called on non-object");
 			}
 			JSObject jsObj = (target instanceof JSBridgedObject bridged) ? bridged.getJSObject() : (JSObject) target;
 			if (jsObj == null) {
-				throw new RuntimeException("TypeError: Object.defineProperty called on non-object");
+				throw makeTypeError("Object.defineProperty called on non-object");
 			}
-
-			if (descObj == null || descObj == JSUndefined.INSTANCE || !(descObj instanceof JSObject desc)) {
-				throw new RuntimeException("TypeError: Property description must be an object: " + descObj);
-			}
-
-			boolean hasValue        = desc.hasOwnProperty("value");
-			boolean hasWritable     = desc.hasOwnProperty("writable");
-			boolean hasGet          = desc.hasOwnProperty("get");
-			boolean hasSet          = desc.hasOwnProperty("set");
-			boolean hasEnumerable   = desc.hasOwnProperty("enumerable");
-			boolean hasConfigurable = desc.hasOwnProperty("configurable");
-
-			if ((hasValue || hasWritable) && (hasGet || hasSet)) {
-				throw new RuntimeException("TypeError: Invalid property descriptor. Cannot both specify accessors and a value or writable attribute");
-			}
-
-			Object getVal = hasGet ? desc.get("get") : null;
-			Object setVal = hasSet ? desc.get("set") : null;
-
-			if (hasGet && getVal != JSUndefined.INSTANCE && getVal != null && !(getVal instanceof JSFunction)) {
-				throw new RuntimeException("TypeError: Getter must be a function: " + getVal);
-			}
-			if (hasSet && setVal != JSUndefined.INSTANCE && setVal != null && !(setVal instanceof JSFunction)) {
-				throw new RuntimeException("TypeError: Setter must be a function: " + setVal);
-			}
-
-			JSFunction getter = (getVal instanceof JSFunction fn) ? fn : null;
-			JSFunction setter = (setVal instanceof JSFunction fn) ? fn : null;
 
 			String key;
 			int    propId;
@@ -1592,6 +1571,55 @@ public class JSContext {
 			} else {
 				key = JSOps.toPropertyKey(propKey);
 				propId = SymbolTable.id(key);
+			}
+
+			// ES5 §8.10.5 ToPropertyDescriptor(descObj):
+			// Check HasProperty (walking prototype chain) and read each present field AT MOST ONCE in spec order:
+			// enumerable -> configurable -> value -> writable -> get -> set
+			if (descObj == null || descObj == JSUndefined.INSTANCE || !(descObj instanceof JSObject desc)) {
+				throw makeTypeError("Property description must be an object: " + descObj);
+			}
+
+			boolean    hasEnumerable   = desc.has("enumerable");
+			boolean    descEnumerable  = hasEnumerable && JSOps.toBoolean(desc.get("enumerable"));
+
+			boolean    hasConfigurable = desc.has("configurable");
+			boolean    descConfigurable = hasConfigurable && JSOps.toBoolean(desc.get("configurable"));
+
+			boolean    hasValue        = desc.has("value");
+			Object     descValue       = hasValue ? desc.get("value") : JSUndefined.INSTANCE;
+
+			boolean    hasWritable     = desc.has("writable");
+			boolean    descWritable    = hasWritable && JSOps.toBoolean(desc.get("writable"));
+
+			boolean    hasGet          = desc.has("get");
+			JSFunction getter          = null;
+			if (hasGet) {
+				Object getVal = desc.get("get");
+				if (getVal != JSUndefined.INSTANCE) {
+					if (!(getVal instanceof JSFunction fn)) {
+						throw makeTypeError("Getter must be a function: " + getVal);
+					}
+					getter = fn;
+				}
+			}
+
+			boolean    hasSet          = desc.has("set");
+			JSFunction setter          = null;
+			if (hasSet) {
+				Object setVal = desc.get("set");
+				if (setVal != JSUndefined.INSTANCE) {
+					if (!(setVal instanceof JSFunction fn)) {
+						throw makeTypeError("Setter must be a function: " + setVal);
+					}
+					setter = fn;
+				}
+			}
+
+			boolean isAccessorDesc = hasGet || hasSet;
+			boolean isDataDesc     = hasValue || hasWritable;
+			if (isAccessorDesc && isDataDesc) {
+				throw makeTypeError("Invalid property descriptor. Cannot both specify accessors and a value or writable attribute");
 			}
 
 			int     offset = jsObj.shape.getOffset(propId);
@@ -1633,12 +1661,10 @@ public class JSContext {
 
 			if (!exists) {
 				int targetOffset;
-				if (hasGet || hasSet) {
-					boolean enumerable   = hasEnumerable && JSOps.toBoolean(desc.get("enumerable"));
-					boolean configurable = hasConfigurable && JSOps.toBoolean(desc.get("configurable"));
-					byte    type         = JSShape.FLAG_ACCESSOR;
-					if (!enumerable) type |= JSShape.FLAG_NOT_ENUMERABLE;
-					if (!configurable) type |= JSShape.FLAG_NOT_CONFIGURABLE;
+				if (isAccessorDesc) {
+					byte type = JSShape.FLAG_ACCESSOR;
+					if (!descEnumerable) type |= JSShape.FLAG_NOT_ENUMERABLE;
+					if (!descConfigurable) type |= JSShape.FLAG_NOT_CONFIGURABLE;
 
 					if (offset >= 0) {
 						jsObj.shape = jsObj.shape.updatePropertyType(offset, type);
@@ -1649,15 +1675,10 @@ public class JSContext {
 					}
 					jsObj.setSlot(targetOffset, new PropertyAccessor(getter, setter));
 				} else {
-					Object  value        = hasValue ? desc.get("value") : JSUndefined.INSTANCE;
-					boolean writable     = hasWritable && JSOps.toBoolean(desc.get("writable"));
-					boolean enumerable   = hasEnumerable && JSOps.toBoolean(desc.get("enumerable"));
-					boolean configurable = hasConfigurable && JSOps.toBoolean(desc.get("configurable"));
-
-					byte type = (value instanceof Number) ? JSShape.TYPE_DOUBLE : JSShape.TYPE_OBJECT;
-					if (!writable) type |= JSShape.FLAG_NOT_WRITABLE;
-					if (!enumerable) type |= JSShape.FLAG_NOT_ENUMERABLE;
-					if (!configurable) type |= JSShape.FLAG_NOT_CONFIGURABLE;
+					byte type = (descValue instanceof Number) ? JSShape.TYPE_DOUBLE : JSShape.TYPE_OBJECT;
+					if (!descWritable) type |= JSShape.FLAG_NOT_WRITABLE;
+					if (!descEnumerable) type |= JSShape.FLAG_NOT_ENUMERABLE;
+					if (!descConfigurable) type |= JSShape.FLAG_NOT_CONFIGURABLE;
 
 					if (offset >= 0) {
 						jsObj.shape = jsObj.shape.updatePropertyType(offset, type);
@@ -1667,9 +1688,9 @@ public class JSContext {
 						targetOffset = jsObj.shape.getOffset(propId);
 					}
 					if ((type & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE) {
-						jsObj.setDoubleSlot(targetOffset, JSOps.toDouble(value));
+						jsObj.setDoubleSlot(targetOffset, JSOps.toDouble(descValue));
 					} else {
-						jsObj.setSlot(targetOffset, value);
+						jsObj.setSlot(targetOffset, descValue);
 					}
 				}
 			} else {
@@ -1682,38 +1703,36 @@ public class JSContext {
 				PropertyAccessor currentAcc          = currentIsAccessor ? (PropertyAccessor) jsObj.getRawObjectSlot(offset) : null;
 
 				if (!currentConfigurable) {
-					if (hasConfigurable && JSOps.toBoolean(desc.get("configurable"))) {
-						throw new RuntimeException("TypeError: Cannot redefine property: " + key);
+					if (hasConfigurable && descConfigurable) {
+						throw makeTypeError("Cannot redefine property: " + key);
 					}
-					if (hasEnumerable && JSOps.toBoolean(desc.get("enumerable")) != currentEnumerable) {
-						throw new RuntimeException("TypeError: Cannot redefine property: " + key);
+					if (hasEnumerable && descEnumerable != currentEnumerable) {
+						throw makeTypeError("Cannot redefine property: " + key);
 					}
-					if ((hasGet || hasSet) != currentIsAccessor) {
-						throw new RuntimeException("TypeError: Cannot redefine property: " + key);
+					if ((isAccessorDesc && !currentIsAccessor) || (isDataDesc && currentIsAccessor)) {
+						throw makeTypeError("Cannot redefine property: " + key);
 					}
 					if (currentIsAccessor) {
 						if (hasGet && getter != (currentAcc != null ? currentAcc.getter : null)) {
-							throw new RuntimeException("TypeError: Cannot redefine property: " + key);
+							throw makeTypeError("Cannot redefine property: " + key);
 						}
 						if (hasSet && setter != (currentAcc != null ? currentAcc.setter : null)) {
-							throw new RuntimeException("TypeError: Cannot redefine property: " + key);
+							throw makeTypeError("Cannot redefine property: " + key);
 						}
-					} else {
-						if (!currentWritable) {
-							if (hasWritable && JSOps.toBoolean(desc.get("writable"))) {
-								throw new RuntimeException("TypeError: Cannot redefine property: " + key);
-							}
-							if (hasValue && !JSOps.sameValue(desc.get("value"), currentValue)) {
-								throw new RuntimeException("TypeError: Cannot redefine property: " + key);
-							}
+					} else if (!currentWritable) {
+						if (hasWritable && descWritable) {
+							throw makeTypeError("Cannot redefine property: " + key);
+						}
+						if (hasValue && !JSOps.sameValue(descValue, currentValue)) {
+							throw makeTypeError("Cannot redefine property: " + key);
 						}
 					}
 				}
 
-				boolean newConfigurable = hasConfigurable ? JSOps.toBoolean(desc.get("configurable")) : currentConfigurable;
-				boolean newEnumerable   = hasEnumerable ? JSOps.toBoolean(desc.get("enumerable")) : currentEnumerable;
+				boolean newConfigurable = hasConfigurable ? descConfigurable : currentConfigurable;
+				boolean newEnumerable   = hasEnumerable ? descEnumerable : currentEnumerable;
 
-				if ((hasGet || hasSet) && !currentIsAccessor) {
+				if (isAccessorDesc && !currentIsAccessor) {
 					JSFunction newGetter = hasGet ? getter : null;
 					JSFunction newSetter = hasSet ? setter : null;
 					byte       newType   = JSShape.FLAG_ACCESSOR;
@@ -1723,9 +1742,9 @@ public class JSContext {
 					jsObj.shape = jsObj.shape.updatePropertyType(offset, newType);
 					jsObj.clearDoubleMask(offset);
 					jsObj.setSlot(offset, new PropertyAccessor(newGetter, newSetter));
-				} else if (!(hasGet || hasSet) && (hasValue || hasWritable) && currentIsAccessor) {
-					Object  newValue    = hasValue ? desc.get("value") : JSUndefined.INSTANCE;
-					boolean newWritable = hasWritable && JSOps.toBoolean(desc.get("writable"));
+				} else if (isDataDesc && currentIsAccessor) {
+					Object  newValue    = hasValue ? descValue : JSUndefined.INSTANCE;
+					boolean newWritable = hasWritable && descWritable;
 					byte    newType     = (newValue instanceof Number) ? JSShape.TYPE_DOUBLE : JSShape.TYPE_OBJECT;
 					if (!newWritable) newType |= JSShape.FLAG_NOT_WRITABLE;
 					if (!newEnumerable) newType |= JSShape.FLAG_NOT_ENUMERABLE;
@@ -1747,8 +1766,8 @@ public class JSContext {
 					jsObj.shape = jsObj.shape.updatePropertyType(offset, newType);
 					jsObj.setSlot(offset, new PropertyAccessor(newGetter, newSetter));
 				} else {
-					boolean newWritable = hasWritable ? JSOps.toBoolean(desc.get("writable")) : currentWritable;
-					Object  newValue    = hasValue ? desc.get("value") : currentValue;
+					boolean newWritable = hasWritable ? descWritable : currentWritable;
+					Object  newValue    = hasValue ? descValue : currentValue;
 					byte    newType     = (newValue instanceof Number) ? JSShape.TYPE_DOUBLE : JSShape.TYPE_OBJECT;
 					if (!newWritable) newType |= JSShape.FLAG_NOT_WRITABLE;
 					if (!newEnumerable) newType |= JSShape.FLAG_NOT_ENUMERABLE;
@@ -1769,7 +1788,7 @@ public class JSContext {
 				if (hasValue) {
 					JSContext setCx = (cx != null) ? cx : globalThis.cx;
 					if (setCx != null) {
-						setCx.set(key, desc.get("value"));
+						setCx.set(key, descValue);
 					}
 				}
 			}
@@ -1781,7 +1800,7 @@ public class JSContext {
 
 		private static Object getOwnPropertyDescriptorCore(JSContext cx, Object target, Object propKey) {
 			if (target == null || target == JSUndefined.INSTANCE) {
-				throw new RuntimeException("TypeError: Cannot convert undefined or null to object");
+				throw makeTypeError("Cannot convert undefined or null to object");
 			}
 			JSObject jsObj = (target instanceof JSBridgedObject bridged)
 			 ? bridged.getJSObject()

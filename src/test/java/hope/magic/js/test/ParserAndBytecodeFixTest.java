@@ -240,4 +240,45 @@ public class ParserAndBytecodeFixTest {
 		Object res = ctx.eval("var r = 'ok'; try { eval('var\\u180Ea = 1;'); } catch (e) { r = e.name; } r;");
 		assertEquals("SyntaxError", res);
 	}
+
+	@Test
+	void definePropertyThrowsTypeErrorAndReadsDescriptorFieldsOnceInSpecOrder() {
+		JSContext ctx = new JSContext();
+		Object res = ctx.eval("""
+			function catchType(fn) {
+			  try { fn(); return 'NO_THROW'; } catch (e) { return (e instanceof TypeError) + ':' + e.name; }
+			}
+			var r1 = catchType(function() { Object.defineProperty(42, 'a', {}); });
+			var r2 = catchType(function() { Object.defineProperty({}, 'a', null); });
+			var r3 = catchType(function() { Object.defineProperty({}, 'a', { get: null }); });
+			var r4 = catchType(function() { Object.defineProperty({}, 'a', { value: 1, get: function(){} }); });
+			var obj = {};
+			Object.defineProperty(obj, 'x', { value: 1, writable: false, configurable: false });
+			var r5 = catchType(function() { Object.defineProperty(obj, 'x', { value: 2 }); });
+
+			// Single-read & ES5 §8.10.5 order check on non-configurable redefinition
+			var log = [];
+			var desc = {};
+			Object.defineProperty(desc, 'enumerable', { get: function() { log.push('e'); return false; } });
+			Object.defineProperty(desc, 'configurable', { get: function() { log.push('c'); return false; } });
+			Object.defineProperty(desc, 'value', { get: function() { log.push('v'); return 1; } });
+			Object.defineProperty(desc, 'writable', { get: function() { log.push('w'); return false; } });
+			Object.defineProperty(obj, 'x', desc);
+
+			// Inherited descriptor properties via prototype
+			var protoDesc = { value: 99, enumerable: true, configurable: true, writable: true };
+			var childDesc = Object.create(protoDesc);
+			var target2 = {};
+			Object.defineProperty(target2, 'p', childDesc);
+
+			// Generic descriptor on non-configurable accessor must succeed
+			var accObj = {};
+			var g = function() { return 7; };
+			Object.defineProperty(accObj, 'a', { get: g, enumerable: true, configurable: false });
+			Object.defineProperty(accObj, 'a', { enumerable: true });
+
+			r1 + '|' + r2 + '|' + r3 + '|' + r4 + '|' + r5 + '|' + log.join('') + '|' + target2.p + '|' + accObj.a;
+			""");
+		assertEquals("true:TypeError|true:TypeError|true:TypeError|true:TypeError|true:TypeError|ecvw|99|7", res);
+	}
 }
