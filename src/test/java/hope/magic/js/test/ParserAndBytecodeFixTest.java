@@ -233,4 +233,11 @@ public class ParserAndBytecodeFixTest {
 			""");
 		assertEquals("true:TypeError|true:TypeError|true:TypeError", res);
 	}
+
+	@Test
+	void mongolianVowelSeparatorIsNotIdentifierPart() {
+		JSContext ctx = new JSContext();
+		Object res = ctx.eval("var r = 'ok'; try { eval('var\\u180Ea = 1;'); } catch (e) { r = e.name; } r;");
+		assertEquals("SyntaxError", res);
+	}
 }

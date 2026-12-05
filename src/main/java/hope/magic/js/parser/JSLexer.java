@@ -672,7 +672,7 @@ public class JSLexer {
 
 	private boolean isIdentifierPart(char c) {
 		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '$') return true;
-		return c > 127 && (Character.isUnicodeIdentifierPart(c) || c == 0x200C || c == 0x200D);
+		return c > 127 && c != 0x180E && (Character.isUnicodeIdentifierPart(c) || c == 0x200C || c == 0x200D);
 	}
 
 	private boolean isIdentifierStartCodePoint(int cp) {
@@ -682,6 +682,6 @@ public class JSLexer {
 
 	private boolean isIdentifierPartCodePoint(int cp) {
 		if ((cp >= 'a' && cp <= 'z') || (cp >= 'A' && cp <= 'Z') || (cp >= '0' && cp <= '9') || cp == '_' || cp == '$') return true;
-		return cp > 127 && (Character.isUnicodeIdentifierPart(cp) || cp == 0x200C || cp == 0x200D);
+		return cp > 127 && cp != 0x180E && (Character.isUnicodeIdentifierPart(cp) || cp == 0x200C || cp == 0x200D);
 	}
 }
