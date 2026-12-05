@@ -807,7 +807,7 @@ public class JSObject {
 			return;
 		}
 		JSObject proto = getPrototype();
-		if (proto != null && proto != JSContext.LazyObject.OBJECT_PROTOTYPE) {
+		if (proto != null && !proto.isObjectPrototype()) {
 			proto.setScopeVar(key, value);
 		} else {
 			put(key, value);

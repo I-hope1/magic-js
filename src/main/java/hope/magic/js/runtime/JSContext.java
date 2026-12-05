@@ -3293,7 +3293,13 @@ public class JSContext {
 		}
 
 		public static JSObject createErrorConstructor(String errorName) {
-			JSObject proto = new JSObject();
+			JSObject proto;
+			if (!"Error".equals(errorName)) {
+				Object errProto = currentErrorCtor().get("prototype");
+				proto = (errProto instanceof JSObject ep) ? new JSObject(ep) : new JSObject();
+			} else {
+				proto = new JSObject();
+			}
 			proto.put("name", errorName);
 			proto.put("message", "");
 			proto.put("toString", makeMethod("toString", 0, (cx, thisObj, args) -> {
@@ -4831,6 +4837,9 @@ public class JSContext {
 			try {
 				p = LazyFunction.createFunctionPrototype();
 				realmFunctionProto = p;
+				JSObject ctor = LazyFunction.createFunctionConstructor(this);
+				realmFunctionCtor = ctor;
+				p.put("constructor", ctor);
 			} finally {
 				CURRENT.set(prev);
 			}
@@ -5237,6 +5246,12 @@ public class JSContext {
 	public static JSObject currentRangeErrorCtor() { JSContext cx = CURRENT.get(); return cx != null ? cx.getRangeErrorCtor() : LazyErrors.RANGE_ERROR; }
 	public static JSObject currentSyntaxErrorCtor() { JSContext cx = CURRENT.get(); return cx != null ? cx.getSyntaxErrorCtor() : LazyErrors.SYNTAX_ERROR; }
 	public static JSObject currentReferenceErrorCtor() { JSContext cx = CURRENT.get(); return cx != null ? cx.getReferenceErrorCtor() : LazyErrors.REFERENCE_ERROR; }
+	public static boolean  isBuiltinDateCtor(Object ctor) {
+		if (ctor == null) return false;
+		JSContext cx = CURRENT.get();
+		if (cx != null && cx.realmDateCtor != null && ctor == cx.realmDateCtor) return true;
+		return ctor == LazyDate.DATE;
+	}
 	public static boolean  isBuiltinSymbolCtor(Object ctor) {
 		if (ctor == null) return false;
 		JSContext cx = CURRENT.get();

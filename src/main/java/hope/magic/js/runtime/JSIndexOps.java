@@ -1042,7 +1042,7 @@ public class JSIndexOps {
 			return;
 		}
 		if (target instanceof JSObject jsObj) {
-			boolean isPrototype = jsObj.getProtoSwitchPoint() != null || jsObj == JSContext.LazyArray.ARRAY_PROTOTYPE;
+			boolean isPrototype = jsObj.getProtoSwitchPoint() != null || jsObj.isArrayPrototype();
 			if (index instanceof String strKey) {
 				JSShape s      = jsObj.shape;
 				int     offset = s.getOffset(strKey);

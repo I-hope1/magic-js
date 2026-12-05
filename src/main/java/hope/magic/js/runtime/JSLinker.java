@@ -2629,7 +2629,7 @@ public class JSLinker {
 
 	public static void initUserFunction(JSObject func, String name, int length) {
 		try {
-			func.setPrototype(JSContext.LazyFunction.FUNCTION_PROTOTYPE);
+			func.setPrototype(JSContext.currentFunctionPrototype());
 		} catch (Throwable ignored) { }
 		if (func.realm == null) {
 			func.realm = JSContext.current();
@@ -3084,7 +3084,7 @@ public class JSLinker {
 		}
 
 		// 防止提前加载
-		if (JSContext.lazyDateLoaded && ctor == JSContext.LazyDate.DATE) {
+		if (JSContext.lazyDateLoaded && JSContext.isBuiltinDateCtor(ctor)) {
 			return ((JSFunction) ctor).call(null, new JSContext.JSDate(0, JSContext.currentDatePrototype()), args);
 		}
 
@@ -4022,7 +4022,7 @@ public class JSLinker {
 			JSObject proto = jsObj.getPrototype();
 			nextProto = proto != null ? proto.getPrototype() : null;
 		}
-		if (nextProto != null && nextProto != JSContext.LazyObject.OBJECT_PROTOTYPE) {
+		if (nextProto != null && !nextProto.isObjectPrototype()) {
 			Object superCtor = nextProto.get("constructor");
 			if (superCtor instanceof JSFunction func && !(func instanceof JSContext.JSObjectConstructor)) {
 				JSObject prev = currentProto;

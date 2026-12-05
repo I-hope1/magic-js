@@ -518,27 +518,27 @@ public class JSJavaInterop {
 						Object p = ac.get("prototype");
 						if (p instanceof JSObject po) return po;
 					}
-					return JSContext.LazyArray.ARRAY_PROTOTYPE;
+					return JSContext.currentArrayPrototype();
 				} else if ("%Function.prototype%".equals(intrinsicDefaultProto)) {
 					Object fnCtor = realm.get("Function");
 					if (fnCtor instanceof JSObject fc) {
 						Object p = fc.get("prototype");
 						if (p instanceof JSObject po) return po;
 					}
-					return JSContext.LazyFunction.FUNCTION_PROTOTYPE;
+					return JSContext.currentFunctionPrototype();
 				} else {
 					Object objCtor = realm.get("Object");
 					if (objCtor instanceof JSObject oc) {
 						Object p = oc.get("prototype");
 						if (p instanceof JSObject po) return po;
 					}
-					return JSContext.LazyObject.OBJECT_PROTOTYPE;
+					return JSContext.currentObjectPrototype();
 				}
 			}
 		}
 		return "%Array.prototype%".equals(intrinsicDefaultProto)
-		 ? JSContext.LazyArray.ARRAY_PROTOTYPE
-		 : JSContext.LazyObject.OBJECT_PROTOTYPE;
+		 ? JSContext.currentArrayPrototype()
+		 : JSContext.currentObjectPrototype();
 	}
 
 	public static Object newGeneric(Object ctor, Object[] args) throws Throwable {
@@ -582,13 +582,13 @@ public class JSJavaInterop {
 			throw JSContext.makeTypeError("Symbol is not a constructor");
 		}
 
-		if (ctor == JSContext.LazyDate.DATE) {
+		if (JSContext.isBuiltinDateCtor(ctor)) {
 			JSContext currentCx = JSContext.current();
 			JSObject  proto     = getPrototypeFromConstructor(currentCx, newTarget, "%Date.prototype%");
 			return ((JSFunction) ctor).call(currentCx, new JSContext.JSDate(0, proto != null ? proto : JSContext.currentDatePrototype()), args);
 		}
 
-		if (ctor == JSContext.LazyArray.ARRAY || ctor instanceof JSContext.JSArrayConstructor) {
+		if (ctor instanceof JSContext.JSArrayConstructor) {
 			JSContext currentCx = JSContext.current();
 			JSObject  proto     = getPrototypeFromConstructor(currentCx, newTarget, "%Array.prototype%");
 			Object    res       = ((JSFunction) ctor).call(currentCx, null, args);

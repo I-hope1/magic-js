@@ -178,7 +178,7 @@ public final class JavaClassExtender {
 		JSObject proto;
 		if (superCtor instanceof JSObject superCtorObj) {
 			Object superProto = superCtorObj.get("prototype");
-			proto = new JSObject(superProto instanceof JSObject sp ? sp : JSContext.LazyObject.OBJECT_PROTOTYPE);
+			proto = new JSObject(superProto instanceof JSObject sp ? sp : JSContext.currentObjectPrototype());
 		} else {
 			proto = new JSObject();
 		}
@@ -244,7 +244,7 @@ public final class JavaClassExtender {
 		JSObject proto;
 		if (superJSClass instanceof JSObject superCtorObj) {
 			Object superProto = superCtorObj.get("prototype");
-			proto = new JSObject(superProto instanceof JSObject sp ? sp : JSContext.LazyObject.OBJECT_PROTOTYPE);
+			proto = new JSObject(superProto instanceof JSObject sp ? sp : JSContext.currentObjectPrototype());
 		} else {
 			proto = new JSObject();
 		}
