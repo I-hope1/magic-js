@@ -8,10 +8,10 @@ import java.util.*;
  */
 public final class JSJSON {
 
-	public static final JSObject JSON = createJSONObject();
+	public static final JSObject JSON = createJSONObject(null);
 
-	private static JSObject createJSONObject() {
-		JSObject json = new JSObject(JSContext.LazyBuiltins.OBJECT_PROTOTYPE);
+	public static JSObject createJSONObject(JSObject objectProto) {
+		JSObject json = new JSObject(objectProto);
 		json.put(JSSymbol.TO_STRING_TAG, "JSON");
 
 		json.put("parse", JSContext.makeMethod("parse", 2, (cx, thisObj, args) -> {

@@ -77,7 +77,7 @@ public final class JSStackTrace {
 
 		int limit = DEFAULT_STACK_TRACE_LIMIT;
 		try {
-			Object limitObj = JSContext.LazyErrors.ERROR.get("stackTraceLimit");
+			Object limitObj = JSContext.currentErrorCtor().get("stackTraceLimit");
 			if (limitObj instanceof Number n) {
 				limit = n.intValue();
 			}

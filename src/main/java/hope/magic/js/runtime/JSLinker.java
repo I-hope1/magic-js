@@ -896,7 +896,7 @@ public class JSLinker {
 			if ("description".equals(propName)) {
 				return sym.getDescription() != null ? sym.getDescription() : JSUndefined.INSTANCE;
 			}
-			return JSContext.LazySymbol.SYMBOL_PROTOTYPE.get(propName, sym);
+			return JSContext.currentSymbolPrototype().get(propName, sym);
 		}
 
 		if (target instanceof JSObject jsObj) {
@@ -1930,7 +1930,7 @@ public class JSLinker {
 
 	public static Object directEval(JSContext cx, Object evalFn, Object[] args,
 	                                boolean callerStrict, String immutableFnNamesCsv, String constVarsCsv) throws Throwable {
-		if (evalFn != JSContext.getBuiltinEval()) {
+		if (!JSContext.isBuiltinEval(cx, evalFn)) {
 			return invokeGeneric(evalFn, args, "$invoke$");
 		}
 		if (args == null || args.length == 0) {
@@ -2341,11 +2341,7 @@ public class JSLinker {
 				                                || jsObj.isArrayPrototype()
 				                                || jsObj instanceof JSContext.JSObjectConstructor
 				                                || jsObj instanceof JSContext.JSArrayConstructor
-				                                || jsObj == JSContext.LazyMath.MATH
-				                                || jsObj == JSContext.LazyConsole.CONSOLE
-				                                || jsObj == JSContext.LazyReflect.REFLECT
-				                                || jsObj == JSContext.LazyMisc.JAVA
-				                                || jsObj == JSContext.LazyMisc.PRINT);
+				                                || (jsObj.shape != null && jsObj.shape.isBuiltin()));
 				if (ownOffset < 0 || isProtectedSingleton) {
 					MethodHandle test;
 					JSObject     proto = (ownOffset < 0) ? jsObj.getPrototype() : null;
@@ -2455,21 +2451,21 @@ public class JSLinker {
 			if (strRes != null || "search".equals(methodName) || "match".equals(methodName)) {
 				return strRes;
 			}
-			Object member = JSContext.LazyPrimitiveConstructors.STRING_PROTOTYPE.get(methodName);
+			Object member = JSContext.currentStringPrototype().get(methodName);
 			if (member instanceof JSFunction func) {
 				return func.call(null, target, args);
 			}
 		}
 
 		if (target instanceof Number) {
-			Object member = JSContext.LazyPrimitiveConstructors.NUMBER_PROTOTYPE.get(methodName);
+			Object member = JSContext.currentNumberPrototype().get(methodName);
 			if (member instanceof JSFunction func) {
 				return func.call(null, target, args);
 			}
 		}
 
 		if (target instanceof Boolean) {
-			Object member = JSContext.LazyPrimitiveConstructors.BOOLEAN_PROTOTYPE.get(methodName);
+			Object member = JSContext.currentBooleanPrototype().get(methodName);
 			if (member instanceof JSFunction func) {
 				return func.call(null, target, args);
 			}
@@ -2686,16 +2682,7 @@ public class JSLinker {
 			int t = transitions.getAndIncrement();
 			if (t < 2) {
 				MethodHandle selfFallback = MethodHandles.insertArguments(MH_GET_SCOPE_OR_GLOBAL_FALLBACK, 0, site, name, slot, transitions);
-				if (BuiltinProtector.isGlobalSlotValid(slot)) {
-					SwitchPoint sp = BuiltinProtector.getGlobalSlotSwitchPoint(slot);
-					Object      c  = BuiltinProtector.getGlobalConstant(slot);
-					if (sp != null && !sp.hasBeenInvalidated() && c != null) {
-						MethodHandle constTarget = MethodHandles.dropArguments(MethodHandles.constant(Object.class, c), 0, JSObject.class, JSContext.class);
-						MethodHandle guarded     = MethodHandles.guardWithTest(MH_IS_NULL_SCOPE, constTarget, selfFallback);
-						site.setTarget(sp.guardWithTest(guarded, selfFallback));
-						return val;
-					}
-				} else if (cx != null && !BuiltinProtector.isProtectedGlobalSlot(slot)) {
+				if (cx != null) {
 					SwitchPoint sp = cx.getStableSlotSwitchPoint(slot);
 					if (sp != null && !sp.hasBeenInvalidated()) {
 						MethodHandle constTarget = MethodHandles.dropArguments(MethodHandles.constant(Object.class, val), 0, JSObject.class, JSContext.class);
@@ -2768,7 +2755,7 @@ public class JSLinker {
 
 	private static Object invokeMathFallback(JSContext cx, String method, Object[] args) throws Throwable {
 		JSContext effCx   = (cx != null) ? cx : JSContext.current();
-		Object    mathObj = (effCx != null) ? effCx.get("Math") : JSContext.LazyMath.MATH;
+		Object    mathObj = (effCx != null) ? effCx.get("Math") : JSContext.currentMath();
 		if (mathObj instanceof JSObject mo) {
 			Object fn = mo.get(method);
 			if (fn instanceof JSFunction jsFn) {
@@ -3098,7 +3085,7 @@ public class JSLinker {
 
 		// 防止提前加载
 		if (JSContext.lazyDateLoaded && ctor == JSContext.LazyDate.DATE) {
-			return ((JSFunction) ctor).call(null, new JSContext.JSDate(0, JSContext.LazyDate.DATE_PROTOTYPE), args);
+			return ((JSFunction) ctor).call(null, new JSContext.JSDate(0, JSContext.currentDatePrototype()), args);
 		}
 
 		if (ctor instanceof JSFunction func) {

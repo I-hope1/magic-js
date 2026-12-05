@@ -14,18 +14,18 @@ public class BuiltinProtectorTest {
 
 	@BeforeAll
 	public static void saveOriginalPrototypes() {
-		originalPush = JSContext.LazyBuiltins.ARRAY_PROTOTYPE.get("push");
-		originalIterator = JSContext.LazyBuiltins.ARRAY_PROTOTYPE.get(JSSymbol.ITERATOR);
+		originalPush = JSContext.currentArrayPrototype().get("push");
+		originalIterator = JSContext.currentArrayPrototype().get(JSSymbol.ITERATOR);
 	}
 
 	@BeforeEach
 	@AfterEach
 	public void resetProtectorState() {
 		if (originalPush != null) {
-			JSContext.LazyBuiltins.ARRAY_PROTOTYPE.put("push", originalPush);
+			JSContext.currentArrayPrototype().put("push", originalPush);
 		}
 		if (originalIterator != null) {
-			JSContext.LazyBuiltins.ARRAY_PROTOTYPE.put(JSSymbol.ITERATOR, originalIterator);
+			JSContext.currentArrayPrototype().put(JSSymbol.ITERATOR, originalIterator);
 		}
 		BuiltinProtector.resetAll();
 	}

@@ -194,6 +194,7 @@ public class JSObject {
 	}
 
 	private boolean isArrayPrototype;
+	private boolean isObjectPrototype;
 
 	/** 当原型链对象曾被挂载过数字下标 / NaN / Infinity 属性时置位（用于守护稀疏数组读取快速加法）。 */
 	public static volatile boolean PROTO_NUMERIC_KEY_DIRTY = false;
@@ -210,6 +211,14 @@ public class JSObject {
 
 	public void setIsArrayPrototype(boolean isArrayPrototype) {
 		this.isArrayPrototype = isArrayPrototype;
+	}
+
+	public boolean isObjectPrototype() {
+		return isObjectPrototype;
+	}
+
+	public void setIsObjectPrototype(boolean isObjectPrototype) {
+		this.isObjectPrototype = isObjectPrototype;
 	}
 
 	private boolean isPrototypeTarget() {
@@ -252,15 +261,12 @@ public class JSObject {
 	}
 
 	public JSObject getPrototype() {
-		if (this == JSContext.LazyObject.OBJECT_PROTOTYPE) {
-			return null;
-		}
 		return prototype;
 	}
 
 	public void setPrototype(JSObject prototype) {
-		if (this == JSContext.LazyObject.OBJECT_PROTOTYPE) {
-			throw new RuntimeException("TypeError: Immutable prototype object '#<Object>' cannot have their prototype set");
+		if (this.isObjectPrototype) {
+			throw JSContext.makeTypeError("Immutable prototype object '#<Object>' cannot have their prototype set");
 		}
 		// ECMAScript 原型链成环防护检测
 		if (prototype == this.prototype) {
@@ -289,18 +295,18 @@ public class JSObject {
 	//endregion
 	//region 构造器
 	public JSObject() {
-		this.prototype = JSContext.LazyObject.OBJECT_PROTOTYPE;
+		this.prototype = JSContext.currentObjectPrototype();
 	}
 
 	public JSObject(JSShape shape) {
 		this.shape = shape;
-		this.prototype = JSContext.LazyObject.OBJECT_PROTOTYPE;
+		this.prototype = JSContext.currentObjectPrototype();
 	}
 
 	public JSObject(JSShape shape, long doubleMask) {
 		this.shape = shape;
 		this.doubleFieldMask = doubleMask;
-		this.prototype = JSContext.LazyObject.OBJECT_PROTOTYPE;
+		this.prototype = JSContext.currentObjectPrototype();
 	}
 
 	public JSObject(JSObject prototype) {

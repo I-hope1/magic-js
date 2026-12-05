@@ -32,11 +32,11 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	//region 构造函数
 
 	public JSArray() {
-		super(JSContext.LazyArray.ARRAY_PROTOTYPE);
+		super(JSContext.currentArrayPrototype());
 	}
 
 	public JSArray(int initialCapacity) {
-		super(JSContext.LazyArray.ARRAY_PROTOTYPE);
+		super(JSContext.currentArrayPrototype());
 		if (initialCapacity > 0) {
 			int cap = Math.min(initialCapacity, MAX_DENSE_CAPACITY);
 			int actualCap = Math.max(cap, INITIAL_DENSE_CAPACITY);
@@ -49,7 +49,7 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	}
 
 	public JSArray(JSObject prototype) {
-		super(prototype != null ? prototype : JSContext.LazyArray.ARRAY_PROTOTYPE);
+		super(prototype != null ? prototype : JSContext.currentArrayPrototype());
 	}
 
 	public JSArray(JSShape shape, JSObject prototype) {
@@ -57,7 +57,7 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	}
 
 	public JSArray(Collection<?> initial) {
-		super(JSContext.LazyArray.ARRAY_PROTOTYPE);
+		super(JSContext.currentArrayPrototype());
 		if (initial != null) {
 			int sz = initial.size();
 			if (sz > 0 && sz <= MAX_DENSE_CAPACITY) {
@@ -81,7 +81,7 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	}
 
 	public JSArray(Iterable<?> initial) {
-		super(JSContext.LazyArray.ARRAY_PROTOTYPE);
+		super(JSContext.currentArrayPrototype());
 		if (initial != null) {
 			if (initial instanceof Collection<?> c) {
 				int sz = c.size();
@@ -558,7 +558,7 @@ public class JSArray extends JSObject implements Iterable<Object> {
 		return (arr.doubleElements != null || arr.denseSize == 0)
 		       && arr.shape.propertyCount == 0
 		       && arr.sparse.isEmpty()
-		       && arr.getPrototype() == JSContext.LazyArray.ARRAY_PROTOTYPE;
+		       && arr.getPrototype() != null && arr.getPrototype().isArrayPrototype();
 	}
 
 	//endregion
@@ -863,11 +863,11 @@ public class JSArray extends JSObject implements Iterable<Object> {
 
 	@Override
 	public JSObject getPrototype() {
-		if (this == JSContext.LazyArray.ARRAY_PROTOTYPE) {
+		if (this.isArrayPrototype()) {
 			return super.getPrototype();
 		}
 		JSObject p = super.getPrototype();
-		return p != null ? p : JSContext.LazyArray.ARRAY_PROTOTYPE;
+		return p != null ? p : JSContext.currentArrayPrototype();
 	}
 
 	@Override

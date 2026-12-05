@@ -5,24 +5,26 @@ import java.util.regex.Pattern;
 import java.util.regex.PatternSyntaxException;
 
 public class JSRegExp extends JSObject {
-	public static final JSObject REGEXP_PROTOTYPE = new JSObject();
-
-	static {
-		REGEXP_PROTOTYPE.put("test", JSContext.makeMethod("test", 1, (cx, thisObj, args) -> {
+	public static JSObject createRegExpPrototype(JSObject objectProto) {
+		JSObject proto = new JSObject(objectProto);
+		proto.put("test", JSContext.makeMethod("test", 1, (cx, thisObj, args) -> {
 			if (thisObj instanceof JSRegExp r) {
 				String str = args.length > 0 && args[0] != null ? JSOps.toStr(args[0]) : "";
 				return r.test(str);
 			}
 			return false;
 		}));
-		REGEXP_PROTOTYPE.put("exec", JSContext.makeMethod("exec", 1, (cx, thisObj, args) -> {
+		proto.put("exec", JSContext.makeMethod("exec", 1, (cx, thisObj, args) -> {
 			if (thisObj instanceof JSRegExp r) {
 				String str = args.length > 0 && args[0] != null ? JSOps.toStr(args[0]) : "";
 				return r.exec(str);
 			}
 			return null;
 		}));
+		return proto;
 	}
+
+	public static final JSObject REGEXP_PROTOTYPE = createRegExpPrototype(null);
 
 	private final String pattern;
 	private final String flags;
@@ -35,7 +37,7 @@ public class JSRegExp extends JSObject {
 	private int lastIndex = 0;
 
 	public JSRegExp(String pattern, String flags) {
-		super(REGEXP_PROTOTYPE);
+		super(JSContext.currentRegExpPrototype());
 		this.pattern = pattern == null ? "" : pattern;
 		this.flags = flags == null ? "" : flags;
 

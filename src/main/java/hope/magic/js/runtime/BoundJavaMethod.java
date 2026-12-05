@@ -20,7 +20,7 @@ public class BoundJavaMethod extends JSObject implements JSFunction {
 	public final boolean isStatic;
 
 	public BoundJavaMethod(Object target, Class<?> targetClass, String methodName, int length, boolean isStatic) {
-		super(METHOD_SHAPE, JSContext.LazyFunction.FUNCTION_PROTOTYPE);
+		super(METHOD_SHAPE, JSContext.currentFunctionPrototype());
 		this.target = target;
 		this.targetClass = targetClass;
 		this.methodName = Objects.requireNonNull(methodName, "methodName");
@@ -50,7 +50,7 @@ public class BoundJavaMethod extends JSObject implements JSFunction {
 	@Override
 	public JSObject getPrototype() {
 		JSObject p = super.getPrototype();
-		return p != null ? p : JSContext.LazyFunction.FUNCTION_PROTOTYPE;
+		return p != null ? p : JSContext.currentFunctionPrototype();
 	}
 
 	@Override

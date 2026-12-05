@@ -27,15 +27,15 @@ public class JSPromise extends JSObject {
 	public final JSContext cx;
 
 	public JSPromise() {
-		this(JSContext.current(), JSContext.LazyBuiltins.PROMISE_PROTOTYPE);
+		this(JSContext.current(), JSContext.currentPromisePrototype());
 	}
 
 	public JSPromise(JSContext cx) {
-		this(cx != null ? cx : JSContext.current(), JSContext.LazyBuiltins.PROMISE_PROTOTYPE);
+		this(cx != null ? cx : JSContext.current(), JSContext.currentPromisePrototype());
 	}
 
 	public JSPromise(JSContext cx, JSObject proto) {
-		super(proto != null ? proto : JSContext.LazyBuiltins.PROMISE_PROTOTYPE);
+		super(proto != null ? proto : JSContext.currentPromisePrototype());
 		this.cx = cx != null ? cx : JSContext.current();
 	}
 

@@ -194,7 +194,7 @@ public class JSModuleManager {
 		private final JSModule        currentModule;
 
 		public RequireFunction(JSModuleManager manager, JSModule currentModule) {
-			super(JSContext.LazyFunction.FUNCTION_PROTOTYPE);
+			super(JSContext.currentFunctionPrototype());
 			this.manager = manager;
 			this.currentModule = currentModule;
 

@@ -341,7 +341,7 @@ public class JSContext {
 		@Override
 		public JSObject getPrototype() {
 			JSObject p = super.getPrototype();
-			return p != null ? p : LazyFunction.FUNCTION_PROTOTYPE;
+			return p != null ? p : currentFunctionPrototype();
 		}
 
 		@Override
@@ -593,12 +593,12 @@ public class JSContext {
 				}
 				return args[0];
 			}
-			return new JSObject(LazyObject.OBJECT_PROTOTYPE);
+			return new JSObject(currentObjectPrototype());
 		}
 
 		@Override
 		public Object call0(JSContext cx, Object thisObj) {
-			return new JSObject(LazyObject.OBJECT_PROTOTYPE);
+			return new JSObject(currentObjectPrototype());
 		}
 
 		@Override
@@ -606,7 +606,7 @@ public class JSContext {
 			if (a0 != null && a0 != JSUndefined.INSTANCE) {
 				return a0;
 			}
-			return new JSObject(LazyObject.OBJECT_PROTOTYPE);
+			return new JSObject(currentObjectPrototype());
 		}
 
 		@Override
@@ -627,7 +627,7 @@ public class JSContext {
 		@Override
 		public JSObject getPrototype() {
 			JSObject p = super.getPrototype();
-			return (p != null && p != LazyObject.OBJECT_PROTOTYPE) ? p : LazyFunction.FUNCTION_PROTOTYPE;
+			return (p != null && !p.isObjectPrototype()) ? p : currentFunctionPrototype();
 		}
 
 		@Override
@@ -782,6 +782,7 @@ public class JSContext {
 
 		public JSBuiltinMethod(String name, int length, JSFunction fn) {
 			super(METHOD_SHAPE, null);
+			this.realm = CURRENT.get();
 			this.obj0 = name;
 			this.prim1 = Double.doubleToRawLongBits((double) length);
 			this.doubleFieldMask = (1L << 1);
@@ -795,7 +796,8 @@ public class JSContext {
 		@Override
 		public JSObject getPrototype() {
 			JSObject p = super.getPrototype();
-			return p != null ? p : LazyFunction.FUNCTION_PROTOTYPE;
+			if (p != null) return p;
+			return this.realm != null ? this.realm.getFunctionPrototype() : currentFunctionPrototype();
 		}
 
 		private static JSContext ensureCx(JSContext cx) {
@@ -885,7 +887,7 @@ public class JSContext {
 		@Override
 		public JSObject getPrototype() {
 			JSObject p = super.getPrototype();
-			return p != null ? p : LazyFunction.FUNCTION_PROTOTYPE;
+			return p != null ? p : currentFunctionPrototype();
 		}
 
 		@Override
@@ -904,7 +906,7 @@ public class JSContext {
 
 	public static class JSArguments extends JSObject {
 		public JSArguments(JSFunction callee, Object[] args) {
-			super(LazyObject.OBJECT_PROTOTYPE);
+			super(currentObjectPrototype());
 			int len = (args != null) ? args.length : 0;
 			put("length", (double) len);
 			if (callee != null) {
@@ -924,7 +926,7 @@ public class JSContext {
 		private final JSFunction fn;
 
 		public JSBuiltinConstructor(String name, int length, JSObject prototype, JSFunction fn) {
-			super(LazyFunction.FUNCTION_PROTOTYPE);
+			super(currentFunctionPrototype());
 			put("name", name);
 			put("length", length);
 			put("prototype", prototype);
@@ -937,7 +939,7 @@ public class JSContext {
 		@Override
 		public JSObject getPrototype() {
 			JSObject p = super.getPrototype();
-			return (p != null && p != LazyObject.OBJECT_PROTOTYPE) ? p : LazyFunction.FUNCTION_PROTOTYPE;
+			return (p != null && !p.isObjectPrototype()) ? p : currentFunctionPrototype();
 		}
 
 		@Override
@@ -1031,7 +1033,7 @@ public class JSContext {
 		static final JSObject JAVAX_PKG = new PackageObject("javax");
 		static final JSObject JAVA      = createJavaObject();
 
-		private static JSObject createJavaObject() {
+		static JSObject createJavaObject() {
 			JSObject javaObj = new JSObject();
 			javaObj.put("type", makeMethod("type", 1, (cx, thisObj, args) -> {
 				if (args.length == 0 || args[0] == null) {
@@ -1251,14 +1253,58 @@ public class JSContext {
 			}
 			return (cx != null ? cx : JSContext.current()).eval(s);
 		});
+
+		static JSBuiltinMethod createPrint() { return makeMethod("print", 1, PRINT); }
+		static JSBuiltinMethod createImportClass() { return makeMethod("importClass", 1, IMPORT_CLASS); }
+		static JSBuiltinMethod createImportPackage() { return makeMethod("importPackage", 1, IMPORT_PACKAGE); }
+		static JSObject createRegExp(JSObject regExpProto) {
+			JSBuiltinConstructor ctor = new JSBuiltinConstructor("RegExp", 2, regExpProto, REGEXP);
+			regExpProto.put("constructor", ctor);
+			return ctor;
+		}
+		static JSBuiltinMethod createParseInt() {
+			return makeMethod("parseInt", 2, (cx, thisObj, args) -> {
+				Object s = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				Object r = args.length > 1 ? args[1] : JSUndefined.INSTANCE;
+				return JSOps.parseInt(s, r);
+			});
+		}
+		static JSBuiltinMethod createParseFloat() {
+			return makeMethod("parseFloat", 1, (cx, thisObj, args) -> {
+				Object s = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				return JSOps.parseFloat(s);
+			});
+		}
+		static JSBuiltinMethod createIsNaN() {
+			return makeMethod("isNaN", 1, (cx, thisObj, args) -> {
+				Object v = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				return JSOps.isNaN(v);
+			});
+		}
+		static JSBuiltinMethod createIsFinite() {
+			return makeMethod("isFinite", 1, (cx, thisObj, args) -> {
+				Object v = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				return JSOps.isFinite(v);
+			});
+		}
+		static JSBuiltinMethod createEval() {
+			return makeMethod("eval", 1, (cx, thisObj, args) -> {
+				if (args.length == 0) return JSUndefined.INSTANCE;
+				Object arg = args[0];
+				if (!(arg instanceof String s)) {
+					return arg;
+				}
+				return (cx != null ? cx : JSContext.current()).eval(s);
+			});
+		}
 	}
 
 	static class LazyConsole {
-		static final JSObject CONSOLE = createConsole();
-		private static JSObject createConsole() {
-			JSShape  shape = JSShape.createStaticPrototypeShape(List.of("log"));
-			JSObject c     = new JSObject(shape, null);
-			c.put("log", LazyMisc.PRINT);
+		private static final JSShape CONSOLE_SHAPE = JSShape.createStaticPrototypeShape(List.of("log"));
+		static final JSObject CONSOLE = createConsole(LazyMisc.PRINT, null);
+		static JSObject createConsole(JSFunction printFn, JSObject objectProto) {
+			JSObject c = new JSObject(CONSOLE_SHAPE, objectProto);
+			c.put("log", printFn);
 			return c;
 		}
 	}
@@ -1274,7 +1320,7 @@ public class JSContext {
 		private static final JSShape      MATH_SHAPE = JSShape.createStaticPrototypeShape(MATH_PROPS);
 		static final         JSObject     MATH       = createMath();
 
-		private static JSObject createMath() {
+		static JSObject createMath() {
 			JSObject math = new JSObject(MATH_SHAPE, null);
 			math.put("PI", Math.PI);
 			math.put("E", Math.E);
@@ -1319,13 +1365,16 @@ public class JSContext {
 		 "defineProperty", "defineProperties", "getOwnPropertyDescriptor", "getOwnPropertyDescriptors", "keys"
 		);
 
-		static final JSObject            OBJECT_PROTOTYPE = createObjectPrototype();
-		static final JSObjectConstructor OBJECT           = createObjectConstructor(OBJECT_PROTOTYPE);
+		private static final JSShape OBJECT_PROTO_SHAPE = JSShape.createStaticPrototypeShape(OBJECT_PROTO_PROPS);
+		private static final JSShape OBJECT_CTOR_SHAPE  = JSShape.createStaticPrototypeShape(OBJECT_CTOR_PROPS);
 
-		private static JSObject createObjectPrototype() {
-			// 原型链顶端：Object.prototype 原型严格为 null，采用批量烘焙终态 Shape
-			JSShape  shape = JSShape.createStaticPrototypeShape(OBJECT_PROTO_PROPS);
-			JSObject proto = new JSObject(shape, null);
+		static final JSObject            OBJECT_PROTOTYPE = createObjectPrototype();
+		static final JSObjectConstructor OBJECT           = createObjectConstructor(OBJECT_PROTOTYPE, null);
+
+		static JSObject createObjectPrototype() {
+			// 原型链顶端：Object.prototype 原型严格为 null，共享不可变终态 Shape
+			JSObject proto = new JSObject(OBJECT_PROTO_SHAPE, null);
+			proto.setIsObjectPrototype(true);
 			proto.put("hasOwnProperty", makeMethod("hasOwnProperty", 1, (cx, thisObj, args) -> {
 				if (args.length == 0) return Boolean.FALSE;
 				String key = JSOps.toPropertyKey(args[0]);
@@ -1394,16 +1443,15 @@ public class JSContext {
 			return proto;
 		}
 
-		private static JSObjectConstructor createObjectConstructor(JSObject proto) {
-			JSShape             shape = JSShape.createStaticPrototypeShape(OBJECT_CTOR_PROPS);
-			JSObjectConstructor ctor  = new JSObjectConstructor(shape, proto);
+		static JSObjectConstructor createObjectConstructor(JSObject proto, JSObject funcProto) {
+			JSObjectConstructor ctor  = new JSObjectConstructor(OBJECT_CTOR_SHAPE, funcProto != null ? funcProto : proto);
 			proto.put("constructor", ctor);
 
 			// 固有属性 (Own Properties)
 			ctor.put("name", "Object");
 			ctor.put("length", 1);
 			ctor.put("prototype", proto);
-			ctor.put("is", JSObjectIsFunction.INSTANCE);
+			ctor.put("is", new JSObjectIsFunction());
 
 			// 元编程静态方法
 			ctor.put("getPrototypeOf", makeMethod("getPrototypeOf", 1, (cx, thisObj, args) -> {
@@ -1896,13 +1944,18 @@ public class JSContext {
 		 };
 
 		static final JSObject           VALUES_FN       = makeMethod("values", 0, (cx, thisObj, args) -> new JSArrayIterator(toObject(thisObj)));
+		private static final JSShape    ARRAY_PROTO_SHAPE = JSShape.createStaticPrototypeShape(ARRAY_PROTO_PROPS);
+		private static final JSShape    ARRAY_CTOR_SHAPE  = JSShape.createStaticPrototypeShape(ARRAY_CTOR_PROPS, ARRAY_CTOR_TYPES);
 		static final JSArray            ARRAY_PROTOTYPE = createArrayPrototype(LazyObject.OBJECT_PROTOTYPE);
-		static final JSArrayConstructor ARRAY           = createArrayConstructor(ARRAY_PROTOTYPE);
+		static final JSArrayConstructor ARRAY           = createArrayConstructor(ARRAY_PROTOTYPE, null);
 
-		private static JSArray createArrayPrototype(JSObject objectProto) {
-			JSShape  shape = JSShape.createStaticPrototypeShape(ARRAY_PROTO_PROPS);
-			JSObject proto = objectProto != null ? objectProto : LazyObject.OBJECT_PROTOTYPE;
-			return new JSArray(shape, objectProto);
+		static JSArray createArrayPrototype(JSObject objectProto) {
+			JSObject parent = objectProto != null ? objectProto : currentObjectPrototype();
+			JSArray  arrProto = new JSArray(ARRAY_PROTO_SHAPE, parent);
+			arrProto.put("length", 0.0);
+			mountArrayPrototypeMethods(arrProto);
+			arrProto.setIsArrayPrototype(true);
+			return arrProto;
 		}
 
 		static boolean isArray(Object arg) {
@@ -1916,11 +1969,11 @@ public class JSContext {
 			return cur instanceof JSArray;
 		}
 
-		private static JSArrayConstructor createArrayConstructor(JSObject proto) {
-			JSShape            shape = JSShape.createStaticPrototypeShape(ARRAY_CTOR_PROPS, ARRAY_CTOR_TYPES);
-			JSArrayConstructor ctor  = new JSArrayConstructor(shape, LazyFunction.FUNCTION_PROTOTYPE);
+		static JSArrayConstructor createArrayConstructor(JSObject proto, JSObject funcProto) {
+			JSArrayConstructor ctor = new JSArrayConstructor(ARRAY_CTOR_SHAPE, funcProto != null ? funcProto : currentFunctionPrototype());
+			proto.setIsArrayPrototype(false);
 			proto.put("constructor", ctor);
-			proto.put("length", 0.0);
+			proto.setIsArrayPrototype(true);
 
 			ctor.setSlot(0, "Array");
 			ctor.setDoubleSlot(1, 1.0);
@@ -2092,9 +2145,6 @@ public class JSContext {
 			 (cx2, thisObj2, args2) -> thisObj2,
 			 null, false);
 
-			mountArrayPrototypeMethods(proto);
-			proto.setIsArrayPrototype(true);
-			BuiltinProtector.resetAll();
 			return ctor;
 		}
 
@@ -2715,8 +2765,9 @@ public class JSContext {
 				return "[object Array]";
 			}));
 
-			proto.put("values", VALUES_FN);
-			proto.put(JSSymbol.ITERATOR, VALUES_FN);
+			JSObject valuesFn = makeMethod("values", 0, (cx, thisObj, args) -> new JSArrayIterator(toObject(thisObj)));
+			proto.put("values", valuesFn);
+			proto.put(JSSymbol.ITERATOR, valuesFn);
 		}
 
 		/**
@@ -3012,7 +3063,7 @@ public class JSContext {
 			private       boolean done  = false;
 
 			public JSArrayIterator(Object target) {
-				super(LazyObject.OBJECT_PROTOTYPE);
+				super(currentObjectPrototype());
 				this.target = target;
 				this.length = toLength(target);
 				put("next", makeMethod("next", 0, (cx, thisObj, args) -> {
@@ -3039,7 +3090,7 @@ public class JSContext {
 			private       boolean done  = false;
 
 			public JSStringIterator(String str) {
-				super(LazyObject.OBJECT_PROTOTYPE);
+				super(currentObjectPrototype());
 				this.str = str;
 				put("next", makeMethod("next", 0, (cx, thisObj, args) -> {
 					JSObject res = new JSObject();
@@ -3194,19 +3245,19 @@ public class JSContext {
 	}
 
 	public static JSOps.JSException makeTypeError(String message) {
-		return new JSOps.JSException(LazyErrors.createErrorInstance(LazyErrors.TYPE_ERROR, message));
+		return new JSOps.JSException(LazyErrors.createErrorInstance(currentTypeErrorCtor(), message));
 	}
 
 	public static JSOps.JSException makeRangeError(String message) {
-		return new JSOps.JSException(LazyErrors.createErrorInstance(LazyErrors.RANGE_ERROR, message));
+		return new JSOps.JSException(LazyErrors.createErrorInstance(currentRangeErrorCtor(), message));
 	}
 
 	public static JSOps.JSException makeError(String message) {
-		return new JSOps.JSException(LazyErrors.createErrorInstance(LazyErrors.ERROR, message));
+		return new JSOps.JSException(LazyErrors.createErrorInstance(currentErrorCtor(), message));
 	}
 
 	public static JSOps.JSException makeSyntaxError(String message) {
-		return new JSOps.JSException(LazyErrors.createErrorInstance(LazyErrors.SYNTAX_ERROR, message));
+		return new JSOps.JSException(LazyErrors.createErrorInstance(currentSyntaxErrorCtor(), message));
 	}
 
 	public static class LazyErrors {
@@ -3258,7 +3309,7 @@ public class JSContext {
 
 			class JSErrorConstructor extends JSObject implements JSFunction {
 				public JSErrorConstructor() {
-					super(LazyFunction.FUNCTION_PROTOTYPE);
+					super(currentFunctionPrototype());
 					put("prototype", proto);
 					put("name", errorName);
 					put("length", 1);
@@ -3268,7 +3319,7 @@ public class JSContext {
 				@Override
 				public JSObject getPrototype() {
 					JSObject p = super.getPrototype();
-					return (p != null && p != LazyObject.OBJECT_PROTOTYPE) ? p : LazyFunction.FUNCTION_PROTOTYPE;
+					return (p != null && !p.isObjectPrototype()) ? p : currentFunctionPrototype();
 				}
 
 				@Override
@@ -3300,7 +3351,7 @@ public class JSContext {
 		public boolean revoked;
 
 		public JSProxy(Object target, Object handler) {
-			super(LazyObject.OBJECT_PROTOTYPE);
+			super(currentObjectPrototype());
 			this.target = target;
 			this.handler = handler;
 		}
@@ -3372,7 +3423,7 @@ public class JSContext {
 
 	public static class ProxyConstructor extends JSObject implements JSFunction {
 		public ProxyConstructor() {
-			super(LazyFunction.FUNCTION_PROTOTYPE);
+			super(currentFunctionPrototype());
 			put("name", "Proxy");
 			put("length", 2);
 			put("revocable", makeMethod("revocable", 2, (cx, thisObj, args) -> {
@@ -3395,7 +3446,7 @@ public class JSContext {
 		@Override
 		public JSObject getPrototype() {
 			JSObject p = super.getPrototype();
-			return (p != null && p != LazyObject.OBJECT_PROTOTYPE) ? p : LazyFunction.FUNCTION_PROTOTYPE;
+			return (p != null && !p.isObjectPrototype()) ? p : currentFunctionPrototype();
 		}
 
 		@Override
@@ -3451,7 +3502,7 @@ public class JSContext {
 	public static class LazyReflect {
 		public static final JSObject REFLECT = createReflect();
 
-		private static JSObject createReflect() {
+		static JSObject createReflect() {
 			JSObject reflect = new JSObject();
 			reflect.put("construct", makeMethod("construct", 2, (cx, thisObj, args) -> {
 				if (args.length < 2) throw makeTypeError("Reflect.construct requires at least 2 arguments");
@@ -3481,9 +3532,9 @@ public class JSContext {
 
 		private static final Map<String, JSSymbol> SYMBOL_REGISTRY = new ConcurrentHashMap<>();
 
-		private static JSObject createSymbolPrototype() {
-			JSObject proto = new JSObject(LazyObject.OBJECT_PROTOTYPE);
-			proto.put("constructor", LazyObject.OBJECT);
+		static JSObject createSymbolPrototype() {
+			JSObject proto = new JSObject(currentObjectPrototype());
+			proto.put("constructor", currentObjectPrototype());
 			proto.put("toString", makeMethod("toString", 0, (cx, thisObj, args) -> {
 				if (thisObj instanceof JSSymbol sym) return sym.toString();
 				throw makeTypeError("Symbol.prototype.toString requires that 'this' be a Symbol");
@@ -3500,7 +3551,7 @@ public class JSContext {
 			return proto;
 		}
 
-		private static JSObject createSymbolConstructor(JSObject proto) {
+		static JSObject createSymbolConstructor(JSObject proto) {
 			JSBuiltinConstructor ctor = new JSBuiltinConstructor("Symbol", 0, proto, (cx, thisObj, args) -> {
 				String desc = (args.length > 0 && args[0] != JSUndefined.INSTANCE && args[0] != null) ? JSOps.toStr(args[0]) : null;
 				return new JSSymbol(desc);
@@ -3522,14 +3573,18 @@ public class JSContext {
 
 			ctor.put("for", makeMethod("for", 1, (cx, thisObj, args) -> {
 				String keyStr = (args.length > 0 && args[0] != JSUndefined.INSTANCE && args[0] != null) ? JSOps.toStr(args[0]) : "undefined";
-				return SYMBOL_REGISTRY.computeIfAbsent(keyStr, JSSymbol::new);
+				JSContext eff = cx != null ? cx : JSContext.current();
+				Map<String, JSSymbol> reg = eff != null ? eff.getSymbolRegistry() : SYMBOL_REGISTRY;
+				return reg.computeIfAbsent(keyStr, JSSymbol::new);
 			}));
 
 			ctor.put("keyFor", makeMethod("keyFor", 1, (cx, thisObj, args) -> {
 				if (args.length == 0 || !(args[0] instanceof JSSymbol sym)) {
 					throw makeTypeError("Symbol.keyFor requires that argument be a symbol");
 				}
-				for (Map.Entry<String, JSSymbol> entry : SYMBOL_REGISTRY.entrySet()) {
+				JSContext eff = cx != null ? cx : JSContext.current();
+				Map<String, JSSymbol> reg = eff != null ? eff.getSymbolRegistry() : SYMBOL_REGISTRY;
+				for (Map.Entry<String, JSSymbol> entry : reg.entrySet()) {
 					if (entry.getValue() == sym) return entry.getKey();
 				}
 				return JSUndefined.INSTANCE;
@@ -3549,8 +3604,8 @@ public class JSContext {
 		public static final JSObject STRING_PROTOTYPE = createStringPrototype();
 		public static final JSObject STRING           = createStringConstructor(STRING_PROTOTYPE);
 
-		private static JSObject createBooleanPrototype() {
-			JSObject proto = new JSObject(LazyObject.OBJECT_PROTOTYPE);
+		static JSObject createBooleanPrototype() {
+			JSObject proto = new JSObject(currentObjectPrototype());
 			proto.put("name", "Boolean");
 			proto.put("valueOf", makeMethod("valueOf", 0, (cx, thisObj, args) -> {
 				if (thisObj instanceof Boolean b) return b;
@@ -3569,7 +3624,7 @@ public class JSContext {
 			return proto;
 		}
 
-		private static JSObject createBooleanConstructor(JSObject proto) {
+		static JSObject createBooleanConstructor(JSObject proto) {
 			return new JSBuiltinConstructor("Boolean", 1, proto, (cx, thisObj, args) -> {
 				boolean b = args.length > 0 && JSOps.isTruthy(args[0]);
 				if (thisObj instanceof JSObject jo && jo.getPrototype() == proto) {
@@ -3580,8 +3635,8 @@ public class JSContext {
 			});
 		}
 
-		private static JSObject createNumberPrototype() {
-			JSObject proto = new JSObject(LazyObject.OBJECT_PROTOTYPE);
+		static JSObject createNumberPrototype() {
+			JSObject proto = new JSObject(currentObjectPrototype());
 			proto.put("name", "Number");
 			proto.put("valueOf", makeMethod("valueOf", 0, (cx, thisObj, args) -> {
 				if (thisObj instanceof Number n) return n;
@@ -3630,7 +3685,7 @@ public class JSContext {
 			return proto;
 		}
 
-		private static JSObject createNumberConstructor(JSObject proto) {
+		static JSObject createNumberConstructor(JSObject proto) {
 			JSObject ctor = new JSBuiltinConstructor("Number", 1, proto, (cx, thisObj, args) -> {
 				double d = args.length > 0 ? JSOps.toDouble(args[0]) : 0.0;
 				if (thisObj instanceof JSObject jo && jo.getPrototype() == proto) {
@@ -3647,8 +3702,8 @@ public class JSContext {
 			ctor.put("EPSILON", JSOps.EPSILON);
 			ctor.put("MAX_SAFE_INTEGER", (double) JSOps.MAX_SAFE_INTEGER);
 			ctor.put("MIN_SAFE_INTEGER", (double) JSOps.MIN_SAFE_INTEGER);
-			ctor.put("parseInt", LazyMisc.PARSE_INT);
-			ctor.put("parseFloat", LazyMisc.PARSE_FLOAT);
+			ctor.put("parseInt", CURRENT.get() != null ? CURRENT.get().getParseIntFn() : LazyMisc.createParseInt());
+			ctor.put("parseFloat", CURRENT.get() != null ? CURRENT.get().getParseFloatFn() : LazyMisc.createParseFloat());
 			ctor.put("isNaN", makeMethod("isNaN", 1, (cx, thisObj, args) -> {
 				Object v = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
 				return JSOps.numberIsNaN(v);
@@ -3668,8 +3723,8 @@ public class JSContext {
 			return ctor;
 		}
 
-		private static JSObject createStringPrototype() {
-			JSObject proto = new JSObject(LazyObject.OBJECT_PROTOTYPE);
+		static JSObject createStringPrototype() {
+			JSObject proto = new JSObject(currentObjectPrototype());
 			proto.put("name", "String");
 			proto.put("valueOf", makeMethod("valueOf", 0, (cx, thisObj, args) -> {
 				if (thisObj instanceof CharSequence s) return s.toString();
@@ -3699,7 +3754,7 @@ public class JSContext {
 			return proto;
 		}
 
-		private static JSObject createStringConstructor(JSObject proto) {
+		static JSObject createStringConstructor(JSObject proto) {
 			return new JSBuiltinConstructor("String", 1, proto, (cx, thisObj, args) -> {
 				String s;
 				if (args.length == 0) {
@@ -3758,12 +3813,12 @@ public class JSContext {
 
 		private static final DateTimeFormatter UTC_FORMATTER = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US).withZone(ZoneOffset.UTC);
 
+		private static final JSShape DATE_PROTO_SHAPE = JSShape.createStaticPrototypeShape(DATE_PROTO_PROPS);
 		public static final JSObject DATE_PROTOTYPE = createDatePrototype();
 		public static final JSObject DATE           = createDateConstructor(DATE_PROTOTYPE);
 
-		private static JSObject createDatePrototype() {
-			JSShape  shape = JSShape.createStaticPrototypeShape(DATE_PROTO_PROPS);
-			JSObject proto = new JSObject(shape, LazyObject.OBJECT_PROTOTYPE);
+		static JSObject createDatePrototype() {
+			JSObject proto = new JSObject(DATE_PROTO_SHAPE, currentObjectPrototype());
 
 			proto.put("getTime", makeMethod("getTime", 0, (cx, thisObj, args) -> {
 				if (thisObj instanceof JSDate d) return d.getTime();
@@ -4154,7 +4209,7 @@ public class JSContext {
 			return proto;
 		}
 
-		private static JSObject createDateConstructor(JSObject proto) {
+		static JSObject createDateConstructor(JSObject proto) {
 			JSBuiltinConstructor ctor = new JSBuiltinConstructor("Date", 7, proto, (cx, thisObj, args) -> {
 				double time;
 				if (args.length == 0) {
@@ -4220,8 +4275,8 @@ public class JSContext {
 		public static final JSObject FUNCTION_PROTOTYPE = createFunctionPrototype();
 		public static final JSObject FUNCTION           = createFunctionConstructor(null);
 
-		private static JSObject createFunctionPrototype() {
-			JSObject proto = new JSObject(LazyObject.OBJECT_PROTOTYPE);
+		static JSObject createFunctionPrototype() {
+			JSObject proto = new JSObject(currentObjectPrototype());
 			proto.put("name", "");
 			proto.put("length", 0);
 			proto.put("call", makeMethod("call", 1, (cx, thisObj, args) -> {
@@ -4260,7 +4315,8 @@ public class JSContext {
 		}
 
 		public static JSObject createFunctionConstructor(JSContext realm) {
-			JSBuiltinConstructor ctor = new JSBuiltinConstructor("Function", 1, FUNCTION_PROTOTYPE, (cx, thisObj, args) -> {
+			JSObject fnProto = realm != null ? realm.getFunctionPrototype() : FUNCTION_PROTOTYPE;
+			JSBuiltinConstructor ctor = new JSBuiltinConstructor("Function", 1, fnProto, (cx, thisObj, args) -> {
 				StringBuilder sb = new StringBuilder("(function anonymous(");
 				for (int i = 0; i < args.length - 1; i++) {
 					if (i > 0) sb.append(", ");
@@ -4300,8 +4356,8 @@ public class JSContext {
 			return JSUndefined.INSTANCE;
 		};
 
-		private static JSObject createPromisePrototype() {
-			JSObject proto = new JSObject(LazyObject.OBJECT_PROTOTYPE);
+		static JSObject createPromisePrototype() {
+			JSObject proto = new JSObject(currentObjectPrototype());
 			proto.put("name", "Promise");
 			proto.put("then", makeMethod("then", 2, (cx, thisObj, args) -> {
 				if (thisObj instanceof JSPromise p) {
@@ -4331,7 +4387,7 @@ public class JSContext {
 			return proto;
 		}
 
-		private static JSObject createPromiseConstructor(JSObject proto) {
+		static JSObject createPromiseConstructor(JSObject proto) {
 			JSBuiltinConstructor ctor = new JSBuiltinConstructor("Promise", 1, proto, (cx, thisObj, args) -> {
 				if (args.length == 0 || !(args[0] instanceof JSFunction executor)) {
 					throw makeTypeError("Promise resolver undefined is not a function");
@@ -4426,7 +4482,7 @@ public class JSContext {
 		}
 
 		public JSGlobalThis(JSContext cx) {
-			super(LazyObject.OBJECT_PROTOTYPE);
+			super(currentObjectPrototype());
 			this.cx = cx;
 		}
 
@@ -4642,7 +4698,7 @@ public class JSContext {
 
 	public static class Dollar262 extends JSObject {
 		public Dollar262(JSContext cx) {
-			super(LazyObject.OBJECT_PROTOTYPE);
+			super(currentObjectPrototype());
 			put("global", cx.getGlobalThis());
 			put("destroy", makeMethod("destroy", 0, (c, thisObj, args) -> JSUndefined.INSTANCE));
 			put("gc", makeMethod("gc", 0, (c, thisObj, args) -> {
@@ -4709,6 +4765,491 @@ public class JSContext {
 		return thisObj;
 	}
 
+
+	// ==================== Per-JSContext Isolated Realm Built-ins (Lazy) ====================
+	private JSObject            realmObjectProto;
+	private JSObjectConstructor realmObjectCtor;
+	private JSObject            realmFunctionProto;
+	private JSObject            realmFunctionCtor;
+	private JSArray             realmArrayProto;
+	private JSArrayConstructor  realmArrayCtor;
+	private JSObject            realmRegExpProto;
+	private JSObject            realmRegExpCtor;
+	private JSObject            realmPromiseProto;
+	private JSObject            realmPromiseCtor;
+	private JSObject            realmDateProto;
+	private JSObject            realmDateCtor;
+	private JSObject            realmBooleanProto;
+	private JSObject            realmBooleanCtor;
+	private JSObject            realmNumberProto;
+	private JSObject            realmNumberCtor;
+	private JSObject            realmStringProto;
+	private JSObject            realmStringCtor;
+	private JSObject            realmSymbolProto;
+	private JSObject            realmSymbolCtor;
+	private Map<String, JSSymbol> realmSymbolRegistry;
+	private JSObject            realmProxyCtor;
+	private JSObject            realmReflectObj;
+	private JSObject            realmMathObj;
+	private JSObject            realmJsonObj;
+	private JSObject            realmConsoleObj;
+	private JSObject            realmJavaObj;
+	private JSObject            realmPackagesObj;
+	private JSObject            realmJavaPkgObj;
+	private JSObject            realmJavaxPkgObj;
+	private JSObject            realmErrorCtor;
+	private JSObject            realmTypeErrorCtor;
+	private JSObject            realmRangeErrorCtor;
+	private JSObject            realmSyntaxErrorCtor;
+	private JSObject            realmReferenceErrorCtor;
+	private JSObject            realmUriErrorCtor;
+	private JSObject            realmEvalErrorCtor;
+	private JSBuiltinMethod     realmEvalFn;
+	private JSBuiltinMethod     realmParseIntFn;
+	private JSBuiltinMethod     realmParseFloatFn;
+	private JSBuiltinMethod     realmIsNaNFn;
+	private JSBuiltinMethod     realmIsFiniteFn;
+	private JSBuiltinMethod     realmPrintFn;
+	private JSBuiltinMethod     realmImportClassFn;
+	private JSBuiltinMethod     realmImportPackageFn;
+	private JSBuiltinMethod     realmQueueMicrotaskFn;
+
+	public JSObject getObjectPrototype() {
+		JSObject p = realmObjectProto;
+		if (p == null) {
+			p = LazyObject.createObjectPrototype();
+			realmObjectProto = p;
+		}
+		return p;
+	}
+
+	public JSObject getFunctionPrototype() {
+		JSObject p = realmFunctionProto;
+		if (p == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try {
+				p = LazyFunction.createFunctionPrototype();
+				realmFunctionProto = p;
+			} finally {
+				CURRENT.set(prev);
+			}
+		}
+		return p;
+	}
+
+	public JSObjectConstructor getObjectCtor() {
+		JSObjectConstructor c = realmObjectCtor;
+		if (c == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try {
+				c = LazyObject.createObjectConstructor(getObjectPrototype(), getFunctionPrototype());
+				realmObjectCtor = c;
+			} finally {
+				CURRENT.set(prev);
+			}
+		}
+		return c;
+	}
+
+	public JSArray getArrayPrototypeInstance() {
+		JSArray p = realmArrayProto;
+		if (p == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try {
+				p = LazyArray.createArrayPrototype(getObjectPrototype());
+				realmArrayProto = p;
+			} finally {
+				CURRENT.set(prev);
+			}
+		}
+		return p;
+	}
+
+	public JSArrayConstructor getArrayCtor() {
+		JSArrayConstructor c = realmArrayCtor;
+		if (c == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try {
+				c = LazyArray.createArrayConstructor(getArrayPrototypeInstance(), getFunctionPrototype());
+				realmArrayCtor = c;
+			} finally {
+				CURRENT.set(prev);
+			}
+		}
+		return c;
+	}
+
+	public JSObject getRegExpPrototype() {
+		JSObject p = realmRegExpProto;
+		if (p == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try {
+				p = JSRegExp.createRegExpPrototype(getObjectPrototype());
+				realmRegExpProto = p;
+			} finally {
+				CURRENT.set(prev);
+			}
+		}
+		return p;
+	}
+
+	public JSObject getRegExpCtor() {
+		JSObject c = realmRegExpCtor;
+		if (c == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try {
+				c = LazyMisc.createRegExp(getRegExpPrototype());
+				realmRegExpCtor = c;
+			} finally {
+				CURRENT.set(prev);
+			}
+		}
+		return c;
+	}
+
+	public JSObject getPromisePrototype() {
+		JSObject p = realmPromiseProto;
+		if (p == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try {
+				p = LazyPromise.createPromisePrototype();
+				realmPromiseProto = p;
+			} finally {
+				CURRENT.set(prev);
+			}
+		}
+		return p;
+	}
+
+	public JSObject getPromiseCtor() {
+		JSObject c = realmPromiseCtor;
+		if (c == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try {
+				c = LazyPromise.createPromiseConstructor(getPromisePrototype());
+				realmPromiseCtor = c;
+			} finally {
+				CURRENT.set(prev);
+			}
+		}
+		return c;
+	}
+
+	public JSObject getDatePrototype() {
+		JSObject p = realmDateProto;
+		if (p == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try {
+				p = LazyDate.createDatePrototype();
+				realmDateProto = p;
+			} finally {
+				CURRENT.set(prev);
+			}
+		}
+		return p;
+	}
+
+	public JSObject getDateCtor() {
+		JSObject c = realmDateCtor;
+		if (c == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try {
+				c = LazyDate.createDateConstructor(getDatePrototype());
+				realmDateCtor = c;
+			} finally {
+				CURRENT.set(prev);
+			}
+		}
+		return c;
+	}
+
+	public JSObject getBooleanPrototype() {
+		JSObject p = realmBooleanProto;
+		if (p == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try {
+				p = LazyPrimitiveConstructors.createBooleanPrototype();
+				realmBooleanProto = p;
+			} finally {
+				CURRENT.set(prev);
+			}
+		}
+		return p;
+	}
+
+	public JSObject getBooleanCtor() {
+		JSObject c = realmBooleanCtor;
+		if (c == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try {
+				c = LazyPrimitiveConstructors.createBooleanConstructor(getBooleanPrototype());
+				realmBooleanCtor = c;
+			} finally {
+				CURRENT.set(prev);
+			}
+		}
+		return c;
+	}
+
+	public JSObject getNumberPrototype() {
+		JSObject p = realmNumberProto;
+		if (p == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try {
+				p = LazyPrimitiveConstructors.createNumberPrototype();
+				realmNumberProto = p;
+			} finally {
+				CURRENT.set(prev);
+			}
+		}
+		return p;
+	}
+
+	public JSObject getNumberCtor() {
+		JSObject c = realmNumberCtor;
+		if (c == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try {
+				c = LazyPrimitiveConstructors.createNumberConstructor(getNumberPrototype());
+				realmNumberCtor = c;
+			} finally {
+				CURRENT.set(prev);
+			}
+		}
+		return c;
+	}
+
+	public JSObject getStringPrototype() {
+		JSObject p = realmStringProto;
+		if (p == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try {
+				p = LazyPrimitiveConstructors.createStringPrototype();
+				realmStringProto = p;
+			} finally {
+				CURRENT.set(prev);
+			}
+		}
+		return p;
+	}
+
+	public JSObject getStringCtor() {
+		JSObject c = realmStringCtor;
+		if (c == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try {
+				c = LazyPrimitiveConstructors.createStringConstructor(getStringPrototype());
+				realmStringCtor = c;
+			} finally {
+				CURRENT.set(prev);
+			}
+		}
+		return c;
+	}
+
+	public JSObject getSymbolPrototype() {
+		JSObject p = realmSymbolProto;
+		if (p == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try {
+				p = LazySymbol.createSymbolPrototype();
+				realmSymbolProto = p;
+			} finally {
+				CURRENT.set(prev);
+			}
+		}
+		return p;
+	}
+
+	public JSObject getSymbolCtor() {
+		JSObject c = realmSymbolCtor;
+		if (c == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try {
+				c = LazySymbol.createSymbolConstructor(getSymbolPrototype());
+				realmSymbolCtor = c;
+			} finally {
+				CURRENT.set(prev);
+			}
+		}
+		return c;
+	}
+
+	public Map<String, JSSymbol> getSymbolRegistry() {
+		Map<String, JSSymbol> r = realmSymbolRegistry;
+		if (r == null) {
+			r = new HashMap<>();
+			realmSymbolRegistry = r;
+		}
+		return r;
+	}
+
+	public JSObject getMathObj() {
+		JSObject m = realmMathObj;
+		if (m == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try {
+				m = LazyMath.createMath();
+				realmMathObj = m;
+			} finally {
+				CURRENT.set(prev);
+			}
+		}
+		return m;
+	}
+
+	public JSObject getJsonObj() {
+		JSObject j = realmJsonObj;
+		if (j == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try {
+				j = JSJSON.createJSONObject(getObjectPrototype());
+				realmJsonObj = j;
+			} finally {
+				CURRENT.set(prev);
+			}
+		}
+		return j;
+	}
+
+	public JSObject getConsoleObj() {
+		JSObject c = realmConsoleObj;
+		if (c == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try {
+				c = LazyConsole.createConsole(getPrintFn(), getObjectPrototype());
+				realmConsoleObj = c;
+			} finally {
+				CURRENT.set(prev);
+			}
+		}
+		return c;
+	}
+
+	public JSObject getErrorCtor() {
+		JSObject c = realmErrorCtor;
+		if (c == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try { c = LazyErrors.createErrorConstructor("Error"); realmErrorCtor = c; } finally { CURRENT.set(prev); }
+		}
+		return c;
+	}
+	public JSObject getTypeErrorCtor() {
+		JSObject c = realmTypeErrorCtor;
+		if (c == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try { c = LazyErrors.createErrorConstructor("TypeError"); realmTypeErrorCtor = c; } finally { CURRENT.set(prev); }
+		}
+		return c;
+	}
+	public JSObject getRangeErrorCtor() {
+		JSObject c = realmRangeErrorCtor;
+		if (c == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try { c = LazyErrors.createErrorConstructor("RangeError"); realmRangeErrorCtor = c; } finally { CURRENT.set(prev); }
+		}
+		return c;
+	}
+	public JSObject getSyntaxErrorCtor() {
+		JSObject c = realmSyntaxErrorCtor;
+		if (c == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try { c = LazyErrors.createErrorConstructor("SyntaxError"); realmSyntaxErrorCtor = c; } finally { CURRENT.set(prev); }
+		}
+		return c;
+	}
+	public JSObject getReferenceErrorCtor() {
+		JSObject c = realmReferenceErrorCtor;
+		if (c == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try { c = LazyErrors.createErrorConstructor("ReferenceError"); realmReferenceErrorCtor = c; } finally { CURRENT.set(prev); }
+		}
+		return c;
+	}
+	public JSObject getUriErrorCtor() {
+		JSObject c = realmUriErrorCtor;
+		if (c == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try { c = LazyErrors.createErrorConstructor("URIError"); realmUriErrorCtor = c; } finally { CURRENT.set(prev); }
+		}
+		return c;
+	}
+	public JSObject getEvalErrorCtor() {
+		JSObject c = realmEvalErrorCtor;
+		if (c == null) {
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try { c = LazyErrors.createErrorConstructor("EvalError"); realmEvalErrorCtor = c; } finally { CURRENT.set(prev); }
+		}
+		return c;
+	}
+
+	public JSBuiltinMethod getPrintFn() { if (realmPrintFn == null) realmPrintFn = LazyMisc.createPrint(); return realmPrintFn; }
+	public JSBuiltinMethod getImportClassFn() { if (realmImportClassFn == null) realmImportClassFn = LazyMisc.createImportClass(); return realmImportClassFn; }
+	public JSBuiltinMethod getImportPackageFn() { if (realmImportPackageFn == null) realmImportPackageFn = LazyMisc.createImportPackage(); return realmImportPackageFn; }
+	public JSBuiltinMethod getParseIntFn() { if (realmParseIntFn == null) realmParseIntFn = LazyMisc.createParseInt(); return realmParseIntFn; }
+	public JSBuiltinMethod getParseFloatFn() { if (realmParseFloatFn == null) realmParseFloatFn = LazyMisc.createParseFloat(); return realmParseFloatFn; }
+	public JSBuiltinMethod getIsNaNFn() { if (realmIsNaNFn == null) realmIsNaNFn = LazyMisc.createIsNaN(); return realmIsNaNFn; }
+	public JSBuiltinMethod getIsFiniteFn() { if (realmIsFiniteFn == null) realmIsFiniteFn = LazyMisc.createIsFinite(); return realmIsFiniteFn; }
+	public JSBuiltinMethod getEvalFn() { if (realmEvalFn == null) realmEvalFn = LazyMisc.createEval(); return realmEvalFn; }
+	public JSBuiltinMethod getQueueMicrotaskFn() { if (realmQueueMicrotaskFn == null) realmQueueMicrotaskFn = makeMethod("queueMicrotask", 1, LazyPromise.QUEUE_MICROTASK); return realmQueueMicrotaskFn; }
+
+	public static JSObject currentObjectPrototype() { JSContext cx = CURRENT.get(); return cx != null ? cx.getObjectPrototype() : LazyObject.OBJECT_PROTOTYPE; }
+	public static JSArray  currentArrayPrototype() { JSContext cx = CURRENT.get(); return cx != null ? cx.getArrayPrototypeInstance() : LazyArray.ARRAY_PROTOTYPE; }
+	public static JSObject currentFunctionPrototype() { JSContext cx = CURRENT.get(); return cx != null ? cx.getFunctionPrototype() : LazyFunction.FUNCTION_PROTOTYPE; }
+	public static JSObject currentRegExpPrototype() { JSContext cx = CURRENT.get(); return cx != null ? cx.getRegExpPrototype() : JSRegExp.REGEXP_PROTOTYPE; }
+	public static JSObject currentPromisePrototype() { JSContext cx = CURRENT.get(); return cx != null ? cx.getPromisePrototype() : LazyPromise.PROMISE_PROTOTYPE; }
+	public static JSObject currentDatePrototype() { JSContext cx = CURRENT.get(); return cx != null ? cx.getDatePrototype() : LazyDate.DATE_PROTOTYPE; }
+	public static JSObject currentBooleanPrototype() { JSContext cx = CURRENT.get(); return cx != null ? cx.getBooleanPrototype() : LazyPrimitiveConstructors.BOOLEAN_PROTOTYPE; }
+	public static JSObject currentNumberPrototype() { JSContext cx = CURRENT.get(); return cx != null ? cx.getNumberPrototype() : LazyPrimitiveConstructors.NUMBER_PROTOTYPE; }
+	public static JSObject currentStringPrototype() { JSContext cx = CURRENT.get(); return cx != null ? cx.getStringPrototype() : LazyPrimitiveConstructors.STRING_PROTOTYPE; }
+	public static JSObject currentSymbolPrototype() { JSContext cx = CURRENT.get(); return cx != null ? cx.getSymbolPrototype() : LazySymbol.SYMBOL_PROTOTYPE; }
+	public static JSObject currentMath() { JSContext cx = CURRENT.get(); return cx != null ? cx.getMathObj() : LazyMath.MATH; }
+	public static JSObject currentErrorCtor() { JSContext cx = CURRENT.get(); return cx != null ? cx.getErrorCtor() : LazyErrors.ERROR; }
+	public static JSObject currentTypeErrorCtor() { JSContext cx = CURRENT.get(); return cx != null ? cx.getTypeErrorCtor() : LazyErrors.TYPE_ERROR; }
+	public static JSObject currentRangeErrorCtor() { JSContext cx = CURRENT.get(); return cx != null ? cx.getRangeErrorCtor() : LazyErrors.RANGE_ERROR; }
+	public static JSObject currentSyntaxErrorCtor() { JSContext cx = CURRENT.get(); return cx != null ? cx.getSyntaxErrorCtor() : LazyErrors.SYNTAX_ERROR; }
+	public static JSObject currentReferenceErrorCtor() { JSContext cx = CURRENT.get(); return cx != null ? cx.getReferenceErrorCtor() : LazyErrors.REFERENCE_ERROR; }
+	public static boolean  isBuiltinSymbolCtor(Object ctor) {
+		if (ctor == null) return false;
+		JSContext cx = CURRENT.get();
+		if (cx != null && cx.realmSymbolCtor != null && ctor == cx.realmSymbolCtor) return true;
+		return ctor == LazySymbol.SYMBOL;
+	}
+	public static boolean  isBuiltinEval(JSContext cx, Object fn) {
+		if (fn == null) return false;
+		JSContext eff = cx != null ? cx : CURRENT.get();
+		if (eff != null && eff.realmEvalFn != null && fn == eff.realmEvalFn) return true;
+		return fn == LazyMisc.EVAL;
+	}
+
 	private Object resolveLazyGlobal(int slot) {
 		Object val = null;
 		if (slot == SLOT_NAN) { val = Double.NaN; } else if (slot == SLOT_INFINITY) {
@@ -4718,81 +5259,88 @@ public class JSContext {
 		} else if (slot == SLOT_JSOPS) {
 			val = JSOps.class;
 		} else if (slot == SLOT_PRINT) {
-			val = LazyMisc.PRINT;
+			val = getPrintFn();
 		} else if (slot == SLOT_CONSOLE) {
-			val = LazyConsole.CONSOLE;
+			val = getConsoleObj();
 		} else if (slot == SLOT_MATH) {
-			val = LazyMath.MATH;
+			val = getMathObj();
 		} else if (slot == SLOT_IMPORT_CLASS) {
-			val = LazyMisc.IMPORT_CLASS;
+			val = getImportClassFn();
 		} else if (slot == SLOT_PACKAGES) {
-			val = LazyMisc.PACKAGES;
+			if (realmPackagesObj == null) realmPackagesObj = new LazyMisc.PackageObject("");
+			val = realmPackagesObj;
 		} else if (slot == SLOT_REGEXP) {
-			val = LazyMisc.REGEXP;
+			val = getRegExpCtor();
 		} else if (slot == SLOT_OBJECT) {
-			val = LazyObject.OBJECT;
+			val = getObjectCtor();
 		} else if (slot == SLOT_ARRAY) {
-			val = LazyArray.ARRAY;
+			val = getArrayCtor();
 		} else if (slot == SLOT_JAVA) {
-			val = LazyMisc.JAVA;
+			if (realmJavaObj == null) realmJavaObj = LazyMisc.createJavaObject();
+			val = realmJavaObj;
 		} else if (slot == SLOT_JAVA_PKG) {
-			val = LazyMisc.JAVA_PKG;
+			if (realmJavaPkgObj == null) realmJavaPkgObj = new LazyMisc.PackageObject("java");
+			val = realmJavaPkgObj;
 		} else if (slot == SLOT_JAVAX_PKG) {
-			val = LazyMisc.JAVAX_PKG;
+			if (realmJavaxPkgObj == null) realmJavaxPkgObj = new LazyMisc.PackageObject("javax");
+			val = realmJavaxPkgObj;
 		} else if (slot == SLOT_ERROR) {
-			val = LazyErrors.ERROR;
+			val = getErrorCtor();
 		} else if (slot == SLOT_TYPE_ERROR) {
-			val = LazyErrors.TYPE_ERROR;
+			val = getTypeErrorCtor();
 		} else if (slot == SLOT_RANGE_ERROR) {
-			val = LazyErrors.RANGE_ERROR;
+			val = getRangeErrorCtor();
 		} else if (slot == SLOT_SYNTAX_ERROR) {
-			val = LazyErrors.SYNTAX_ERROR;
+			val = getSyntaxErrorCtor();
 		} else if (slot == SLOT_REFERENCE_ERROR) {
-			val = LazyErrors.REFERENCE_ERROR;
+			val = getReferenceErrorCtor();
 		} else if (slot == SLOT_URI_ERROR) {
-			val = LazyErrors.URI_ERROR;
+			val = getUriErrorCtor();
 		} else if (slot == SLOT_EVAL_ERROR) {
-			val = LazyErrors.EVAL_ERROR;
+			val = getEvalErrorCtor();
 		} else if (slot == SLOT_BOOLEAN) {
-			val = LazyPrimitiveConstructors.BOOLEAN;
+			val = getBooleanCtor();
 		} else if (slot == SLOT_NUMBER) {
-			val = LazyPrimitiveConstructors.NUMBER;
+			val = getNumberCtor();
 		} else if (slot == SLOT_STRING) {
-			val = LazyPrimitiveConstructors.STRING;
+			val = getStringCtor();
 		} else if (slot == SLOT_FUNCTION) {
-			val = LazyFunction.createFunctionConstructor(this);
+			if (realmFunctionCtor == null) realmFunctionCtor = LazyFunction.createFunctionConstructor(this);
+			val = realmFunctionCtor;
 		} else if (slot == SLOT_PROXY) {
-			val = LazyProxy.PROXY;
+			if (realmProxyCtor == null) realmProxyCtor = new ProxyConstructor();
+			val = realmProxyCtor;
 		} else if (slot == SLOT_REFLECT) {
-			val = LazyReflect.REFLECT;
+			if (realmReflectObj == null) realmReflectObj = LazyReflect.createReflect();
+			val = realmReflectObj;
 		} else if (slot == SLOT_DATE) {
-			val = LazyDate.DATE;
+			val = getDateCtor();
 		} else if (slot == SLOT_PROMISE) {
-			val = LazyBuiltins.PROMISE;
+			val = getPromiseCtor();
 		} else if (slot == SLOT_QUEUE_MICROTASK) {
-			val = LazyBuiltins.QUEUE_MICROTASK;
+			val = getQueueMicrotaskFn();
 		} else if (slot == SLOT_GLOBAL_THIS || slot == SLOT_THIS || slot == SLOT_WINDOW || slot == SLOT_GLOBAL) {
 			val = getGlobalThis();
 		} else if (slot == SLOT_DOLLAR_262) {
 			val = new Dollar262(this);
 		} else if (slot == SLOT_SYMBOL) {
-			val = LazySymbol.SYMBOL;
+			val = getSymbolCtor();
 		} else if (slot == SLOT_REQUIRE) {
 			val = getModuleManager().getRequireFunction();
 		} else if (slot == SLOT_IMPORT_PACKAGE || slot == SLOT_IMPORT_PACKAGES) {
-			val = LazyMisc.IMPORT_PACKAGE;
+			val = getImportPackageFn();
 		} else if (slot == SLOT_JSON) {
-			val = JSJSON.JSON;
+			val = getJsonObj();
 		} else if (slot == SLOT_PARSE_INT) {
-			val = LazyMisc.PARSE_INT;
+			val = getParseIntFn();
 		} else if (slot == SLOT_PARSE_FLOAT) {
-			val = LazyMisc.PARSE_FLOAT;
+			val = getParseFloatFn();
 		} else if (slot == SLOT_IS_NAN) {
-			val = LazyMisc.IS_NAN;
+			val = getIsNaNFn();
 		} else if (slot == SLOT_IS_FINITE) {
-			val = LazyMisc.IS_FINITE;
+			val = getIsFiniteFn();
 		} else if (slot == SLOT_EVAL) {
-			val = LazyMisc.EVAL;
+			val = getEvalFn();
 		}
 
 		if (val != null) {
@@ -4961,14 +5509,10 @@ public class JSContext {
 	}
 
 	public static JSObject getArrayPrototype() {
-		return LazyArray.ARRAY_PROTOTYPE;
+		return currentArrayPrototype();
 	}
 
 	public final Object getSlot(int slot) {
-		if (BuiltinProtector.isGlobalSlotValid(slot)) {
-			Object constant = BuiltinProtector.getGlobalConstant(slot);
-			if (constant != null) return constant;
-		}
 		return getSlotFast(slot);
 	}
 

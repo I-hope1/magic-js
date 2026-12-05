@@ -1496,16 +1496,16 @@ public class JSOps {
 		if (t != null) {
 			String msg = t.getMessage();
 			if (msg != null && msg.startsWith("TypeError: ")) {
-				return JSContext.LazyErrors.createErrorInstance(JSContext.LazyErrors.TYPE_ERROR, msg.substring(11));
+				return JSContext.LazyErrors.createErrorInstance(JSContext.currentTypeErrorCtor(), msg.substring(11));
 			}
 			if (msg != null && msg.startsWith("RangeError: ")) {
-				return JSContext.LazyErrors.createErrorInstance(JSContext.LazyErrors.RANGE_ERROR, msg.substring(12));
+				return JSContext.LazyErrors.createErrorInstance(JSContext.currentRangeErrorCtor(), msg.substring(12));
 			}
 			if (msg != null && msg.startsWith("ReferenceError: ")) {
-				return JSContext.LazyErrors.createErrorInstance(JSContext.LazyErrors.REFERENCE_ERROR, msg.substring(16));
+				return JSContext.LazyErrors.createErrorInstance(JSContext.currentReferenceErrorCtor(), msg.substring(16));
 			}
 			if (msg != null && msg.startsWith("SyntaxError: ")) {
-				return JSContext.LazyErrors.createErrorInstance(JSContext.LazyErrors.SYNTAX_ERROR, msg.substring(13));
+				return JSContext.LazyErrors.createErrorInstance(JSContext.currentSyntaxErrorCtor(), msg.substring(13));
 			}
 			return msg != null ? msg : t.toString();
 		}

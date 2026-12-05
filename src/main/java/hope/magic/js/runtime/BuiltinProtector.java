@@ -165,11 +165,8 @@ public final class BuiltinProtector {
 	}
 
 	public static Object getGlobalConstant(int slot) {
-		if (slot >= 0 && slot < 64) {
-			Object c = GLOBAL_CONSTANTS[slot];
-			if (c != null) return c;
-			return resolveGlobalConstant(slot);
-		}
+		// Disabled: built-in globals are per-JSContext for realm isolation.
+		// Per-context constant folding is handled via JSContext.getStableSlotSwitchPoint(slot) in JSLinker.
 		return null;
 	}
 

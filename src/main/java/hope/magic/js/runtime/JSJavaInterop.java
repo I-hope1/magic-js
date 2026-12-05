@@ -287,21 +287,21 @@ public class JSJavaInterop {
 			if (strRes != null || "search".equals(methodName) || "match".equals(methodName)) {
 				return strRes;
 			}
-			Object member = JSContext.LazyPrimitiveConstructors.STRING_PROTOTYPE.get(methodName);
+			Object member = JSContext.currentStringPrototype().get(methodName);
 			if (member instanceof JSFunction func) {
 				return func.call(null, target, args);
 			}
 		}
 
 		if (target instanceof Number) {
-			Object member = JSContext.LazyPrimitiveConstructors.NUMBER_PROTOTYPE.get(methodName);
+			Object member = JSContext.currentNumberPrototype().get(methodName);
 			if (member instanceof JSFunction func) {
 				return func.call(null, target, args);
 			}
 		}
 
 		if (target instanceof Boolean) {
-			Object member = JSContext.LazyPrimitiveConstructors.BOOLEAN_PROTOTYPE.get(methodName);
+			Object member = JSContext.currentBooleanPrototype().get(methodName);
 			if (member instanceof JSFunction func) {
 				return func.call(null, target, args);
 			}
@@ -578,14 +578,14 @@ public class JSJavaInterop {
 			throw JSContext.makeTypeError(bm.getMethodName() + " is not a constructor");
 		}
 
-		if (ctor == JSContext.LazySymbol.SYMBOL) {
+		if (JSContext.isBuiltinSymbolCtor(ctor)) {
 			throw JSContext.makeTypeError("Symbol is not a constructor");
 		}
 
 		if (ctor == JSContext.LazyDate.DATE) {
 			JSContext currentCx = JSContext.current();
 			JSObject  proto     = getPrototypeFromConstructor(currentCx, newTarget, "%Date.prototype%");
-			return ((JSFunction) ctor).call(currentCx, new JSContext.JSDate(0, proto != null ? proto : JSContext.LazyDate.DATE_PROTOTYPE), args);
+			return ((JSFunction) ctor).call(currentCx, new JSContext.JSDate(0, proto != null ? proto : JSContext.currentDatePrototype()), args);
 		}
 
 		if (ctor == JSContext.LazyArray.ARRAY || ctor instanceof JSContext.JSArrayConstructor) {
@@ -627,7 +627,7 @@ public class JSJavaInterop {
 		if (ctor == null || ctor == JSUndefined.INSTANCE) return false;
 		if (ctor instanceof Class<?>) return true;
 		if (ctor instanceof JSContext.JSBuiltinMethod) return false;
-		if (ctor == JSContext.LazySymbol.SYMBOL) return false;
+		if (JSContext.isBuiltinSymbolCtor(ctor)) return false;
 		if (ctor instanceof JSContext.JSArrayConstructor) return true;
 		if (ctor instanceof JSContext.JSBuiltinConstructor) return true;
 		if (ctor instanceof JSFunction) {
