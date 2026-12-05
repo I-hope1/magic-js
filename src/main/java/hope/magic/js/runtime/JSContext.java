@@ -2078,9 +2078,22 @@ public class JSContext {
 				return isArray(args[0]) ? Boolean.TRUE : Boolean.FALSE;
 			}));
 			ctor.setSlot(4, makeMethod("of", 0, (cx, thisObj, args) -> {
-				JSArray arr = new JSArray();
-				for (Object a : args) arr.push(a);
-				return arr;
+				Object res;
+				if (JSLinker.isConstructor(thisObj)) {
+					try {
+						res = JSLinker.newGeneric(thisObj, new Object[]{(double) args.length});
+					} catch (Throwable t) {
+						if (t instanceof RuntimeException re) throw re;
+						throw new RuntimeException(t);
+					}
+				} else {
+					res = new JSArray(args.length);
+				}
+				for (int i = 0; i < args.length; i++) {
+					createDataPropertyOrThrow(res, i, args[i]);
+				}
+				setLengthOrThrow(res, args.length);
+				return res;
 			}));
 			ctor.setSlot(5, makeMethod("from", 1, (cx, thisObj, args) -> {
 				if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
@@ -2162,7 +2175,7 @@ public class JSContext {
 								throw new RuntimeException(t);
 							}
 						}
-						setProperty(res, k, val);
+						createDataPropertyOrThrow(res, k, val);
 						k++;
 					}
 					if (!(res instanceof JSArray)) {
@@ -2193,7 +2206,7 @@ public class JSContext {
 								throw new RuntimeException(t);
 							}
 						}
-						setProperty(res, idx, val);
+						createDataPropertyOrThrow(res, idx, val);
 						idx++;
 					}
 					if (!(res instanceof JSArray)) {
@@ -2223,7 +2236,7 @@ public class JSContext {
 							throw new RuntimeException(t);
 						}
 					}
-					setProperty(res, k, val);
+					createDataPropertyOrThrow(res, k, val);
 				}
 				if (!(res instanceof JSArray)) {
 					setLength(res, len);
@@ -2371,19 +2384,21 @@ public class JSContext {
 					throw new RuntimeException("TypeError: " + (args.length > 0 ? args[0] : "undefined") + " is not a function");
 				}
 				Object  thisArg = args.length > 1 ? args[1] : JSUndefined.INSTANCE;
-				long    len     = toLength(O);
-				JSArray result;
+				long     len     = toLength(O);
+				JSObject result;
 				try { result = speciesConstruct(cx, O, len); } catch (Throwable t) {
 					if (t instanceof RuntimeException re) throw re;
 					throw new RuntimeException(t);
 				}
-				result.setLength((double) len);
+				if (result instanceof JSArray arr && arr.isExtensible() && arr.length() != len) {
+					arr.setLength((double) len);
+				}
 				for (long k = 0; k < len; k++) {
 					if (hasProperty(O, k)) {
 						Object kValue = getProperty(O, k);
 						try {
 							Object mapped = callback.call3(cx, thisArg, kValue, (double) k, O);
-							result.setElement(k, mapped);
+							createDataPropertyOrThrow(result, k, mapped);
 						} catch (Throwable t) {
 							if (t instanceof RuntimeException re) throw re;
 							throw new RuntimeException(t);
@@ -2610,19 +2625,20 @@ public class JSContext {
 					if (Double.isNaN(d)) d = 0;
 					end = d < 0 ? Math.max(0, len + (long) d) : Math.min(len, (long) d);
 				}
-				JSArray result;
-				// size=0: result is filled via push(), pre-sizing would create holes before the elements
-				try { result = speciesConstruct(cx, O, 0); } catch (Throwable t) {
+				long     count  = Math.max(0L, end - start);
+				JSObject result;
+				try { result = speciesConstruct(cx, O, count); } catch (Throwable t) {
 					if (t instanceof RuntimeException re) throw re;
 					throw new RuntimeException(t);
 				}
+				long n = 0;
 				for (long k = start; k < end; k++) {
 					if (hasProperty(O, k)) {
-						result.push(getProperty(O, k));
-					} else {
-						result.push(JSArray.HOLE);
+						createDataPropertyOrThrow(result, n, getProperty(O, k));
 					}
+					n++;
 				}
+				setLengthOrThrow(result, n);
 				return result;
 			}));
 
@@ -2644,15 +2660,18 @@ public class JSContext {
 					actualDeleteCount = Math.min((long) dcDouble, len - actualStart);
 				}
 
-				JSArray deleted = new JSArray();
+				JSObject deleted;
+				try { deleted = speciesConstruct(cx, O, actualDeleteCount); } catch (Throwable t) {
+					if (t instanceof RuntimeException re) throw re;
+					throw new RuntimeException(t);
+				}
 				for (long k = 0; k < actualDeleteCount; k++) {
 					long from = actualStart + k;
 					if (hasProperty(O, from)) {
-						deleted.push(getProperty(O, from));
-					} else {
-						deleted.push(JSArray.HOLE);
+						createDataPropertyOrThrow(deleted, k, getProperty(O, from));
 					}
 				}
+				setLengthOrThrow(deleted, actualDeleteCount);
 
 				int  insertCount = Math.max(0, args.length - 2);
 				long newLen      = len - actualDeleteCount + insertCount;
@@ -2661,7 +2680,7 @@ public class JSContext {
 						long from = k + actualDeleteCount;
 						long to   = k + insertCount;
 						if (hasProperty(O, from)) {
-							setProperty(O, to, getProperty(O, from));
+							setPropertyOrThrow(O, to, getProperty(O, from));
 						} else {
 							deleteProperty(O, to);
 						}
@@ -2674,7 +2693,7 @@ public class JSContext {
 						long from = k + actualDeleteCount - 1;
 						long to   = k + insertCount - 1;
 						if (hasProperty(O, from)) {
-							setProperty(O, to, getProperty(O, from));
+							setPropertyOrThrow(O, to, getProperty(O, from));
 						} else {
 							deleteProperty(O, to);
 						}
@@ -2682,7 +2701,7 @@ public class JSContext {
 				}
 
 				for (int i = 0; i < insertCount; i++) {
-					setProperty(O, actualStart + i, args[2 + i]);
+					setPropertyOrThrow(O, actualStart + i, args[2 + i]);
 				}
 
 				if (O instanceof JSArray arr) {
@@ -2694,16 +2713,17 @@ public class JSContext {
 			}));
 
 			proto.put("concat", makeMethod("concat", 1, (cx, thisObj, args) -> {
-				Object  O = toObject(thisObj);
-				JSArray result;
+				Object   O = toObject(thisObj);
+				JSObject result;
 				try { result = speciesConstruct(cx, O, 0); } catch (Throwable t) {
 					if (t instanceof RuntimeException re) throw re;
 					throw new RuntimeException(t);
 				}
-				appendConcatItem(result, O);
+				long n = appendConcatItem(result, O, 0);
 				for (Object arg : args) {
-					appendConcatItem(result, arg);
+					n = appendConcatItem(result, arg, n);
 				}
+				setLengthOrThrow(result, n);
 				return result;
 			}));
 
@@ -2715,9 +2735,9 @@ public class JSContext {
 				}
 				long len = toLength(O);
 				for (Object arg : args) {
-					setProperty(O, len++, arg);
+					setPropertyOrThrow(O, len++, arg);
 				}
-				if (O instanceof JSObject jsObj) jsObj.put("length", (double) len);
+				setLengthOrThrow(O, len);
 				return (double) len;
 			}));
 
@@ -2770,13 +2790,13 @@ public class JSContext {
 						long from = k - 1;
 						long to   = k + argCount - 1;
 						if (hasProperty(O, from)) {
-							setProperty(O, to, getProperty(O, from));
+							setPropertyOrThrow(O, to, getProperty(O, from));
 						} else {
 							deleteProperty(O, to);
 						}
 					}
 					for (int j = 0; j < argCount; j++) {
-						setProperty(O, j, args[j]);
+						setPropertyOrThrow(O, j, args[j]);
 					}
 				}
 				long newLen = len + argCount;
@@ -2833,15 +2853,15 @@ public class JSContext {
 			}));
 
 			proto.put("flat", makeMethod("flat", 0, (cx, thisObj, args) -> {
-				Object O     = toObject(thisObj);
-				double depth = args.length > 0 && args[0] != JSUndefined.INSTANCE ? JSOps.toDouble(args[0]) : 1.0;
+				Object   O     = toObject(thisObj);
+				double   depth = args.length > 0 && args[0] != JSUndefined.INSTANCE ? JSOps.toDouble(args[0]) : 1.0;
 				if (Double.isNaN(depth) || depth < 0) depth = 0;
-				JSArray result;
+				JSObject result;
 				try { result = speciesConstruct(cx, O, 0); } catch (Throwable t) {
 					if (t instanceof RuntimeException re) throw re;
 					throw new RuntimeException(t);
 				}
-				flattenIntoArray(cx, result, O, (int) Math.min(depth, 1000));
+				flattenIntoArray(cx, result, O, (int) Math.min(depth, 1000), 0);
 				return result;
 			}));
 
@@ -2875,7 +2895,7 @@ public class JSContext {
 		 * 2. if O.constructor[Symbol.species] is null/undefined/not-a-function, return new JSArray(size)
 		 * 3. otherwise invoke the species constructor with `size` as argument
 		 */
-		static JSArray speciesConstruct(JSContext cx, Object O, long size) throws Throwable {
+		static JSObject speciesConstruct(JSContext cx, Object O, long size) throws Throwable {
 			// ES6 9.4.2.3 step 3-4: non-Array receivers ignore constructor and return plain Array
 			if (!(O instanceof JSArray jsO)) {
 				return size > 0 ? new JSArray((int) Math.min(size, 1 << 20)) : new JSArray();
@@ -2901,15 +2921,9 @@ public class JSContext {
 							throw makeTypeError("Symbol.species must be a constructor");
 						}
 						try {
-							Object result = JSLinker.newGeneric(speciesFn, size > 0 ? new Object[]{(double) size} : JSFunction.EMPTY_ARGS);
-							if (result instanceof JSArray arr) return arr;
-							if (result instanceof JSObject resObj) {
-								JSArray arr = new JSArray();
-								// copy result into JSArray wrapper is not needed — but per spec
-								// Array.prototype methods expect the result to BE the container
-								// so we just return a new JSArray and fill into it normally
-								return arr;
-							}
+							Object result = JSLinker.newGeneric(speciesFn, new Object[]{(double) size});
+							if (result instanceof JSObject resObj) return resObj;
+							throw makeTypeError("Symbol.species constructor did not return an object");
 						} catch (Throwable t) {
 							if (t instanceof RuntimeException re) throw re;
 							throw new RuntimeException(t);
@@ -2996,17 +3010,18 @@ public class JSContext {
 			return accumulator;
 		}
 
-		private static JSArray fastDenseFilter(JSContext cx, JSArray jsArr, JSFunction callback, Object thisArg, Object O)
+		private static JSObject fastDenseFilter(JSContext cx, JSArray jsArr, JSFunction callback, Object thisArg, Object O)
 		 throws Throwable {
-			long    len    = jsArr.length();
-			JSArray result = speciesConstruct(cx, O, 0);
+			long     len    = jsArr.length();
+			JSObject result = speciesConstruct(cx, O, 0);
+			long     to     = 0;
 			for (int i = 0; i < len; i++) {
 				if (!jsArr.isDense() || i >= jsArr.denseSize) {
 					for (long k = i; k < len; k++) {
 						if (hasProperty(jsArr, k)) {
 							Object kValue   = getProperty(jsArr, k);
 							Object selected = callback.call3(cx, thisArg, kValue, (double) k, jsArr);
-							if (JSOps.toBoolean(selected)) result.push(kValue);
+							if (JSOps.toBoolean(selected)) createDataPropertyOrThrow(result, to++, kValue);
 						}
 					}
 					return result;
@@ -3015,21 +3030,22 @@ public class JSContext {
 				Object kValue   = jsArr.getElement(i);
 				Object selected = callback.call3(cx, thisArg, kValue, (double) i, jsArr);
 				if (JSOps.toBoolean(selected)) {
-					result.push(kValue);
+					createDataPropertyOrThrow(result, to++, kValue);
 				}
 			}
 			return result;
 		}
 
-		private static JSArray genericFilter(JSContext cx, Object O, JSFunction callback, Object thisArg) throws Throwable {
-			long    len    = toLength(O);
-			JSArray result = speciesConstruct(cx, O, 0);
+		private static JSObject genericFilter(JSContext cx, Object O, JSFunction callback, Object thisArg) throws Throwable {
+			long     len    = toLength(O);
+			JSObject result = speciesConstruct(cx, O, 0);
+			long     to     = 0;
 			for (long k = 0; k < len; k++) {
 				if (hasProperty(O, k)) {
 					Object kValue   = getProperty(O, k);
 					Object selected = callback.call3(cx, thisArg, kValue, (double) k, O);
 					if (JSOps.toBoolean(selected)) {
-						result.push(kValue);
+						createDataPropertyOrThrow(result, to++, kValue);
 					}
 				}
 			}
@@ -3082,6 +3098,79 @@ public class JSContext {
 			return JSUndefined.INSTANCE;
 		}
 
+		/**
+		 * ES6 §7.3.6 CreateDataPropertyOrThrow(O, P, V):
+		 * Defines an own {writable:true, enumerable:true, configurable:true} data property,
+		 * throwing TypeError if O is non-extensible (for new property) or existing property is non-configurable.
+		 */
+		private static void createDataPropertyOrThrow(Object obj, long index, Object value) {
+			if (obj instanceof JSArray arr) {
+				if (arr.isExtensible() && arr.shape.propertyCount == 0) {
+					arr.setElement(index, value);
+					return;
+				}
+				String key = String.valueOf(index);
+				int pid = SymbolTable.lookupId(key);
+				if (pid != SymbolTable.NO_SYMBOL) {
+					int off = arr.shape.getOffset(pid);
+					if (off >= 0 && (arr.isDoubleSlot(off) || arr.getRawObjectSlot(off) != JSObject.NOT_FOUND)) {
+						if (!arr.shape.isConfigurable(off)) {
+							throw makeTypeError("Cannot redefine property: " + key);
+						}
+						arr.defineOwnDataProperty(key, value);
+						return;
+					}
+				}
+				if (!arr.isExtensible() && !arr.hasElement(index)) {
+					throw makeTypeError("Cannot define property " + key + ", object is not extensible");
+				}
+				arr.setElement(index, value);
+				return;
+			}
+			if (obj instanceof JSObject jsObj) {
+				String key = String.valueOf(index);
+				int pid = SymbolTable.id(key);
+				int off = jsObj.shape.getOffset(pid);
+				boolean exists = off >= 0 && (jsObj.isDoubleSlot(off) || jsObj.getRawObjectSlot(off) != JSObject.NOT_FOUND);
+				if (exists) {
+					if (!jsObj.shape.isConfigurable(off)) {
+						throw makeTypeError("Cannot redefine property: " + key);
+					}
+				} else if (!jsObj.isExtensible()) {
+					throw makeTypeError("Cannot define property " + key + ", object is not extensible");
+				}
+				jsObj.defineOwnDataProperty(key, value);
+				return;
+			}
+			JSLinker.setIndex(obj, (int) index, value);
+		}
+
+		/** ES6 §7.3.3 Set(O, P, V, true): strict property write that throws TypeError on non-extensible / read-only / getter-only. */
+		private static void setPropertyOrThrow(Object obj, long index, Object value) {
+			if (obj instanceof JSArray arr) {
+				if (!arr.isExtensible() && !arr.hasElement(index)) {
+					throw makeTypeError("Cannot add property " + index + ", object is not extensible");
+				}
+				arr.setElement(index, value);
+			} else if (obj instanceof JSObject jsObj) {
+				jsObj.putStrict(String.valueOf(index), value);
+			} else {
+				JSLinker.setIndex(obj, (int) index, value);
+			}
+		}
+
+		private static void setLengthOrThrow(Object obj, long len) {
+			if (obj instanceof JSArray arr) {
+				if (arr.length() != len) {
+					arr.setLength(len);
+				}
+			} else if (obj instanceof JSObject jsObj) {
+				jsObj.putStrict("length", (double) len);
+			} else {
+				JSLinker.setPropGeneric(obj, (double) len, "length");
+			}
+		}
+
 		private static void setProperty(Object obj, long index, Object value) {
 			if (obj instanceof JSArray arr) {
 				arr.setElement(index, value);
@@ -3112,7 +3201,7 @@ public class JSContext {
 			}
 		}
 
-		private static void appendConcatItem(JSArray result, Object item) {
+		private static long appendConcatItem(JSObject result, Object item, long n) {
 			boolean spreadable;
 			if (item instanceof JSObject jo) {
 				Object prop = jo.get(JSSymbol.IS_CONCAT_SPREADABLE);
@@ -3125,38 +3214,40 @@ public class JSContext {
 					long len = arr.length();
 					for (long k = 0; k < len; k++) {
 						if (arr.hasElement(k)) {
-							result.push(arr.getElement(k));
-						} else {
-							result.push(JSArray.HOLE);
+							createDataPropertyOrThrow(result, n, arr.getElement(k));
 						}
+						n++;
 					}
 				} else {
 					long len = toLength(item);
 					for (long k = 0; k < len; k++) {
 						if (hasProperty(item, k)) {
-							result.push(getProperty(item, k));
-						} else {
-							result.push(JSArray.HOLE);
+							createDataPropertyOrThrow(result, n, getProperty(item, k));
 						}
+						n++;
 					}
 				}
 			} else {
-				result.push(item);
+				createDataPropertyOrThrow(result, n, item);
+				n++;
 			}
+			return n;
 		}
 
-		private static void flattenIntoArray(JSContext cx, JSArray target, Object source, int depth) {
+		private static long flattenIntoArray(JSContext cx, JSObject target, Object source, int depth, long targetIndex) {
 			long len = toLength(source);
 			for (long k = 0; k < len; k++) {
 				if (hasProperty(source, k)) {
 					Object val = getProperty(source, k);
 					if (depth > 0 && (val instanceof JSArray)) {
-						flattenIntoArray(cx, target, val, depth - 1);
+						targetIndex = flattenIntoArray(cx, target, val, depth - 1, targetIndex);
 					} else {
-						target.push(val);
+						createDataPropertyOrThrow(target, targetIndex, val);
+						targetIndex++;
 					}
 				}
 			}
+			return targetIndex;
 		}
 
 		public static class JSArrayIterator extends JSObject {
