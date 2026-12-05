@@ -192,4 +192,24 @@ public class Phase3SealFreezeTest {
 		""");
 		assertEquals("true,true,true,true,true,true,true,true,true,true", res);
 	}
+
+	@Test
+	void testFreeze100kSameShapeHasExactlyOneCacheMiss() {
+		JSContext cx = new JSContext();
+		hope.magic.js.runtime.JSShape.FREEZE_CACHE_HITS.set(0);
+		hope.magic.js.runtime.JSShape.FREEZE_CACHE_MISSES.set(0);
+		Object sum = cx.eval(
+		 "var ring = new Array(64); var s = 0;\n" +
+		 "for (var i = 0; i < 100000; i++) {\n" +
+		 "  var o = { fk_a: i, fk_b: i + 1, fk_c: i + 2 };\n" +
+		 "  Object.freeze(o);\n" +
+		 "  ring[i & 63] = o;\n" +
+		 "  s += o.fk_a;\n" +
+		 "}\n" +
+		 "s + ring[0].fk_b;"
+		);
+		assertEquals(1L, hope.magic.js.runtime.JSShape.FREEZE_CACHE_MISSES.get(), "Expected exactly 1 freeze shape cache miss");
+		assertEquals(99999L, hope.magic.js.runtime.JSShape.FREEZE_CACHE_HITS.get(), "Expected 99,999 freeze shape cache hits");
+		assertTrue(((Number) sum).doubleValue() > 0);
+	}
 }

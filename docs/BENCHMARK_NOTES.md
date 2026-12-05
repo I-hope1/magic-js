@@ -92,3 +92,7 @@ Warm-JVM breakdown (`n=20`, median total `82.52 ms`):
 - [ ] Re-verify `NESTED_FANOUT_LIMIT` (`0` vs `6` vs `12`) for both Graal JIT and C2 on a **multi-core (8+ core)** machine.
 - [ ] Re-test `jdk.internal.vm.ci.enabled` / `HotSpotDiagnosticMXBean` detection and GraalJS baselines on **newer GraalVM releases (JDK 23/24/25)**.
 - [ ] Optional diagnostic: split the remaining `12.0 ms` in reused-`JSScript` `ctx_new_r10` between per-context `JSShape` rebuild and IC relinking.
+
+### Transitional Integrity Restrictions (Phase 3a)
+- `Object.freeze(arr)` / `Object.seal(arr)` on `JSArray` currently throw an explicit `TypeError` (rather than silently degrading to `preventExtensions` and allowing element writes) until the array freeze/seal design (Phase 3b) is benchmarked and implemented.
+- `Object.freeze(proxy)` / `Object.seal(proxy)` / `Object.isFrozen(proxy)` / `Object.isSealed(proxy)` on `JSProxy` currently throw an explicit `TypeError` (proxy integrity traps not yet implemented; wrapper shape is never silently mutated).

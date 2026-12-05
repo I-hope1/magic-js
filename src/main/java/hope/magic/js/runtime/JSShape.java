@@ -33,6 +33,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class JSShape {
 	private static final AtomicInteger BUILTIN_ID_GEN = new AtomicInteger(-1);
 	private static final AtomicInteger USER_ID_GEN    = new AtomicInteger(0);
+	public static final java.util.concurrent.atomic.AtomicLong FREEZE_CACHE_HITS   = new java.util.concurrent.atomic.AtomicLong(0);
+	public static final java.util.concurrent.atomic.AtomicLong FREEZE_CACHE_MISSES = new java.util.concurrent.atomic.AtomicLong(0);
 	// 架构优化说明：
 	// 原 VAR_HANDLES (ConcurrentHashMap<String, VarHandle>) 与 casIC() 属于早期单内联缓存（Single-IC）
 	// 的动态原子 CAS 更新机制。当前引擎已全面进化为 ChainedCallSite 多态内联链与聚合槽位/掩码跳转表，
@@ -393,10 +395,14 @@ public final class JSShape {
 	public JSShape freeze() {
 		if (isFrozenShape()) return this;
 		JSShape next = this.frozenTransition;
-		if (next != null) return next;
+		if (next != null) {
+			FREEZE_CACHE_HITS.incrementAndGet();
+			return next;
+		}
 		synchronized (this) {
 			next = this.frozenTransition;
 			if (next == null) {
+				FREEZE_CACHE_MISSES.incrementAndGet();
 				long st = this.slotTypes;
 				int inlineCount = Math.min(propertyCount, INLINE_PROPERTY_CAPACITY);
 				for (int i = 0; i < inlineCount; i++) {
