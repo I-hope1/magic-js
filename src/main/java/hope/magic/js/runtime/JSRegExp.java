@@ -2,6 +2,7 @@ package hope.magic.js.runtime;
 
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.regex.PatternSyntaxException;
 
 public class JSRegExp extends JSObject {
 	public static final JSObject REGEXP_PROTOTYPE = new JSObject();
@@ -38,16 +39,20 @@ public class JSRegExp extends JSObject {
 		this.pattern = pattern == null ? "" : pattern;
 		this.flags = flags == null ? "" : flags;
 
-		boolean g = false, i = false, m = false, s = false, u = false;
+		boolean g = false, i = false, m = false, s = false, u = false, y = false, d = false, v = false;
 		int javaFlags = 0;
 		for (int k = 0; k < this.flags.length(); k++) {
 			char ch = this.flags.charAt(k);
 			switch (ch) {
-				case 'g' -> g = true;
-				case 'i' -> { i = true; javaFlags |= Pattern.CASE_INSENSITIVE; }
-				case 'm' -> { m = true; javaFlags |= Pattern.MULTILINE; }
-				case 's' -> { s = true; javaFlags |= Pattern.DOTALL; }
-				case 'u' -> { u = true; javaFlags |= (Pattern.UNICODE_CASE | Pattern.UNICODE_CHARACTER_CLASS); }
+				case 'g' -> { if (g) throw JSContext.makeSyntaxError("Duplicate RegExp flag: g"); g = true; }
+				case 'i' -> { if (i) throw JSContext.makeSyntaxError("Duplicate RegExp flag: i"); i = true; javaFlags |= Pattern.CASE_INSENSITIVE; }
+				case 'm' -> { if (m) throw JSContext.makeSyntaxError("Duplicate RegExp flag: m"); m = true; javaFlags |= Pattern.MULTILINE; }
+				case 's' -> { if (s) throw JSContext.makeSyntaxError("Duplicate RegExp flag: s"); s = true; javaFlags |= Pattern.DOTALL; }
+				case 'u' -> { if (u) throw JSContext.makeSyntaxError("Duplicate RegExp flag: u"); u = true; javaFlags |= (Pattern.UNICODE_CASE | Pattern.UNICODE_CHARACTER_CLASS); }
+				case 'y' -> { if (y) throw JSContext.makeSyntaxError("Duplicate RegExp flag: y"); y = true; }
+				case 'd' -> { if (d) throw JSContext.makeSyntaxError("Duplicate RegExp flag: d"); d = true; }
+				case 'v' -> { if (v) throw JSContext.makeSyntaxError("Duplicate RegExp flag: v"); v = true; javaFlags |= (Pattern.UNICODE_CASE | Pattern.UNICODE_CHARACTER_CLASS); }
+				default -> throw JSContext.makeSyntaxError("Invalid RegExp flag: " + ch);
 			}
 		}
 		this.global = g;
@@ -55,7 +60,11 @@ public class JSRegExp extends JSObject {
 		this.multiline = m;
 		this.dotAll = s;
 		this.unicode = u;
-		this.compiledPattern = Pattern.compile(this.pattern, javaFlags);
+		try {
+			this.compiledPattern = Pattern.compile(this.pattern, javaFlags);
+		} catch (PatternSyntaxException e) {
+			throw JSContext.makeSyntaxError("Invalid regular expression: " + e.getMessage());
+		}
 	}
 
 	public boolean test(String str) {

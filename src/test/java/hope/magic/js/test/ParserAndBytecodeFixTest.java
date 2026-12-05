@@ -203,4 +203,19 @@ public class ParserAndBytecodeFixTest {
 		);
 		assertEquals("60|SyntaxError|SyntaxError", res);
 	}
+
+	@Test
+	void invalidRegExpPatternAndFlagsThrowSyntaxError() {
+		JSContext ctx = new JSContext();
+		Object res = ctx.eval("""
+			function check(fn) {
+			  try { fn(); return 'NO_THROW'; } catch (e) { return (e instanceof SyntaxError) + ':' + e.name; }
+			}
+			var r1 = check(function() { new RegExp('['); });
+			var r2 = check(function() { new RegExp('a', 'z'); });
+			var r3 = check(function() { new RegExp('a', 'gg'); });
+			r1 + '|' + r2 + '|' + r3;
+			""");
+		assertEquals("true:SyntaxError|true:SyntaxError|true:SyntaxError", res);
+	}
 }
