@@ -12,14 +12,14 @@ public class JSRegExp extends JSObject {
 				String str = args.length > 0 && args[0] != null ? JSOps.toStr(args[0]) : "";
 				return r.test(str);
 			}
-			return false;
+			throw JSContext.makeTypeError("Method RegExp.prototype.test called on incompatible receiver");
 		}));
 		proto.put("exec", JSContext.makeMethod("exec", 1, (cx, thisObj, args) -> {
 			if (thisObj instanceof JSRegExp r) {
 				String str = args.length > 0 && args[0] != null ? JSOps.toStr(args[0]) : "";
 				return r.exec(str);
 			}
-			return null;
+			throw JSContext.makeTypeError("Method RegExp.prototype.exec called on incompatible receiver");
 		}));
 		return proto;
 	}

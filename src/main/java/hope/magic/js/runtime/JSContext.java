@@ -1993,7 +1993,7 @@ public class JSContext {
 				}
 				Object     items = args[0];
 				JSFunction mapFn = null;
-				if (args.length > 1 && args[1] != JSUndefined.INSTANCE && args[1] != null) {
+				if (args.length > 1 && args[1] != JSUndefined.INSTANCE) {
 					if (args[1] instanceof JSFunction fn) {
 						mapFn = fn;
 					} else {
@@ -2788,7 +2788,7 @@ public class JSContext {
 			if (O instanceof JSObject jsO) {
 				Object ctor = jsO.get("constructor");
 				if (ctor instanceof JSObject jsCtor) {
-					if (ctor == ARRAY) {
+					if (ctor instanceof JSArrayConstructor) {
 						// Explicitly the built-in Array constructor — fast exit
 						return size > 0 ? new JSArray((int) Math.min(size, 1 << 20)) : new JSArray();
 					}
@@ -4823,8 +4823,19 @@ public class JSContext {
 	public JSObject getObjectPrototype() {
 		JSObject p = realmObjectProto;
 		if (p == null) {
-			p = LazyObject.createObjectPrototype();
-			realmObjectProto = p;
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try {
+				p = LazyObject.createObjectPrototype();
+				realmObjectProto = p;
+				// Bind constructor lazily via getObjectCtor() only if not already in progress
+				if (realmObjectCtor == null) {
+					JSObjectConstructor ctor = LazyObject.createObjectConstructor(p, null);
+					realmObjectCtor = ctor;
+				}
+			} finally {
+				CURRENT.set(prev);
+			}
 		}
 		return p;
 	}
@@ -4870,6 +4881,9 @@ public class JSContext {
 			try {
 				p = LazyArray.createArrayPrototype(getObjectPrototype());
 				realmArrayProto = p;
+				if (realmArrayCtor == null) {
+					realmArrayCtor = LazyArray.createArrayConstructor(p, null);
+				}
 			} finally {
 				CURRENT.set(prev);
 			}
@@ -4930,6 +4944,9 @@ public class JSContext {
 			try {
 				p = LazyPromise.createPromisePrototype();
 				realmPromiseProto = p;
+				if (realmPromiseCtor == null) {
+					realmPromiseCtor = LazyPromise.createPromiseConstructor(p);
+				}
 			} finally {
 				CURRENT.set(prev);
 			}

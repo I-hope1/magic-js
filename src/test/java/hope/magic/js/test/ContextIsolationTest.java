@@ -146,4 +146,108 @@ public class ContextIsolationTest {
 		Object symB = ctxB.eval("Symbol.for('tenant_secret')");
 		assertNotSame(symA, symB, "Symbol.for registry must be isolated per JSContext");
 	}
+
+	@Test
+	void errorRealmConsistencyAcrossBuiltinsLinkerParserInteropAndAlternatingContexts() {
+		String probe = """
+			function check(fn, Ctor) {
+			  try { fn(); return 'NO_THROW'; } catch (e) { return (e instanceof Ctor) + ':' + e.name; }
+			}
+			var rBuiltin = check(function() { Object.defineProperty(1, 'a', {}); }, TypeError);
+			var rRegExp  = check(function() { RegExp.prototype.exec.call({}); }, TypeError);
+			var rLinker  = check(function() { ({}).noSuchMethod(); }, TypeError);
+			var rParser  = check(function() { eval('['); }, SyntaxError);
+			var rInterop = check(function() { new RegExp('['); }, SyntaxError);
+			var rRange   = check(function() { new Array(-1); }, RangeError);
+			var rCtor    = (({}).constructor === Object) + ':' + ([].constructor === Array);
+			rBuiltin + '|' + rRegExp + '|' + rLinker + '|' + rParser + '|' + rInterop + '|' + rRange + '|' + rCtor;
+			""";
+		String expected = "true:TypeError|true:TypeError|true:TypeError|true:SyntaxError|true:SyntaxError|true:RangeError|true:true";
+
+		JSContext ctxA = new JSContext();
+		JSContext ctxB = new JSContext();
+
+		// Alternate A -> B -> A -> B on the same thread to verify CURRENT and error realm consistency
+		assertEquals(expected, ctxA.eval(probe));
+		assertEquals(expected, ctxB.eval(probe));
+		assertEquals(expected, ctxA.eval(probe));
+		assertEquals(expected, ctxB.eval(probe));
+
+		// Verify error thrown in A is NOT instanceof B's TypeError, and vice versa
+		Object errA = ctxA.eval("var err; try { ({}).noSuch(); } catch (e) { err = e; } err;");
+		Object errB = ctxB.eval("var err; try { ({}).noSuch(); } catch (e) { err = e; } err;");
+		ctxA.set("errA", errA);
+		ctxA.set("errB", errB);
+		ctxB.set("errA", errA);
+		ctxB.set("errB", errB);
+		assertEquals(Boolean.TRUE, ctxA.eval("errA instanceof TypeError"));
+		assertEquals(Boolean.FALSE, ctxA.eval("errB instanceof TypeError"));
+		assertEquals(Boolean.TRUE, ctxB.eval("errB instanceof TypeError"));
+		assertEquals(Boolean.FALSE, ctxB.eval("errA instanceof TypeError"));
+	}
+
+	@Test
+	void concurrentTwoThreadContextsShapeTransitionsAndIsolation() throws Exception {
+		Throwable[] errors = new Throwable[2];
+		Runnable task0 = () -> {
+			try {
+				for (int iter = 0; iter < 20; iter++) {
+					JSContext cx = new JSContext();
+					Object res = cx.eval("""
+						Object.prototype.thread0Poison = 't0';
+						function make(k) {
+						  var o = { a: k };
+						  if (k % 2 === 0) { o.b = k * 2; o.c = k + 1; }
+						  else { o.c = k + 1; o.b = k * 2; o.d = k - 1; }
+						  return o;
+						}
+						var sum = 0;
+						for (var i = 0; i < 200; i++) {
+						  var x = make(i);
+						  sum += x.a + x.b + x.c;
+						}
+						sum + ':' + ('thread1Poison' in {});
+						""");
+					assertEquals("79800:false", res);
+				}
+			} catch (Throwable t) {
+				errors[0] = t;
+			}
+		};
+		Runnable task1 = () -> {
+			try {
+				for (int iter = 0; iter < 20; iter++) {
+					JSContext cx = new JSContext();
+					Object res = cx.eval("""
+						Object.prototype.thread1Poison = 't1';
+						function make(k) {
+						  var o = { a: k };
+						  if (k % 2 === 0) { o.b = k * 2; o.c = k + 1; }
+						  else { o.c = k + 1; o.b = k * 2; o.d = k - 1; }
+						  return o;
+						}
+						var sum = 0;
+						for (var i = 0; i < 200; i++) {
+						  var x = make(i);
+						  sum += x.a + x.b + x.c;
+						}
+						sum + ':' + ('thread0Poison' in {});
+						""");
+					assertEquals("79800:false", res);
+				}
+			} catch (Throwable t) {
+				errors[1] = t;
+			}
+		};
+		Thread t0 = new Thread(task0, "iso-t0");
+		Thread t1 = new Thread(task1, "iso-t1");
+		t0.start();
+		t1.start();
+		t0.join(30000);
+		t1.join(30000);
+		assertFalse(t0.isAlive(), "Thread 0 timed out");
+		assertFalse(t1.isAlive(), "Thread 1 timed out");
+		if (errors[0] != null) throw new AssertionError("Thread 0 failed", errors[0]);
+		if (errors[1] != null) throw new AssertionError("Thread 1 failed", errors[1]);
+	}
 }
