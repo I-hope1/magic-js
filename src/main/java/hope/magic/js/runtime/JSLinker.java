@@ -1457,7 +1457,7 @@ public class JSLinker {
 				return;
 			}
 			if (target instanceof JSArray jsArr) {
-				jsArr.put(propName, value);
+				if (site.isStrict()) jsArr.putStrict(propName, value); else jsArr.put(propName, value);
 				return;
 			}
 			if (target instanceof JSContext.JSGlobalThis globalThis) {
@@ -1748,7 +1748,7 @@ public class JSLinker {
 				return;
 			}
 			if (target instanceof JSArray jsArr) {
-				jsArr.put(propName, value);
+				if (site.isStrict()) jsArr.putDoubleStrict(propName, value); else jsArr.putDouble(propName, value);
 				return;
 			}
 			if (target instanceof JSContext.JSGlobalThis globalThis) {

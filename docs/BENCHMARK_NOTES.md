@@ -94,5 +94,5 @@ Warm-JVM breakdown (`n=20`, median total `82.52 ms`):
 - [ ] Optional diagnostic: split the remaining `12.0 ms` in reused-`JSScript` `ctx_new_r10` between per-context `JSShape` rebuild and IC relinking.
 
 ### Transitional Integrity Restrictions (Phase 3a)
-- `Object.freeze(arr)` / `Object.seal(arr)` on `JSArray` currently throw an explicit `TypeError` (rather than silently degrading to `preventExtensions` and allowing element writes) until the array freeze/seal design (Phase 3b) is benchmarked and implemented.
+- `Object.freeze(arr)` / `Object.seal(arr)` on `JSArray` are implemented via Option A' (`frozenDoubleElems`/`frozenElems` with original backing arrays released and `denseSize = 0`; zero changes to normal extensible array hot paths).
 - `Object.freeze(proxy)` / `Object.seal(proxy)` / `Object.isFrozen(proxy)` / `Object.isSealed(proxy)` on `JSProxy` currently throw an explicit `TypeError` (proxy integrity traps not yet implemented; wrapper shape is never silently mutated).

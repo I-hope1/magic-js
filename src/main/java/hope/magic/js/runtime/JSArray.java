@@ -29,6 +29,17 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	private final Map<Long, Object> sparse = new HashMap<>();
 	private long length = 0;
 
+	private static final byte FLAG_ELEMENTS_SEALED = 1 << 0;
+	private static final byte FLAG_ELEMENTS_FROZEN = 1 << 1;
+	private static final byte FLAG_LENGTH_READONLY = 1 << 2;
+	private byte     elementFlags      = 0;
+	private double[] frozenDoubleElems = null;
+	private Object[] frozenElems       = null;
+
+	public boolean isElementsSealed() { return (elementFlags & FLAG_ELEMENTS_SEALED) != 0; }
+	public boolean isElementsFrozen() { return (elementFlags & FLAG_ELEMENTS_FROZEN) != 0; }
+	public boolean isLengthReadOnly() { return (elementFlags & FLAG_LENGTH_READONLY) != 0; }
+
 	//region 构造函数
 
 	public JSArray() {
@@ -176,26 +187,77 @@ public class JSArray extends JSObject implements Iterable<Object> {
 		return false;
 	}
 
+	private boolean hasNoOwnElements() {
+		if (!sparse.isEmpty()) return false;
+		if (doubleElements != null) {
+			for (int i = 0; i < denseSize; i++) {
+				if (Double.doubleToRawLongBits(doubleElements[i]) != HOLE_DOUBLE_BITS) return false;
+			}
+		} else if (elements != null) {
+			for (int i = 0; i < denseSize; i++) {
+				if (elements[i] != HOLE) return false;
+			}
+		}
+		if (frozenDoubleElems != null) {
+			for (double v : frozenDoubleElems) {
+				if (Double.doubleToRawLongBits(v) != HOLE_DOUBLE_BITS) return false;
+			}
+		}
+		if (frozenElems != null) {
+			for (Object v : frozenElems) {
+				if (v != HOLE) return false;
+			}
+		}
+		return true;
+	}
+
 	@Override
 	public void seal() {
-		throw JSContext.makeTypeError("Object.seal on Array is not yet implemented");
+		super.seal();
+		if (!isElementsFrozen()) {
+			if (hasDenseHole()) {
+				migrateDenseToSparse();
+			} else {
+				trimDenseToExactSize();
+			}
+		}
+		elementFlags |= FLAG_ELEMENTS_SEALED;
 	}
 
 	@Override
 	public void freeze() {
-		throw JSContext.makeTypeError("Object.freeze on Array is not yet implemented");
+		super.freeze();
+		if (!isElementsFrozen()) {
+			if (hasDenseHole()) {
+				migrateDenseToSparse();
+			} else if (doubleElements != null) {
+				this.frozenDoubleElems = (doubleElements.length == denseSize) ? doubleElements : Arrays.copyOf(doubleElements, denseSize);
+				this.doubleElements = null;
+				this.elements = EMPTY_ELEMENTS;
+				this.denseSize = 0;
+			} else if (elements != null && denseSize > 0) {
+				this.frozenElems = (elements.length == denseSize) ? elements : Arrays.copyOf(elements, denseSize);
+				this.elements = EMPTY_ELEMENTS;
+				this.denseSize = 0;
+			} else {
+				this.doubleElements = null;
+				this.elements = EMPTY_ELEMENTS;
+				this.denseSize = 0;
+			}
+		}
+		elementFlags |= (FLAG_ELEMENTS_SEALED | FLAG_ELEMENTS_FROZEN | FLAG_LENGTH_READONLY);
 	}
 
 	@Override
 	public boolean isSealed() {
-		// Non-extensible empty array has 0 elements and non-configurable length => sealed (per ES6 7.3.15)
-		return this.length == 0 && !this.isExtensible() && super.isSealed();
+		if (isExtensible() || !super.isSealed()) return false;
+		return isElementsSealed() || hasNoOwnElements();
 	}
 
 	@Override
 	public boolean isFrozen() {
-		// Array length is writable until array freeze is implemented => never falsely report frozen
-		return false;
+		if (isExtensible() || !isLengthReadOnly() || !super.isFrozen()) return false;
+		return isElementsFrozen() || hasNoOwnElements();
 	}
 
 	@Override
@@ -215,9 +277,66 @@ public class JSArray extends JSObject implements Iterable<Object> {
 		return length;
 	}
 
+	private long highestExistingElementIndex() {
+		long max = -1L;
+		if (doubleElements != null) {
+			for (int i = denseSize - 1; i >= 0; i--) {
+				if (Double.doubleToRawLongBits(doubleElements[i]) != HOLE_DOUBLE_BITS) { max = i; break; }
+			}
+		} else if (elements != null) {
+			for (int i = denseSize - 1; i >= 0; i--) {
+				if (elements[i] != HOLE) { max = i; break; }
+			}
+		}
+		if (frozenDoubleElems != null) {
+			for (int i = frozenDoubleElems.length - 1; i >= 0; i--) {
+				if (Double.doubleToRawLongBits(frozenDoubleElems[i]) != HOLE_DOUBLE_BITS) { max = Math.max(max, i); break; }
+			}
+		}
+		if (frozenElems != null) {
+			for (int i = frozenElems.length - 1; i >= 0; i--) {
+				if (frozenElems[i] != HOLE) { max = Math.max(max, i); break; }
+			}
+		}
+		if (!sparse.isEmpty()) {
+			for (Long k : sparse.keySet()) {
+				if (k > max) max = k;
+			}
+		}
+		return max;
+	}
+
+	public void setLengthStrict(double d) {
+		setLengthInternal(d, true);
+	}
+
+	public void setLengthStrict(Object value) {
+		setLengthInternal(JSOps.toDouble(value), true);
+	}
+
 	public void setLength(double d) {
+		setLengthInternal(d, false);
+	}
+
+	private void setLengthInternal(double d, boolean strict) {
 		if (Double.isFinite(d) && d >= 0 && d <= 4294967295L && d == Math.floor(d)) {
 			long newLen = (long) d;
+			if (isLengthReadOnly()) {
+				if (strict) {
+					throw JSContext.makeTypeError("Cannot assign to read only property 'length' of object '[object Array]'");
+				}
+				return;
+			}
+			if (newLen < this.length && isElementsSealed()) {
+				long maxIdx = highestExistingElementIndex();
+				if (maxIdx >= newLen) {
+					this.length = maxIdx + 1;
+					if (strict) {
+						throw JSContext.makeTypeError("Cannot delete property '" + maxIdx + "' of [object Array]");
+					}
+					return;
+				}
+			}
 			this.length = newLen;
 			if (newLen < denseSize) {
 				if (doubleElements != null) {
@@ -266,7 +385,7 @@ public class JSArray extends JSObject implements Iterable<Object> {
 
 	public void ensureObjectElements() {
 		if (doubleElements != null) {
-			int cap = doubleElements.length;
+			int cap = shape.extensible ? doubleElements.length : denseSize;
 			Object[] newArr = new Object[cap];
 			for (int i = 0; i < denseSize; i++) {
 				double d = doubleElements[i];
@@ -322,6 +441,14 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	}
 
 	private double getElementDoubleSlow(int index) {
+		if (frozenDoubleElems != null && index >= 0 && index < frozenDoubleElems.length) {
+			double v = frozenDoubleElems[index];
+			if (Double.doubleToRawLongBits(v) != HOLE_DOUBLE_BITS) return v;
+		}
+		if (frozenElems != null && index >= 0 && index < frozenElems.length) {
+			Object v = frozenElems[index];
+			if (v != HOLE) return JSOps.toDouble(v);
+		}
 		if (this.doubleElements == null && elements != null && index >= 0 && index < denseSize) {
 			Object val = elements[index];
 			if (val != HOLE) return JSOps.toDouble(val);
@@ -385,6 +512,13 @@ public class JSArray extends JSObject implements Iterable<Object> {
 		if (index >= 0 && index < denseSize) {
 			return getElement(index);
 		}
+		if (frozenDoubleElems != null && index >= 0 && index < frozenDoubleElems.length) {
+			double v = frozenDoubleElems[(int) index];
+			if (Double.doubleToRawLongBits(v) != HOLE_DOUBLE_BITS) return Double.valueOf(v);
+		} else if (frozenElems != null && index >= 0 && index < frozenElems.length) {
+			Object v = frozenElems[(int) index];
+			if (v != HOLE) return v;
+		}
 		if (index >= 0 && index <= MAX_ARRAY_INDEX) {
 			Object sparseVal = sparse.get(index);
 			if (sparseVal != null) {
@@ -398,6 +532,13 @@ public class JSArray extends JSObject implements Iterable<Object> {
 		if (index >= 0 && index < denseSize) {
 			return getElementDouble(index);
 		}
+		if (frozenDoubleElems != null && index >= 0 && index < frozenDoubleElems.length) {
+			double v = frozenDoubleElems[(int) index];
+			if (Double.doubleToRawLongBits(v) != HOLE_DOUBLE_BITS) return v;
+		} else if (frozenElems != null && index >= 0 && index < frozenElems.length) {
+			Object v = frozenElems[(int) index];
+			if (v != HOLE) return JSOps.toDouble(v);
+		}
 		if (index >= 0 && index <= MAX_ARRAY_INDEX) {
 			Object sparseVal = sparse.get(index);
 			if (sparseVal != null) {
@@ -410,6 +551,13 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	private Object getElementSlow(long index) {
 		if (index < 0 || index > MAX_ARRAY_INDEX) {
 			return super.get(String.valueOf(index), this);
+		}
+		if (frozenDoubleElems != null && index < frozenDoubleElems.length) {
+			double v = frozenDoubleElems[(int) index];
+			if (Double.doubleToRawLongBits(v) != HOLE_DOUBLE_BITS) return Double.valueOf(v);
+		} else if (frozenElems != null && index < frozenElems.length) {
+			Object v = frozenElems[(int) index];
+			if (v != HOLE) return v;
 		}
 		Object sparseVal = sparse.get(index);
 		if (sparseVal != null) {
@@ -444,6 +592,9 @@ public class JSArray extends JSObject implements Iterable<Object> {
 		if (this.isArrayPrototype()) PROTO_NUMERIC_KEY_DIRTY = true;
 		if (index < 0) {
 			super.putDouble(String.valueOf(index), value);
+			return;
+		}
+		if (isElementsFrozen()) {
 			return;
 		}
 		if (doubleElements != null) {
@@ -503,6 +654,11 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	}
 
 	public void setElement(long index, Object value) {
+		Object[] elems = this.elements;
+		if (this.doubleElements == null && elems != null && index >= 0 && index < this.denseSize && !this.isArrayPrototype()) {
+			elems[(int) index] = value;
+			return;
+		}
 		if (this.isArrayPrototype()) PROTO_NUMERIC_KEY_DIRTY = true;
 		if (index < 0 || index > MAX_ARRAY_INDEX) {
 			super.put(String.valueOf(index), value);
@@ -514,6 +670,9 @@ public class JSArray extends JSObject implements Iterable<Object> {
 				return;
 			}
 			ensureObjectElements();
+		}
+		if (isElementsFrozen()) {
+			return;
 		}
 		if (!shape.extensible) {
 			if (index < denseSize) {
@@ -618,8 +777,19 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	}
 
 	public Object pop() {
-		if (length == 0) return JSUndefined.INSTANCE;
+		if (length == 0) {
+			if (isLengthReadOnly()) {
+				throw JSContext.makeTypeError("Cannot assign to read only property 'length' of object '[object Array]'");
+			}
+			return JSUndefined.INSTANCE;
+		}
 		long lastIdx = length - 1;
+		if (isElementsSealed() && hasElement(lastIdx)) {
+			throw JSContext.makeTypeError("Cannot delete property '" + lastIdx + "' of [object Array]");
+		}
+		if (isLengthReadOnly()) {
+			throw JSContext.makeTypeError("Cannot assign to read only property 'length' of object '[object Array]'");
+		}
 		Object val = getElement(lastIdx);
 		if (lastIdx < denseSize) {
 			denseSize = (int) lastIdx;
@@ -645,6 +815,12 @@ public class JSArray extends JSObject implements Iterable<Object> {
 			}
 			return elements != null && elements[(int) index] != HOLE;
 		}
+		if (frozenDoubleElems != null && index >= 0 && index < frozenDoubleElems.length) {
+			return Double.doubleToRawLongBits(frozenDoubleElems[(int) index]) != HOLE_DOUBLE_BITS;
+		}
+		if (frozenElems != null && index >= 0 && index < frozenElems.length) {
+			return frozenElems[(int) index] != HOLE;
+		}
 		if (index >= 0 && index <= MAX_ARRAY_INDEX) {
 			return sparse.containsKey(index);
 		}
@@ -652,6 +828,9 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	}
 
 	public void deleteElement(long index) {
+		if (isElementsSealed()) {
+			return;
+		}
 		if (index >= 0 && index < denseSize) {
 			if (doubleElements != null) {
 				doubleElements[(int) index] = HOLE_DOUBLE;
@@ -667,7 +846,7 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	}
 
 	public boolean isDense() {
-		return sparse.isEmpty() && length == denseSize;
+		return sparse.isEmpty() && length == denseSize && frozenDoubleElems == null && frozenElems == null;
 	}
 
 	/**
@@ -881,6 +1060,46 @@ public class JSArray extends JSObject implements Iterable<Object> {
 		super.putDouble(key, value);
 	}
 
+	@Override
+	public void putStrict(String key, Object value) {
+		if ("length".equals(key)) {
+			setLengthStrict(value);
+			return;
+		}
+		Long idx = parseIndex(key);
+		if (idx != null) {
+			if (isElementsFrozen()) {
+				throw JSContext.makeTypeError("Cannot assign to read only property '" + idx + "' of object '[object Array]'");
+			}
+			if (!isExtensible() && !hasElement(idx)) {
+				throw JSContext.makeTypeError("Cannot add property " + idx + ", object is not extensible");
+			}
+			setElement(idx, value);
+			return;
+		}
+		super.putStrict(key, value);
+	}
+
+	@Override
+	public void putDoubleStrict(String key, double value) {
+		if ("length".equals(key)) {
+			setLengthStrict(value);
+			return;
+		}
+		Long idx = parseIndex(key);
+		if (idx != null) {
+			if (isElementsFrozen()) {
+				throw JSContext.makeTypeError("Cannot assign to read only property '" + idx + "' of object '[object Array]'");
+			}
+			if (!isExtensible() && !hasElement(idx)) {
+				throw JSContext.makeTypeError("Cannot add property " + idx + ", object is not extensible");
+			}
+			setElementDouble(idx, value);
+			return;
+		}
+		super.putDoubleStrict(key, value);
+	}
+
 	public boolean has(long index) {
 		if (hasElement(index)) return true;
 		String key = JSOps.fastIntToString((int) index);
@@ -1008,6 +1227,19 @@ public class JSArray extends JSObject implements Iterable<Object> {
 				}
 			}
 		}
+		if (frozenDoubleElems != null) {
+			for (int i = 0; i < frozenDoubleElems.length; i++) {
+				if (Double.doubleToRawLongBits(frozenDoubleElems[i]) != HOLE_DOUBLE_BITS) {
+					allKeys.add(String.valueOf(i));
+				}
+			}
+		} else if (frozenElems != null) {
+			for (int i = 0; i < frozenElems.length; i++) {
+				if (frozenElems[i] != HOLE) {
+					allKeys.add(String.valueOf(i));
+				}
+			}
+		}
 		if (!sparse.isEmpty()) {
 			List<Long> sparseKeys = new ArrayList<>(sparse.keySet());
 			Collections.sort(sparseKeys);
@@ -1033,6 +1265,21 @@ public class JSArray extends JSObject implements Iterable<Object> {
 		} else if (elements != null) {
 			for (int i = 0; i < denseSize; i++) {
 				Object val = elements[i];
+				if (val != HOLE) {
+					map.put(String.valueOf(i), val == JSUndefined.INSTANCE ? JSUndefined.INSTANCE : val);
+				}
+			}
+		}
+		if (frozenDoubleElems != null) {
+			for (int i = 0; i < frozenDoubleElems.length; i++) {
+				double d = frozenDoubleElems[i];
+				if (Double.doubleToRawLongBits(d) != HOLE_DOUBLE_BITS) {
+					map.put(String.valueOf(i), Double.valueOf(d));
+				}
+			}
+		} else if (frozenElems != null) {
+			for (int i = 0; i < frozenElems.length; i++) {
+				Object val = frozenElems[i];
 				if (val != HOLE) {
 					map.put(String.valueOf(i), val == JSUndefined.INSTANCE ? JSUndefined.INSTANCE : val);
 				}

@@ -2416,11 +2416,14 @@ public class JSContext {
 				}
 
 				long idx = 0;
+				if (O instanceof JSArray arr && arr.isElementsFrozen()) {
+					throw makeTypeError("Cannot assign to read only property of object '[object Array]'");
+				}
 				for (Object item : definedItems) {
-					setProperty(O, idx++, item);
+					setPropertyOrThrow(O, idx++, item);
 				}
 				for (int i = 0; i < undefinedCount; i++) {
-					setProperty(O, idx++, JSUndefined.INSTANCE);
+					setPropertyOrThrow(O, idx++, JSUndefined.INSTANCE);
 				}
 				for (; idx < len; idx++) {
 					deleteProperty(O, idx);
@@ -2754,11 +2757,7 @@ public class JSContext {
 					setPropertyOrThrow(O, actualStart + i, args[2 + i]);
 				}
 
-				if (O instanceof JSArray arr) {
-					arr.setLength((double) newLen);
-				} else if (O instanceof JSObject jsObj) {
-					jsObj.put("length", (double) newLen);
-				}
+				setLengthOrThrow(O, newLen);
 				return deleted;
 			}));
 
@@ -2810,24 +2809,25 @@ public class JSContext {
 				Object O   = toObject(thisObj);
 				long   len = toLength(O);
 				if (len == 0) {
-					if (O instanceof JSArray arr) { arr.setLength(0.0); } else if (O instanceof JSObject jsObj) {
-						jsObj.put("length", 0.0);
-					}
+					setLengthOrThrow(O, 0);
 					return JSUndefined.INSTANCE;
 				}
 				Object first = getProperty(O, 0);
 				for (long k = 1; k < len; k++) {
 					if (hasProperty(O, k)) {
-						setProperty(O, k - 1, getProperty(O, k));
+						setPropertyOrThrow(O, k - 1, getProperty(O, k));
 					} else {
+						if (O instanceof JSArray arr && arr.isElementsSealed() && arr.hasElement(k - 1)) {
+							throw makeTypeError("Cannot delete property '" + (k - 1) + "' of [object Array]");
+						}
 						deleteProperty(O, k - 1);
 					}
 				}
-				deleteProperty(O, len - 1);
-				long newLen = len - 1;
-				if (O instanceof JSArray arr) { arr.setLength((double) newLen); } else if (O instanceof JSObject jsObj) {
-					jsObj.put("length", (double) newLen);
+				if (O instanceof JSArray arr && arr.isElementsSealed() && arr.hasElement(len - 1)) {
+					throw makeTypeError("Cannot delete property '" + (len - 1) + "' of [object Array]");
 				}
+				deleteProperty(O, len - 1);
+				setLengthOrThrow(O, len - 1);
 				return first;
 			}));
 
@@ -2850,9 +2850,7 @@ public class JSContext {
 					}
 				}
 				long newLen = len + argCount;
-				if (O instanceof JSArray arr) { arr.setLength((double) newLen); } else if (O instanceof JSObject jsObj) {
-					jsObj.put("length", (double) newLen);
-				}
+				setLengthOrThrow(O, newLen);
 				return (double) newLen;
 			}));
 
@@ -2867,14 +2865,20 @@ public class JSContext {
 					Object  lowerVal    = lowerExists ? getProperty(O, lower) : null;
 					Object  upperVal    = upperExists ? getProperty(O, upper) : null;
 					if (lowerExists && upperExists) {
-						setProperty(O, lower, upperVal);
-						setProperty(O, upper, lowerVal);
+						setPropertyOrThrow(O, lower, upperVal);
+						setPropertyOrThrow(O, upper, lowerVal);
 					} else if (!lowerExists && upperExists) {
-						setProperty(O, lower, upperVal);
+						setPropertyOrThrow(O, lower, upperVal);
+						if (O instanceof JSArray arr && arr.isElementsSealed()) {
+							throw makeTypeError("Cannot delete property '" + upper + "' of [object Array]");
+						}
 						deleteProperty(O, upper);
 					} else if (lowerExists && !upperExists) {
+						if (O instanceof JSArray arr && arr.isElementsSealed()) {
+							throw makeTypeError("Cannot delete property '" + lower + "' of [object Array]");
+						}
 						deleteProperty(O, lower);
-						setProperty(O, upper, lowerVal);
+						setPropertyOrThrow(O, upper, lowerVal);
 					}
 				}
 				return O;
@@ -2896,8 +2900,11 @@ public class JSContext {
 					if (Double.isNaN(d)) d = 0;
 					end = d < 0 ? Math.max(0, len + (long) d) : Math.min(len, (long) d);
 				}
+				if (start < end && O instanceof JSArray arr && arr.isElementsFrozen()) {
+					throw makeTypeError("Cannot assign to read only property of object '[object Array]'");
+				}
 				for (long k = start; k < end; k++) {
-					setProperty(O, k, value);
+					setPropertyOrThrow(O, k, value);
 				}
 				return O;
 			}));
@@ -3171,6 +3178,9 @@ public class JSContext {
 						return;
 					}
 				}
+				if (arr.isElementsSealed()) {
+					throw makeTypeError("Cannot redefine property: " + key);
+				}
 				if (!arr.isExtensible() && !arr.hasElement(index)) {
 					throw makeTypeError("Cannot define property " + key + ", object is not extensible");
 				}
@@ -3198,6 +3208,9 @@ public class JSContext {
 		/** ES6 §7.3.3 Set(O, P, V, true): strict property write that throws TypeError on non-extensible / read-only / getter-only. */
 		private static void setPropertyOrThrow(Object obj, long index, Object value) {
 			if (obj instanceof JSArray arr) {
+				if (arr.isElementsFrozen()) {
+					throw makeTypeError("Cannot assign to read only property '" + index + "' of object '[object Array]'");
+				}
 				if (!arr.isExtensible() && !arr.hasElement(index)) {
 					throw makeTypeError("Cannot add property " + index + ", object is not extensible");
 				}
@@ -3211,8 +3224,11 @@ public class JSContext {
 
 		private static void setLengthOrThrow(Object obj, long len) {
 			if (obj instanceof JSArray arr) {
+				if (arr.isLengthReadOnly()) {
+					throw makeTypeError("Cannot assign to read only property 'length' of object '[object Array]'");
+				}
 				if (arr.length() != len) {
-					arr.setLength(len);
+					arr.setLengthStrict(len);
 				}
 			} else if (obj instanceof JSObject jsObj) {
 				jsObj.putStrict("length", (double) len);

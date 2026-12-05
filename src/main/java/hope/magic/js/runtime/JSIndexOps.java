@@ -835,6 +835,9 @@ public class JSIndexOps {
 				if (parsed != null) arrIdx = parsed;
 			}
 			if (arrIdx >= 0) {
+				if (arr.isElementsFrozen()) {
+					throw JSContext.makeTypeError("Cannot assign to read only property '" + arrIdx + "' of object '[object Array]'");
+				}
 				if (!arr.isExtensible() && !arr.hasElement(arrIdx)) {
 					throw JSContext.makeTypeError("Cannot add property " + arrIdx + ", object is not extensible");
 				}
@@ -846,7 +849,7 @@ public class JSIndexOps {
 			} else {
 				String key = toPropertyKey(index);
 				if ("length".equals(key)) {
-					arr.setLength(value);
+					arr.setLengthStrict(value);
 				} else {
 					arr.putStrict(key, value);
 				}
@@ -867,6 +870,9 @@ public class JSIndexOps {
 	public static void setIndexIntStrict(Object target, int index, Object value) {
 		if (target instanceof JSArray arr) {
 			if (index >= 0) {
+				if (arr.isElementsFrozen()) {
+					throw JSContext.makeTypeError("Cannot assign to read only property '" + index + "' of object '[object Array]'");
+				}
 				if (!arr.isExtensible() && !arr.hasElement(index)) {
 					throw JSContext.makeTypeError("Cannot add property " + index + ", object is not extensible");
 				}
@@ -886,6 +892,9 @@ public class JSIndexOps {
 	public static void setIndexIntWithDoubleValueStrict(Object target, int idx, double value) {
 		if (target instanceof JSArray arr) {
 			if (idx >= 0) {
+				if (arr.isElementsFrozen()) {
+					throw JSContext.makeTypeError("Cannot assign to read only property '" + idx + "' of object '[object Array]'");
+				}
 				if (!arr.isExtensible() && !arr.hasElement(idx)) {
 					throw JSContext.makeTypeError("Cannot add property " + idx + ", object is not extensible");
 				}
@@ -906,6 +915,9 @@ public class JSIndexOps {
 		if (target instanceof JSArray arr) {
 			if (key >= 0 && key <= JSArray.MAX_ARRAY_INDEX && key == (long) key) {
 				long arrIdx = (long) key;
+				if (arr.isElementsFrozen()) {
+					throw JSContext.makeTypeError("Cannot assign to read only property '" + arrIdx + "' of object '[object Array]'");
+				}
 				if (!arr.isExtensible() && !arr.hasElement(arrIdx)) {
 					throw JSContext.makeTypeError("Cannot add property " + arrIdx + ", object is not extensible");
 				}

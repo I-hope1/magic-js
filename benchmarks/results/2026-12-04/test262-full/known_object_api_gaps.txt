@@ -4,4 +4,3 @@
 - Object spread syntax ({ ...o })
 - Object.fromEntries
 - Proxy integrity traps (Object.freeze / Object.seal / Object.isFrozen / Object.isSealed on Proxy)
-- Array Object.freeze / Object.seal (pending Step 4 denseWriteLimit vs frozenElems benchmark decision; currently throws explicit TypeError instead of silently degrading)

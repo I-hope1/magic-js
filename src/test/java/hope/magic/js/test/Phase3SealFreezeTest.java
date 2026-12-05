@@ -180,15 +180,17 @@ public class Phase3SealFreezeTest {
 			var pFreezeThrew = throwsTE(function() { Object.freeze(p); });
 			var pSealThrew = throwsTE(function() { Object.seal(p); });
 
-			// 3. Array: isSealed(preventExtensions([])) === true, isFrozen === false, freeze/seal throw until Step 4
+			// 3. Array: isSealed(preventExtensions([])) === true, isFrozen === false, freeze/seal implemented
 			var emptyArr = Object.preventExtensions([]);
 			var aEmptySealed = Object.isSealed(emptyArr) === true;
 			var aEmptyNotFrozen = Object.isFrozen(emptyArr) === false;
-			var aFreezeThrew = throwsTE(function() { Object.freeze([1, 2]); });
-			var aSealThrew = throwsTE(function() { Object.seal([1, 2]); });
+			var aFrozen = Object.freeze([1, 2]);
+			var aSealed = Object.seal([1, 2]);
+			var aFreezeOk = Object.isFrozen(aFrozen) === true && Object.isSealed(aFrozen) === true;
+			var aSealOk = Object.isSealed(aSealed) === true && Object.isFrozen(aSealed) === false;
 
 			[rPeNotFrozen, rNowFrozen, rSloppyIgnored, rStrictThrew, pFreezeThrew, pSealThrew,
-			 aEmptySealed, aEmptyNotFrozen, aFreezeThrew, aSealThrew].join(',');
+			 aEmptySealed, aEmptyNotFrozen, aFreezeOk, aSealOk].join(',');
 		""");
 		assertEquals("true,true,true,true,true,true,true,true,true,true", res);
 	}
