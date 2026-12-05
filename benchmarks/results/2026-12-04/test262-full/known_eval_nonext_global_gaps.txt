@@ -1,0 +1,4 @@
+# Known Gap: eval var declaration on non-extensible global object (3 accidental passes exposed)
+language/eval-code/direct/non-definable-global-var.js	0
+language/eval-code/indirect/non-definable-global-var.js	0
+language/eval-code/indirect/non-definable-global-var.js	1

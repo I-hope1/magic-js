@@ -1,0 +1,21 @@
+# Known Gap: Proxy preventExtensions / isExtensible traps not implemented (20 accidental passes exposed by Object.preventExtensions/isExtensible)
+built-ins/Object/preventExtensions/throws-when-false.js	0
+built-ins/Object/preventExtensions/throws-when-false.js	1
+built-ins/Proxy/isExtensible/null-handler.js	0
+built-ins/Proxy/isExtensible/null-handler.js	1
+built-ins/Proxy/isExtensible/return-is-different-from-target.js	0
+built-ins/Proxy/isExtensible/return-is-different-from-target.js	1
+built-ins/Proxy/isExtensible/trap-is-not-callable-realm.js	0
+built-ins/Proxy/isExtensible/trap-is-not-callable-realm.js	1
+built-ins/Proxy/isExtensible/trap-is-not-callable.js	0
+built-ins/Proxy/isExtensible/trap-is-not-callable.js	1
+built-ins/Proxy/preventExtensions/null-handler.js	0
+built-ins/Proxy/preventExtensions/null-handler.js	1
+built-ins/Proxy/preventExtensions/return-true-target-is-extensible.js	0
+built-ins/Proxy/preventExtensions/return-true-target-is-extensible.js	1
+built-ins/Proxy/preventExtensions/trap-is-missing-target-is-proxy.js	0
+built-ins/Proxy/preventExtensions/trap-is-missing-target-is-proxy.js	1
+built-ins/Proxy/preventExtensions/trap-is-not-callable-realm.js	0
+built-ins/Proxy/preventExtensions/trap-is-not-callable-realm.js	1
+built-ins/Proxy/preventExtensions/trap-is-not-callable.js	0
+built-ins/Proxy/preventExtensions/trap-is-not-callable.js	1

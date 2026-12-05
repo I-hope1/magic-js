@@ -1,0 +1,17 @@
+# Known Gap: Object.defineProperty/defineProperties array length attribute combinations on non-extensible arrays (16 accidental passes exposed)
+built-ins/Object/defineProperties/15.2.3.7-6-a-114-b.js	0
+built-ins/Object/defineProperties/15.2.3.7-6-a-114-b.js	1
+built-ins/Object/defineProperties/15.2.3.7-6-a-114.js	0
+built-ins/Object/defineProperties/15.2.3.7-6-a-114.js	1
+built-ins/Object/defineProperties/15.2.3.7-6-a-119.js	0
+built-ins/Object/defineProperties/15.2.3.7-6-a-119.js	1
+built-ins/Object/defineProperties/15.2.3.7-6-a-158.js	0
+built-ins/Object/defineProperties/15.2.3.7-6-a-158.js	1
+built-ins/Object/defineProperties/15.2.3.7-6-a-160.js	0
+built-ins/Object/defineProperties/15.2.3.7-6-a-160.js	1
+built-ins/Object/defineProperty/15.2.3.6-4-123.js	0
+built-ins/Object/defineProperty/15.2.3.6-4-123.js	1
+built-ins/Object/defineProperty/15.2.3.6-4-162.js	0
+built-ins/Object/defineProperty/15.2.3.6-4-162.js	1
+built-ins/Object/defineProperty/15.2.3.6-4-164.js	0
+built-ins/Object/defineProperty/15.2.3.6-4-164.js	1
