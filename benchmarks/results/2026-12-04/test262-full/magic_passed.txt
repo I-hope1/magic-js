@@ -1145,6 +1145,8 @@ built-ins/Array/prototype/fill/return-abrupt-from-end-as-symbol.js	0
 built-ins/Array/prototype/fill/return-abrupt-from-end-as-symbol.js	1
 built-ins/Array/prototype/fill/return-abrupt-from-end.js	0
 built-ins/Array/prototype/fill/return-abrupt-from-end.js	1
+built-ins/Array/prototype/fill/return-abrupt-from-setting-property-value.js	0
+built-ins/Array/prototype/fill/return-abrupt-from-setting-property-value.js	1
 built-ins/Array/prototype/fill/return-abrupt-from-start-as-symbol.js	0
 built-ins/Array/prototype/fill/return-abrupt-from-start-as-symbol.js	1
 built-ins/Array/prototype/fill/return-abrupt-from-start.js	0
@@ -3119,6 +3121,8 @@ built-ins/Array/prototype/pop/not-a-constructor.js	0
 built-ins/Array/prototype/pop/not-a-constructor.js	1
 built-ins/Array/prototype/pop/prop-desc.js	0
 built-ins/Array/prototype/pop/prop-desc.js	1
+built-ins/Array/prototype/pop/set-length-zero-array-is-frozen.js	0
+built-ins/Array/prototype/pop/set-length-zero-array-is-frozen.js	1
 built-ins/Array/prototype/prop-desc.js	0
 built-ins/Array/prototype/prop-desc.js	1
 built-ins/Array/prototype/proto.js	0
@@ -3959,6 +3963,8 @@ built-ins/Array/prototype/reverse/S15.4.4.8_A4_T1.js	0
 built-ins/Array/prototype/reverse/S15.4.4.8_A4_T1.js	1
 built-ins/Array/prototype/reverse/S15.4.4.8_A4_T2.js	0
 built-ins/Array/prototype/reverse/S15.4.4.8_A4_T2.js	1
+built-ins/Array/prototype/reverse/array-has-one-entry.js	0
+built-ins/Array/prototype/reverse/array-has-one-entry.js	1
 built-ins/Array/prototype/reverse/length.js	0
 built-ins/Array/prototype/reverse/length.js	1
 built-ins/Array/prototype/reverse/name.js	0
@@ -3997,6 +4003,10 @@ built-ins/Array/prototype/shift/not-a-constructor.js	0
 built-ins/Array/prototype/shift/not-a-constructor.js	1
 built-ins/Array/prototype/shift/prop-desc.js	0
 built-ins/Array/prototype/shift/prop-desc.js	1
+built-ins/Array/prototype/shift/set-length-array-is-frozen.js	0
+built-ins/Array/prototype/shift/set-length-array-is-frozen.js	1
+built-ins/Array/prototype/shift/set-length-zero-array-is-frozen.js	0
+built-ins/Array/prototype/shift/set-length-zero-array-is-frozen.js	1
 built-ins/Array/prototype/slice/15.4.4.10-10-c-ii-1.js	0
 built-ins/Array/prototype/slice/15.4.4.10-10-c-ii-1.js	1
 built-ins/Array/prototype/slice/S15.4.4.10_A1.1_T1.js	0
@@ -4621,6 +4631,8 @@ built-ins/Array/prototype/splice/S15.4.4.12_A4_T3.js	0
 built-ins/Array/prototype/splice/S15.4.4.12_A4_T3.js	1
 built-ins/Array/prototype/splice/S15.4.4.12_A6.1_T1.js	0
 built-ins/Array/prototype/splice/S15.4.4.12_A6.1_T1.js	1
+built-ins/Array/prototype/splice/S15.4.4.12_A6.1_T3.js	0
+built-ins/Array/prototype/splice/S15.4.4.12_A6.1_T3.js	1
 built-ins/Array/prototype/splice/call-with-boolean.js	0
 built-ins/Array/prototype/splice/call-with-boolean.js	1
 built-ins/Array/prototype/splice/called_with_one_argument.js	0
@@ -4703,6 +4715,8 @@ built-ins/Array/prototype/unshift/prop-desc.js	0
 built-ins/Array/prototype/unshift/prop-desc.js	1
 built-ins/Array/prototype/unshift/read-only-property.js	0
 built-ins/Array/prototype/unshift/read-only-property.js	1
+built-ins/Array/prototype/unshift/set-length-zero-array-is-frozen.js	0
+built-ins/Array/prototype/unshift/set-length-zero-array-is-frozen.js	1
 built-ins/Array/prototype/values/iteration-mutable.js	0
 built-ins/Array/prototype/values/iteration-mutable.js	1
 built-ins/Array/prototype/values/iteration.js	0
@@ -11003,6 +11017,8 @@ built-ins/Object/freeze/15.2.3.9-2-4.js	0
 built-ins/Object/freeze/15.2.3.9-2-4.js	1
 built-ins/Object/freeze/15.2.3.9-2-a-1.js	0
 built-ins/Object/freeze/15.2.3.9-2-a-1.js	1
+built-ins/Object/freeze/15.2.3.9-2-a-10.js	0
+built-ins/Object/freeze/15.2.3.9-2-a-10.js	1
 built-ins/Object/freeze/15.2.3.9-2-a-11.js	0
 built-ins/Object/freeze/15.2.3.9-2-a-11.js	1
 built-ins/Object/freeze/15.2.3.9-2-a-13.js	0
@@ -11037,6 +11053,8 @@ built-ins/Object/freeze/15.2.3.9-2-c-4.js	0
 built-ins/Object/freeze/15.2.3.9-2-c-4.js	1
 built-ins/Object/freeze/15.2.3.9-2-d-1.js	0
 built-ins/Object/freeze/15.2.3.9-2-d-1.js	1
+built-ins/Object/freeze/15.2.3.9-2-d-2.js	0
+built-ins/Object/freeze/15.2.3.9-2-d-2.js	1
 built-ins/Object/freeze/15.2.3.9-2-d-3.js	0
 built-ins/Object/freeze/15.2.3.9-2-d-3.js	1
 built-ins/Object/freeze/15.2.3.9-2-d-4.js	0
@@ -11796,6 +11814,10 @@ built-ins/Object/isFrozen/15.2.3.12-1-3.js	0
 built-ins/Object/isFrozen/15.2.3.12-1-3.js	1
 built-ins/Object/isFrozen/15.2.3.12-1-4.js	0
 built-ins/Object/isFrozen/15.2.3.12-1-4.js	1
+built-ins/Object/isFrozen/15.2.3.12-1-5.js	0
+built-ins/Object/isFrozen/15.2.3.12-1-5.js	1
+built-ins/Object/isFrozen/15.2.3.12-1-6.js	0
+built-ins/Object/isFrozen/15.2.3.12-1-6.js	1
 built-ins/Object/isFrozen/15.2.3.12-1-7.js	0
 built-ins/Object/isFrozen/15.2.3.12-1-7.js	1
 built-ins/Object/isFrozen/15.2.3.12-1.js	0
@@ -12422,6 +12444,8 @@ built-ins/Object/seal/object-seal-o-is-a-string-object.js	0
 built-ins/Object/seal/object-seal-o-is-a-string-object.js	1
 built-ins/Object/seal/object-seal-o-is-an-arguments-object.js	0
 built-ins/Object/seal/object-seal-o-is-an-arguments-object.js	1
+built-ins/Object/seal/object-seal-o-is-an-array-object.js	0
+built-ins/Object/seal/object-seal-o-is-an-array-object.js	1
 built-ins/Object/seal/object-seal-o-is-an-error-object.js	0
 built-ins/Object/seal/object-seal-o-is-an-error-object.js	1
 built-ins/Object/seal/object-seal-o-is-frozen-already.js	0
@@ -12454,6 +12478,8 @@ built-ins/Object/seal/object-seal-p-is-own-property-of-a-string-object-which-imp
 built-ins/Object/seal/object-seal-p-is-own-property-of-a-string-object-which-implements-its-own-get-own-property.js	1
 built-ins/Object/seal/object-seal-p-is-own-property-of-an-arguments-object-which-implements-its-own-get-own-property.js	0
 built-ins/Object/seal/object-seal-p-is-own-property-of-an-arguments-object-which-implements-its-own-get-own-property.js	1
+built-ins/Object/seal/object-seal-p-is-own-property-of-an-array-object-that-uses-object-s-get-own-property.js	0
+built-ins/Object/seal/object-seal-p-is-own-property-of-an-array-object-that-uses-object-s-get-own-property.js	1
 built-ins/Object/seal/object-seal-p-is-own-property-of-an-error-object-that-uses-object-s-get-own-property.js	0
 built-ins/Object/seal/object-seal-p-is-own-property-of-an-error-object-that-uses-object-s-get-own-property.js	1
 built-ins/Object/seal/object-seal-returned-object-is-not-extensible.js	0
@@ -30952,6 +30978,8 @@ staging/sm/Array/from_length_setter.js	0
 staging/sm/Array/from_length_setter.js	1
 staging/sm/Array/from_surfaces.js	0
 staging/sm/Array/from_surfaces.js	1
+staging/sm/Array/frozen-dict-mode-length.js	0
+staging/sm/Array/frozen-dict-mode-length.js	1
 staging/sm/Array/index-with-null-character.js	0
 staging/sm/Array/index-with-null-character.js	1
 staging/sm/Array/indexOf-never-returns-negative-zero.js	0
@@ -30968,6 +30996,10 @@ staging/sm/Array/pop-empty-nonwritable.js	0
 staging/sm/Array/pop-empty-nonwritable.js	1
 staging/sm/Array/pop-nonarray-higher-elements.js	0
 staging/sm/Array/pop-nonarray-higher-elements.js	1
+staging/sm/Array/redefine-length-frozen-array.js	0
+staging/sm/Array/redefine-length-frozen-array.js	1
+staging/sm/Array/redefine-length-frozen-dictionarymode-array.js	0
+staging/sm/Array/redefine-length-frozen-dictionarymode-array.js	1
 staging/sm/Array/redefine-nonwritable-length-nonnumeric.js	0
 staging/sm/Array/redefine-nonwritable-length-nonnumeric.js	1
 staging/sm/Array/regress-386030.js	0
