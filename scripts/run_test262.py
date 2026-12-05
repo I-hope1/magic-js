@@ -292,6 +292,8 @@ def summarize(engine: str, cases, results):
     passed_keys = []
     neg_pass = 0
     neg_fail = 0
+    neg_in_scope_pass = 0
+    neg_in_scope_fail = 0
 
     for c in cases:
         rec = results.get((c["file"], c["strict"]), {"status": "FAIL_CRASH", "msg": "missing", "neg": False})
@@ -302,9 +304,13 @@ def summarize(engine: str, cases, results):
             passed_keys.append(f"{c['file']}\t{1 if c['strict'] else 0}")
             if rec.get("neg"):
                 neg_pass += 1
+                if scope_cat is None:
+                    neg_in_scope_pass += 1
         else:
             if rec.get("neg"):
                 neg_fail += 1
+                if scope_cat is None:
+                    neg_in_scope_fail += 1
             if raw_status in ("FAIL_TIMEOUT", "FAIL_CRASH"):
                 cat = "TIMEOUT_OR_CRASH"
             elif engine == "magic" and scope_cat is not None:
@@ -352,6 +358,8 @@ def summarize(engine: str, cases, results):
         "timeout_count": len(timeout_keys),
         "neg_passed": neg_pass,
         "neg_failed": neg_fail,
+        "neg_in_scope_passed": neg_in_scope_pass,
+        "neg_in_scope_failed": neg_in_scope_fail,
         "overall_pass_rate_pct": round(100.0 * counts["PASS"] / total, 2) if total else 0.0,
         "target_scope_cases": target_scope,
         "target_scope_pass_rate_pct": round(100.0 * target_scope_passed / target_scope, 2) if target_scope else 0.0,
@@ -438,7 +446,7 @@ def main():
     if magic_sum:
         print(f"MagicJS     : PASS={magic_sum['passed']} ({magic_sum['overall_pass_rate_pct']}% overall | {magic_sum['target_scope_pass_rate_pct']}% target-scope [{magic_sum['target_scope_passed']}/{magic_sum['target_scope_cases']}])")
         print(f"              INTENTIONALLY_UNSUPPORTED_FAILED={magic_sum['intentionally_unsupported_failed']}/{magic_sum['static_intentionally_unsupported_total']} | NOT_YET_IMPLEMENTED={magic_sum['not_yet_implemented']} | REAL_DEFECT={magic_sum['real_defect']} | TIMEOUT_OR_CRASH={magic_sum['timeout_or_crash']}")
-        print(f"              negative tests: pass={magic_sum['neg_passed']}, fail={magic_sum['neg_failed']} | peakMetaspace={report['magic_metaspace_peak_mb']} MB")
+        print(f"              negative tests: all(pass={magic_sum['neg_passed']}, fail={magic_sum['neg_failed']}) | in-scope-excl-NYI(pass={magic_sum['neg_in_scope_passed']}, fail={magic_sum['neg_in_scope_failed']}) | peakMetaspace={report['magic_metaspace_peak_mb']} MB")
     if graal_sum:
         print(f"GraalJS ref : PASS={graal_sum['passed']} ({graal_sum['overall_pass_rate_pct']}% overall) | DEFECT={graal_sum['real_defect']} | TIMEOUT_OR_CRASH={graal_sum['timeout_or_crash']} | neg(pass={graal_sum['neg_passed']}, fail={graal_sum['neg_failed']}) | peakMetaspace={report['graal_metaspace_peak_mb']} MB")
 

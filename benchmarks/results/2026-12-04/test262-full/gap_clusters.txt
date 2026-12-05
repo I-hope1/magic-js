@@ -1,0 +1,49 @@
+=== FULL 103,180-CASE DUAL-ENGINE COMPARISON ===
+GraalJS PASS :  70677 (68.50%)
+MagicJS PASS :  20951 (20.31%) | target-scope: 19926/76634 (26.0%)
+Both PASS    :  19807 | Magic-only PASS: 1144 | GAP (Graal PASS & Magic FAIL): 50870
+
+--- By ES Version (FULL 103,180) ---
+  AnnexB       | n=  1377 | Magic=   264 ( 19.2%) | Graal=  1262 ( 91.6%)
+  ES2016+      | n= 12089 | Magic=  4972 ( 41.1%) | Graal= 11572 ( 95.7%)
+  ES2016-2020  | n= 13113 | Magic=   606 (  4.6%) | Graal=  6563 ( 50.0%)
+  ES2021+      | n= 31418 | Magic=   970 (  3.1%) | Graal= 12371 ( 39.4%)
+  ES5          | n= 15221 | Magic=  9200 ( 60.4%) | Graal= 15211 ( 99.9%)
+  ES6          | n= 20353 | Magic=  4386 ( 21.5%) | Graal= 19722 ( 96.9%)
+  Intl402      | n=  6818 | Magic=    66 (  1.0%) | Graal=  2000 ( 29.3%)
+  Staging      | n=  2791 | Magic=   487 ( 17.4%) | Graal=  1976 ( 70.8%)
+
+--- GAP Set Breakdown (GraalJS PASS & MagicJS FAIL) ---
+  REAL_DEFECT                 :  36314
+  NOT_YET_IMPLEMENTED         :   8293
+  INTENTIONALLY_UNSUPPORTED   :   5611
+  TIMEOUT_OR_CRASH            :    652
+
+--- Top INTENTIONALLY_UNSUPPORTED reasons where GraalJS PASSES ---
+   1942  dir:intl402
+   1539  dir:staging
+    386  builtin:Atomics
+    320  feature:regexp-modifiers
+    282  feature:source-phase-imports
+    208  feature:SharedArrayBuffer
+    175  feature:import-defer
+    122  feature:explicit-resource-management
+    112  builtin:SharedArrayBuffer
+    102  feature:regexp-v-flag
+
+--- Top 15 REAL_DEFECT + CRASH Clusters inside GAP Set (n=36966) ---
+   5736  Parse error (RuntimeException): Unexpected character 'X' | ex: built-ins/Function/prototype/toString/private-method-class-expression.js
+   2419  Negative mismatch at parse: expected (parse,SyntaxError) got (parse,RuntimeException): Unexpect | ex: annexB/language/statements/for-in/const-initializer.js
+   2272  Parse error (RuntimeException): Expected method name in class body (found 'X' | ex: built-ins/Function/prototype/toString/async-method-class-expression-static.js
+   1618  Expected parse error SyntaxError but parse succeeded | ex: annexB/language/expressions/template-literal/legacy-octal-escape-sequence-strict.js
+   1515  JSException(non-Error): Test262Error: Expected SameValue(«X», «X») to be true | ex: annexB/built-ins/Date/prototype/getYear/this-not-date.js
+   1502  Negative mismatch at parse: expected (parse,SyntaxError) got (parse,RuntimeException): Expected | ex: annexB/language/statements/for-in/bare-initializer.js
+   1397  Parse error (RuntimeException): Expected 'X' in function expression (found 'X' | ex: built-ins/Array/from/iter-set-elem-prop-non-writable.js
+   1154  Parse error (RuntimeException): Expected function name (found 'X' | ex: annexB/built-ins/RegExp/RegExp-control-escape-russian-letter.js
+    995  JSException(non-Error): Test262Error: Expected a TypeError to be thrown but no exception was th | ex: built-ins/Array/prototype/indexOf/15.4.4.14-9-b-i-30.js
+    970  NoSuchMethodException: Method 'X' with N args not found on hope.magic.js.runtime.JSContext$JSOb | ex: built-ins/Array/prototype/fill/return-abrupt-from-setting-property-value.js
+    916  JSException(non-Error): Test262Error: Expected a ReferenceError to be thrown but no exception w | ex: built-ins/Function/internals/Construct/derived-this-uninitialized.js
+    725  NoSuchMethodException: Method 'X' with N args not found on hope.magic.js.runtime.JSObject | ex: built-ins/JSON/parse/revived-proxy.js
+    628  Parse error (RuntimeException): Expected 'X' after object literal (found 'X' | ex: built-ins/Function/prototype/toString/generator-method.js
+    617  Parse error (RuntimeException): Unexpected token Token(COMMA, 'X', line=N:N) | ex: built-ins/Array/from/from-array.js
+    607  TypeError: TypeError: Cannot convert undefined or null to object | ex: annexB/built-ins/Date/prototype/getYear/length.js

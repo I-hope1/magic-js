@@ -18,3 +18,7 @@ File-to-Commit Provenance:
 - test262-full/magic_timeouts.txt    : 92 timeout cases tracked separately for timeout-flip tolerance in regression gate
 - test262-full/magic_failures.json.gz: gzipped full failure list (82,229 cases)
 - test262-full/full_clusters.txt     : full error-signature clustering (564 VerifyError crashes, ~3,927+ SyntaxError parse mismatches, etc.)
+- test262-full/graal_test262_summary.json : FULL 103,180-case GraalJS 23.1.13 reference on tc39/test262@b0f0d0972a66 (1,009.6s, peakMetaspace=48.9MB)
+- test262-full/graal_passed.txt.gz        : gzipped 70,677 GraalJS PASS list
+- test262-full/graal_failures.json.gz     : gzipped 32,503 GraalJS failure list
+- test262-full/gap_clusters.txt           : gap-set clustering (50,870 cases where GraalJS PASS & MagicJS FAIL)
