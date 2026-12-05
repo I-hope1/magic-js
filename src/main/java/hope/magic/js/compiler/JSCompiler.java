@@ -3733,11 +3733,11 @@ public class JSCompiler {
 						ctx.allocTempSlot();
 						mv.visitInsn(Opcodes.DUP2);
 						mv.visitVarInsn(Opcodes.DSTORE, valSlot);
-						mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSIndexOps, "setIndexDoubleKeyDoubleVal", "(Ljava/lang/Object;DD)V", false);
+						mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSIndexOps, ctx.strictMode ? "setIndexDoubleKeyDoubleValStrict" : "setIndexDoubleKeyDoubleVal", "(Ljava/lang/Object;DD)V", false);
 						mv.visitVarInsn(Opcodes.DLOAD, valSlot);
 						boxDouble(mv);
 					} else {
-						mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSIndexOps, "setIndexDoubleKeyDoubleVal", "(Ljava/lang/Object;DD)V", false);
+						mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSIndexOps, ctx.strictMode ? "setIndexDoubleKeyDoubleValStrict" : "setIndexDoubleKeyDoubleVal", "(Ljava/lang/Object;DD)V", false);
 					}
 				} finally {
 					ctx.resetTempSlots(mark);
@@ -3754,7 +3754,7 @@ public class JSCompiler {
 					compileNode(idxAccess.target, ctx, true);
 					compileNodeAsInt(idxAccess.index, ctx);
 					compileNodeAsDouble(value, ctx);
-					mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSIndexOps, "setIndexIntWithDoubleValue", "(Ljava/lang/Object;ID)V", false);
+					mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSIndexOps, ctx.strictMode ? "setIndexIntWithDoubleValueStrict" : "setIndexIntWithDoubleValue", "(Ljava/lang/Object;ID)V", false);
 					return;
 				}
 				int mark = ctx.markTempSlots();
@@ -3766,7 +3766,7 @@ public class JSCompiler {
 					ctx.allocTempSlot();
 					mv.visitInsn(Opcodes.DUP2);
 					mv.visitVarInsn(Opcodes.DSTORE, valSlot);
-					mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSIndexOps, "setIndexIntWithDoubleValue", "(Ljava/lang/Object;ID)V", false);
+					mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSIndexOps, ctx.strictMode ? "setIndexIntWithDoubleValueStrict" : "setIndexIntWithDoubleValue", "(Ljava/lang/Object;ID)V", false);
 					mv.visitVarInsn(Opcodes.DLOAD, valSlot);
 					boxDouble(mv);
 				} finally {
@@ -3813,7 +3813,7 @@ public class JSCompiler {
 				mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
 				mv.visitVarInsn(Opcodes.ILOAD, idxSlot);
 				mv.visitVarInsn(Opcodes.ALOAD, valSlot);
-				mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSLinker, "setIndex", "(Ljava/lang/Object;ILjava/lang/Object;)V", false);
+				mv.visitMethodInsn(Opcodes.INVOKESTATIC, ctx.strictMode ? IN_JSIndexOps : IN_JSLinker, ctx.strictMode ? "setIndexIntStrict" : "setIndex", "(Ljava/lang/Object;ILjava/lang/Object;)V", false);
 
 				mv.visitLabel(endLabel);
 			} finally {
@@ -3828,7 +3828,7 @@ public class JSCompiler {
 		if (needResult) {
 			mv.visitInsn(Opcodes.DUP_X2);
 		}
-		mv.visitInvokeDynamicInsn("setIndex", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_INDEX);
+		mv.visitInvokeDynamicInsn(ctx.strictMode ? "setIndexStrict" : "setIndex", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_INDEX);
 	}
 
 	private static void compileSetProp(Node target, String prop, Node value, CompileContext ctx, boolean needResult) {
@@ -4113,7 +4113,7 @@ public class JSCompiler {
 				mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
 				mv.visitVarInsn(Opcodes.ALOAD, indexSlot);
 				mv.visitVarInsn(Opcodes.ALOAD, writeSlot);
-				mv.visitInvokeDynamicInsn("setIndex", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_INDEX);
+				mv.visitInvokeDynamicInsn(ctx.strictMode ? "setIndexStrict" : "setIndex", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_INDEX);
 				mv.visitVarInsn(Opcodes.ALOAD, resSlot);
 			} else {
 				int writeSlot = ctx.allocTempSlot();
@@ -4121,7 +4121,7 @@ public class JSCompiler {
 				mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
 				mv.visitVarInsn(Opcodes.ALOAD, indexSlot);
 				mv.visitVarInsn(Opcodes.ALOAD, writeSlot);
-				mv.visitInvokeDynamicInsn("setIndex", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_INDEX);
+				mv.visitInvokeDynamicInsn(ctx.strictMode ? "setIndexStrict" : "setIndex", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_INDEX);
 			}
 		} finally {
 			ctx.resetTempSlots(mark);
@@ -4559,7 +4559,7 @@ public class JSCompiler {
 				mv.visitVarInsn(Opcodes.ILOAD, idxSlot);
 				mv.visitVarInsn(Opcodes.DLOAD, writeDoubleSlot);
 				boxDouble(mv);
-				mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSLinker, "setIndex", "(Ljava/lang/Object;ILjava/lang/Object;)V", false);
+				mv.visitMethodInsn(Opcodes.INVOKESTATIC, ctx.strictMode ? IN_JSIndexOps : IN_JSLinker, ctx.strictMode ? "setIndexIntStrict" : "setIndex", "(Ljava/lang/Object;ILjava/lang/Object;)V", false);
 
 				mv.visitLabel(setEnd);
 				if (needResult) {
@@ -4603,7 +4603,7 @@ public class JSCompiler {
 			mv.visitVarInsn(Opcodes.ALOAD, targetSlot);
 			mv.visitVarInsn(Opcodes.ALOAD, idxSlot);
 			mv.visitVarInsn(Opcodes.ALOAD, writeSlot);
-			mv.visitInvokeDynamicInsn("setIndex", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_INDEX);
+			mv.visitInvokeDynamicInsn(ctx.strictMode ? "setIndexStrict" : "setIndex", "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)V", BSM_SET_INDEX);
 
 			if (needResult) {
 				mv.visitVarInsn(Opcodes.ALOAD, un.isPrefix ? newValSlot : oldValSlot);

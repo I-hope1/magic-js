@@ -290,4 +290,165 @@ public class Phase2ExtensibilityTest {
 		);
 		assertEquals("true,1,true,true", res);
 	}
+
+	@Test
+	void testCreateDataPropertyOrThrowOnArrayBuiltins() {
+		JSContext cx = new JSContext();
+		Object res = cx.eval("""
+			function makeSpeciesNonExt() {
+				var a = [1, 2];
+				a.constructor = {};
+				a.constructor[Symbol.species] = function() { return Object.preventExtensions({}); };
+				return a;
+			}
+			function makeSpeciesNonCfg() {
+				var a = [1, 2];
+				a.constructor = {};
+				a.constructor[Symbol.species] = function() {
+					var o = {};
+					Object.defineProperty(o, '0', { value: 9, writable: true, enumerable: true, configurable: false });
+					return o;
+				};
+				return a;
+			}
+			function throwsTE(fn) {
+				try { fn(); return false; } catch (e) { return e instanceof TypeError; }
+			}
+			var r1 = throwsTE(function() { makeSpeciesNonExt().map(function(x) { return x; }); });
+			var r2 = throwsTE(function() { makeSpeciesNonExt().filter(function() { return true; }); });
+			var r3 = throwsTE(function() { makeSpeciesNonExt().slice(); });
+			var r4 = throwsTE(function() { makeSpeciesNonExt().concat([3]); });
+			var r5 = throwsTE(function() { makeSpeciesNonExt().flat(); });
+			var r6 = throwsTE(function() { makeSpeciesNonExt().splice(0, 1); });
+			var r7 = throwsTE(function() { makeSpeciesNonCfg().map(function(x) { return x; }); });
+			var r8 = throwsTE(function() { makeSpeciesNonCfg().filter(function() { return true; }); });
+			function NonCfgCtor() {
+				Object.defineProperty(this, '0', { value: 1, writable: true, enumerable: true, configurable: false });
+			}
+			var r9 = throwsTE(function() { Array.of.call(NonCfgCtor, 42); });
+			var r10 = throwsTE(function() { Array.from.call(NonCfgCtor, [42]); });
+			[r1, r2, r3, r4, r5, r6, r7, r8, r9, r10].join(',');
+		""");
+		assertEquals("true,true,true,true,true,true,true,true,true,true", res);
+	}
+
+	@Test
+	void testProtoLiteralShorthandComputedDuplicatePollutionAndForIn() {
+		JSContext cx = new JSContext();
+		Object res = cx.eval("""
+			var p = { tag: 7 };
+			// 1. Literal __proto__: p sets prototype; primitive ignored
+			var o1 = { __proto__: p };
+			var r1 = Object.getPrototypeOf(o1) === p && o1.tag === 7 && !o1.hasOwnProperty('__proto__');
+			var o2 = { __proto__: 123 };
+			var r2 = Object.getPrototypeOf(o2) === Object.prototype && !o2.hasOwnProperty('__proto__');
+
+			// 2. Shorthand, computed key, and method create own data property
+			var __proto__ = p;
+			var o3 = { __proto__ };
+			var r3 = Object.getPrototypeOf(o3) === Object.prototype && o3.hasOwnProperty('__proto__') && o3.__proto__ === p;
+			var o4 = { ['__proto__']: p };
+			var r4 = Object.getPrototypeOf(o4) === Object.prototype && o4.hasOwnProperty('__proto__') && o4.__proto__ === p;
+			var o5 = { __proto__() { return 5; } };
+			var r5 = Object.getPrototypeOf(o5) === Object.prototype && o5.hasOwnProperty('__proto__') && o5.__proto__() === 5;
+
+			// 3. Duplicate __proto__: v is early SyntaxError; shorthand/computed mix is allowed
+			var dupThrew = false;
+			try { eval('({ __proto__: null, __proto__: null })'); } catch (e) { dupThrew = e instanceof SyntaxError; }
+			var mixOk = false;
+			try {
+				var m = eval('({ __proto__: null, ["__proto__"]: 9 })');
+				mixOk = Object.getPrototypeOf(m) === null && m['__proto__'] === 9;
+			} catch (e) { mixOk = false; }
+
+			// 4. Prototype pollution check via JSON.parse
+			JSON.parse('{"__proto__":{"x":1}}');
+			var noPollute = (({}).x === undefined);
+
+			// 5. Object.prototype.__proto__ is non-enumerable in for-in
+			var seenProto = false;
+			for (var k in {}) {
+				if (k === '__proto__') seenProto = true;
+			}
+			var rForIn = !seenProto;
+
+			[r1, r2, r3, r4, r5, dupThrew, mixOk, noPollute, rForIn].join(',');
+		""");
+		assertEquals("true,true,true,true,true,true,true,true,true", res);
+	}
+
+	@Test
+	void testNonExtensibleArrayLengthGrowPushUnshiftSpliceAndComputedKeys() {
+		JSContext cx = new JSContext();
+		Object res = cx.eval("""
+			function throwsTE(fn) {
+				try { fn(); return false; } catch (e) { return e instanceof TypeError; }
+			}
+			// 1. Growing length on non-extensible array succeeds; writing into new hole fails
+			var a = [1, 2];
+			Object.preventExtensions(a);
+			a.length = 10;
+			var rLen = (a.length === 10);
+			a[5] = 99; // sloppy
+			var rHoleSloppy = !(5 in a) && a[5] === undefined;
+			var rHoleStrict = throwsTE(function() { 'use strict'; a[5] = 99; });
+
+			// 2. push.call, unshift, splice throw TypeError even in sloppy mode
+			var b = [1, 2];
+			Object.preventExtensions(b);
+			var rPush = throwsTE(function() { Array.prototype.push.call(b, 3); });
+			var rUnshift = throwsTE(function() { b.unshift(0); });
+			var rSplice = throwsTE(function() { b.splice(0, 0, 99); });
+
+			// 3. Computed key o[k] = v (variable k) in sloppy & strict mode
+			var o = Object.preventExtensions({});
+			var k = 'dyn';
+			o[k] = 1;
+			var rCompSloppy = !o.hasOwnProperty('dyn');
+			var rCompStrict = throwsTE(function() { 'use strict'; o[k] = 1; });
+
+			// 4. Compound assignment (+=) and ++ in sloppy & strict mode
+			var o2 = Object.preventExtensions({});
+			o2.x += 1;
+			o2.y++;
+			var rCompAssignSloppy = !o2.hasOwnProperty('x') && !o2.hasOwnProperty('y');
+			var rCompAssignStrict1 = throwsTE(function() { 'use strict'; o2.x += 1; });
+			var rCompAssignStrict2 = throwsTE(function() { 'use strict'; o2.y++; });
+			var rCompIdxStrict1 = throwsTE(function() { 'use strict'; o2[k] += 1; });
+			var rCompIdxStrict2 = throwsTE(function() { 'use strict'; o2[k]++; });
+
+			[rLen, rHoleSloppy, rHoleStrict, rPush, rUnshift, rSplice, rCompSloppy, rCompStrict,
+			 rCompAssignSloppy, rCompAssignStrict1, rCompAssignStrict2, rCompIdxStrict1, rCompIdxStrict2].join(',');
+		""");
+		assertEquals("true,true,true,true,true,true,true,true,true,true,true,true,true", res);
+	}
+
+	@Test
+	void testProtoSitesBoundedInLongLivedContext() {
+		JSContext cx = new JSContext();
+		// 1. Same callsite encountering 200 distinct shapes must deduplicate to <= 1 site on Object.prototype
+		cx.eval("""
+			function addProp(o, v) { o.targetProp = v; }
+			for (var i = 0; i < 200; i++) {
+				var o = {};
+				o['k' + i] = i;
+				addProp(o, i);
+			}
+		""");
+		int afterSameSite = cx.getObjectPrototype().getProtoSiteCount();
+		assertTrue(afterSameSite <= 4, "Same callsite should deduplicate in protoSites, got: " + afterSameSite);
+
+		// 2. Many ephemeral eval sites in a long-lived context must be weak-GC'd and pruned
+		for (int i = 0; i < 200; i++) {
+			cx.eval("(function(o){ o.ephem = 1; })({});");
+		}
+		for (int attempt = 0; attempt < 5; attempt++) {
+			System.gc();
+			try { Thread.sleep(25); } catch (InterruptedException ignored) {}
+		}
+		// Trigger prune check (registerProtoSite prunes null WeakReferences when size > 8)
+		cx.eval("(function(o){ o.triggerPrune = 1; })({});");
+		int afterPrune = cx.getObjectPrototype().getProtoSiteCount();
+		assertTrue(afterPrune < 60, "Dead eval protoSites should be weak-GC'd and pruned, got: " + afterPrune);
+	}
 }

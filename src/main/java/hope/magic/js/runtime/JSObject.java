@@ -145,6 +145,10 @@ public class JSObject {
 		return protoEpoch;
 	}
 
+	public synchronized int getProtoSiteCount() {
+		return protoSites == null ? 0 : protoSites.size();
+	}
+
 	public synchronized void registerProtoSite(ChainedCallSite site) {
 		if (site == null) return;
 		if (this.protoSwitchPoint == null) {

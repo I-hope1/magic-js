@@ -67,3 +67,9 @@ Before implementing per-context isolation, the following performance and correct
   - `JSLinker` / `ChainedCallSite` polymorphic IC caches and `STATIC_METHOD_CACHE` (`ClassValue`).
   - `SymbolTable` global string-to-int symbol interning table & `JSShape.USER_ID_GEN` / `PRECOMPUTED_SHAPES` (monotonic across JVM lifetime).
   - `BuiltinProtector` JVM-wide volatile protectors (`arrayProtector`, `iteratorProtector`, `mathProtector`, `arraySpeciesProtector`) and `JSObject.PROTO_NUMERIC_KEY_DIRTY` / `ANY_CUSTOM_PROTOTYPE`. *(Note: `--order shuffle --seed 42` exposed 1 case—`language/statements/for-of/array-expand.js`—where JVM-wide `invalidateIteratorProtector()` switched `for-of` to a slow path that snapshots `length` instead of reading live length.)*
+
+## Remaining Process-Wide Performance Flags (Cross-Tenant Performance Interference)
+
+- `JSObject.PROTO_NUMERIC_KEY_DIRTY` and `JSObject.ANY_CUSTOM_PROTOTYPE` are still JVM-wide static `volatile boolean` flags.
+- While they do not break semantic isolation between `JSContext` instances, **any single context triggering either flag degrades the slow-path / prototype-guard performance of all other contexts in the same JVM process** (cross-tenant performance interference / noisy-neighbor drag).
+- Combined with remaining unaudited shared caches (`SymbolTable`, static `JSShape` transition trees), documentation must **not** claim "multi-tenant isolation" until these shared states are explicitly addressed or bounded.

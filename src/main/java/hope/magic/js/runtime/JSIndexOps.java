@@ -809,12 +809,127 @@ public class JSIndexOps {
 		return site;
 	}
 
+	private static final MethodHandle MH_SET_INDEX_STRICT;
+	static {
+		try {
+			MH_SET_INDEX_STRICT = LOOKUP.findStatic(JSIndexOps.class, "setIndexStrict",
+			 MethodType.methodType(void.class, Object.class, Object.class, Object.class));
+		} catch (Throwable t) {
+			throw new ExceptionInInitializerError(t);
+		}
+	}
+
+	public static void setIndexStrict(Object target, Object index, Object value) {
+		if (target == null || target == JSUndefined.INSTANCE) {
+			throw JSContext.makeTypeError("Cannot set properties of " + target);
+		}
+		if (target instanceof JSArray arr) {
+			long arrIdx = -1L;
+			if (index instanceof Integer i && i >= 0) {
+				arrIdx = i.longValue();
+			} else if (index instanceof Number n) {
+				double d = n.doubleValue();
+				if (d >= 0 && d <= JSArray.MAX_ARRAY_INDEX && d == (long) d) arrIdx = (long) d;
+			} else if (index instanceof String s) {
+				Long parsed = JSArray.parseIndex(s);
+				if (parsed != null) arrIdx = parsed;
+			}
+			if (arrIdx >= 0) {
+				if (!arr.isExtensible() && !arr.hasElement(arrIdx)) {
+					throw JSContext.makeTypeError("Cannot add property " + arrIdx + ", object is not extensible");
+				}
+				arr.setElement(arrIdx, value);
+				return;
+			}
+			if (index instanceof JSSymbol sym) {
+				arr.putStrict(sym.getSymbolId(), value);
+			} else {
+				String key = toPropertyKey(index);
+				if ("length".equals(key)) {
+					arr.setLength(value);
+				} else {
+					arr.putStrict(key, value);
+				}
+			}
+			return;
+		}
+		if (target instanceof JSObject jsObj) {
+			if (index instanceof JSSymbol sym) {
+				jsObj.putStrict(sym.getSymbolId(), value);
+			} else {
+				jsObj.putStrict(toPropertyKey(index), value);
+			}
+			return;
+		}
+		setIndex(target, index, value);
+	}
+
+	public static void setIndexIntStrict(Object target, int index, Object value) {
+		if (target instanceof JSArray arr) {
+			if (index >= 0) {
+				if (!arr.isExtensible() && !arr.hasElement(index)) {
+					throw JSContext.makeTypeError("Cannot add property " + index + ", object is not extensible");
+				}
+				arr.setElement(index, value);
+				return;
+			}
+			arr.putStrict(String.valueOf(index), value);
+			return;
+		}
+		if (target instanceof JSObject jsObj) {
+			jsObj.putStrict(String.valueOf(index), value);
+			return;
+		}
+		setIndex(target, index, value);
+	}
+
+	public static void setIndexIntWithDoubleValueStrict(Object target, int idx, double value) {
+		if (target instanceof JSArray arr) {
+			if (idx >= 0) {
+				if (!arr.isExtensible() && !arr.hasElement(idx)) {
+					throw JSContext.makeTypeError("Cannot add property " + idx + ", object is not extensible");
+				}
+				arr.setElementDouble(idx, value);
+				return;
+			}
+			arr.putDoubleStrict(String.valueOf(idx), value);
+			return;
+		}
+		if (target instanceof JSObject jsObj) {
+			jsObj.putDoubleStrict(String.valueOf(idx), value);
+			return;
+		}
+		setIndexIntWithDoubleValue(target, idx, value);
+	}
+
+	public static void setIndexDoubleKeyDoubleValStrict(Object target, double key, double value) {
+		if (target instanceof JSArray arr) {
+			if (key >= 0 && key <= JSArray.MAX_ARRAY_INDEX && key == (long) key) {
+				long arrIdx = (long) key;
+				if (!arr.isExtensible() && !arr.hasElement(arrIdx)) {
+					throw JSContext.makeTypeError("Cannot add property " + arrIdx + ", object is not extensible");
+				}
+				arr.setElementDouble(arrIdx, value);
+				return;
+			}
+			arr.putDoubleStrict(JSOps.toStr(key), value);
+			return;
+		}
+		if (target instanceof JSObject jsObj) {
+			jsObj.putDoubleStrict(JSOps.toStr(key), value);
+			return;
+		}
+		setIndexDoubleKeyDoubleVal(target, key, value);
+	}
+
 	public static CallSite bootstrapSetIndex(
 	 MethodHandles.Lookup caller,
 	 String name,
 	 MethodType type
 	) {
-		ChainedCallSite site     = new ChainedCallSite(type, IndexMH.SET.asType(type));
+		boolean         strict   = "setIndexStrict".equals(name);
+		ChainedCallSite site     = new ChainedCallSite(type, (strict ? MH_SET_INDEX_STRICT : IndexMH.SET).asType(type));
+		site.setStrict(strict);
 		MethodHandle    fallback = IndexMH.SET_FALLBACK.bindTo(site).asType(type);
 		site.setInitialFallback(fallback);
 		site.setTarget(fallback);
@@ -1038,7 +1153,8 @@ public class JSIndexOps {
 	 throws Throwable {
 		if (target == null || target == JSUndefined.INSTANCE) return;
 		if (target instanceof JSContext.JSGlobalThis globalThis) {
-			globalThis.put(toPropertyKey(index), value);
+			if (site.isStrict()) globalThis.putStrict(toPropertyKey(index), value);
+			else globalThis.put(toPropertyKey(index), value);
 			return;
 		}
 		if (target instanceof JSObject jsObj) {
@@ -1122,6 +1238,10 @@ public class JSIndexOps {
 			}
 		}
 		if (target instanceof JSArray) {
+			if (site.isStrict()) {
+				setIndexStrict(target, index, value);
+				return;
+			}
 			MethodHandle test = MH_IS_EXACT_CLASS.bindTo(target.getClass());
 			if (site.type().parameterCount() > 1) {
 				test = MethodHandles.dropArguments(test, 1, site.type().parameterList().subList(1, site.type().parameterCount()));
@@ -1172,6 +1292,10 @@ public class JSIndexOps {
 			setIndexMap(target, index, value);
 			return;
 		}
-		setIndex(target, index, value);
+		if (site.isStrict()) {
+			setIndexStrict(target, index, value);
+		} else {
+			setIndex(target, index, value);
+		}
 	}
 }
