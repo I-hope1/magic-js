@@ -26,8 +26,6 @@ annexB/built-ins/RegExp/legacy-accessors/leftContext/this-cross-realm-constructo
 annexB/built-ins/RegExp/legacy-accessors/leftContext/this-cross-realm-constructor.js	1
 annexB/built-ins/RegExp/legacy-accessors/rightContext/this-cross-realm-constructor.js	0
 annexB/built-ins/RegExp/legacy-accessors/rightContext/this-cross-realm-constructor.js	1
-annexB/built-ins/RegExp/prototype/compile/pattern-regexp-immutable-lastindex.js	0
-annexB/built-ins/RegExp/prototype/compile/pattern-regexp-immutable-lastindex.js	1
 annexB/built-ins/RegExp/prototype/compile/this-subclass-instance.js	0
 annexB/built-ins/RegExp/prototype/compile/this-subclass-instance.js	1
 annexB/built-ins/String/prototype/trimLeft/reference-trimStart.js	0
@@ -682,6 +680,8 @@ built-ins/Array/prototype/concat/arg-length-near-integer-limit.js	0
 built-ins/Array/prototype/concat/arg-length-near-integer-limit.js	1
 built-ins/Array/prototype/concat/create-ctor-poisoned.js	0
 built-ins/Array/prototype/concat/create-ctor-poisoned.js	1
+built-ins/Array/prototype/concat/create-non-array.js	0
+built-ins/Array/prototype/concat/create-non-array.js	1
 built-ins/Array/prototype/concat/create-proto-from-ctor-realm-array.js	0
 built-ins/Array/prototype/concat/create-proto-from-ctor-realm-array.js	1
 built-ins/Array/prototype/concat/create-revoked-proxy.js	0
@@ -1498,6 +1498,8 @@ built-ins/Array/prototype/filter/call-with-boolean.js	0
 built-ins/Array/prototype/filter/call-with-boolean.js	1
 built-ins/Array/prototype/filter/create-ctor-poisoned.js	0
 built-ins/Array/prototype/filter/create-ctor-poisoned.js	1
+built-ins/Array/prototype/filter/create-non-array.js	0
+built-ins/Array/prototype/filter/create-non-array.js	1
 built-ins/Array/prototype/filter/create-proto-from-ctor-realm-array.js	0
 built-ins/Array/prototype/filter/create-proto-from-ctor-realm-array.js	1
 built-ins/Array/prototype/filter/create-revoked-proxy.js	0
@@ -3013,6 +3015,8 @@ built-ins/Array/prototype/map/create-ctor-poisoned.js	0
 built-ins/Array/prototype/map/create-ctor-poisoned.js	1
 built-ins/Array/prototype/map/create-non-array-invalid-len.js	0
 built-ins/Array/prototype/map/create-non-array-invalid-len.js	1
+built-ins/Array/prototype/map/create-non-array.js	0
+built-ins/Array/prototype/map/create-non-array.js	1
 built-ins/Array/prototype/map/create-proto-from-ctor-realm-array.js	0
 built-ins/Array/prototype/map/create-proto-from-ctor-realm-array.js	1
 built-ins/Array/prototype/map/create-revoked-proxy.js	0
@@ -4035,6 +4039,8 @@ built-ins/Array/prototype/slice/call-with-boolean.js	0
 built-ins/Array/prototype/slice/call-with-boolean.js	1
 built-ins/Array/prototype/slice/create-ctor-poisoned.js	0
 built-ins/Array/prototype/slice/create-ctor-poisoned.js	1
+built-ins/Array/prototype/slice/create-non-array.js	0
+built-ins/Array/prototype/slice/create-non-array.js	1
 built-ins/Array/prototype/slice/create-proto-from-ctor-realm-array.js	0
 built-ins/Array/prototype/slice/create-proto-from-ctor-realm-array.js	1
 built-ins/Array/prototype/slice/create-revoked-proxy.js	0
@@ -4637,6 +4643,8 @@ built-ins/Array/prototype/unshift/not-a-constructor.js	0
 built-ins/Array/prototype/unshift/not-a-constructor.js	1
 built-ins/Array/prototype/unshift/prop-desc.js	0
 built-ins/Array/prototype/unshift/prop-desc.js	1
+built-ins/Array/prototype/values/iteration-mutable.js	0
+built-ins/Array/prototype/values/iteration-mutable.js	1
 built-ins/Array/prototype/values/iteration.js	0
 built-ins/Array/prototype/values/iteration.js	1
 built-ins/Array/prototype/values/length.js	0
@@ -4664,9 +4672,15 @@ built-ins/ArrayBuffer/return-abrupt-from-length-symbol.js	1
 built-ins/ArrayBuffer/undefined-newtarget-throws.js	0
 built-ins/ArrayBuffer/undefined-newtarget-throws.js	1
 built-ins/ArrayIteratorPrototype/next/args-mapped-expansion-after-exhaustion.js	0
+built-ins/ArrayIteratorPrototype/next/args-mapped-expansion-before-exhaustion.js	0
 built-ins/ArrayIteratorPrototype/next/args-mapped-iteration.js	0
+built-ins/ArrayIteratorPrototype/next/args-mapped-truncation-before-exhaustion.js	0
 built-ins/ArrayIteratorPrototype/next/args-unmapped-expansion-after-exhaustion.js	0
+built-ins/ArrayIteratorPrototype/next/args-unmapped-expansion-before-exhaustion.js	0
 built-ins/ArrayIteratorPrototype/next/args-unmapped-iteration.js	0
+built-ins/ArrayIteratorPrototype/next/args-unmapped-truncation-before-exhaustion.js	0
+built-ins/ArrayIteratorPrototype/next/iteration-mutable.js	0
+built-ins/ArrayIteratorPrototype/next/iteration-mutable.js	1
 built-ins/ArrayIteratorPrototype/next/iteration.js	0
 built-ins/ArrayIteratorPrototype/next/iteration.js	1
 built-ins/AsyncDisposableStack/undefined-newtarget-throws.js	0
@@ -13746,6 +13760,8 @@ built-ins/RegExp/prototype/toString/S15.10.6.4_A8.js	0
 built-ins/RegExp/prototype/toString/S15.10.6.4_A8.js	1
 built-ins/RegExp/prototype/toString/S15.10.6.4_A9.js	0
 built-ins/RegExp/prototype/toString/S15.10.6.4_A9.js	1
+built-ins/RegExp/prototype/toString/called-as-function.js	0
+built-ins/RegExp/prototype/toString/called-as-function.js	1
 built-ins/RegExp/prototype/toString/name.js	0
 built-ins/RegExp/prototype/toString/name.js	1
 built-ins/RegExp/prototype/toString/not-a-constructor.js	0
@@ -25067,6 +25083,10 @@ language/statementList/eval-block-expr-arrow-function-boolean-literal.js	0
 language/statementList/eval-block-expr-arrow-function-boolean-literal.js	1
 language/statementList/eval-block-let-declaration.js	0
 language/statementList/eval-block-let-declaration.js	1
+language/statementList/eval-block-regexp-literal-flags.js	0
+language/statementList/eval-block-regexp-literal-flags.js	1
+language/statementList/eval-block-regexp-literal.js	0
+language/statementList/eval-block-regexp-literal.js	1
 language/statementList/eval-class-array-literal-with-item.js	0
 language/statementList/eval-class-array-literal-with-item.js	1
 language/statementList/eval-class-array-literal.js	0
@@ -25081,6 +25101,10 @@ language/statementList/eval-class-expr-arrow-function-boolean-literal.js	0
 language/statementList/eval-class-expr-arrow-function-boolean-literal.js	1
 language/statementList/eval-class-let-declaration.js	0
 language/statementList/eval-class-let-declaration.js	1
+language/statementList/eval-class-regexp-literal-flags.js	0
+language/statementList/eval-class-regexp-literal-flags.js	1
+language/statementList/eval-class-regexp-literal.js	0
+language/statementList/eval-class-regexp-literal.js	1
 language/statementList/eval-fn-array-literal-with-item.js	0
 language/statementList/eval-fn-array-literal-with-item.js	1
 language/statementList/eval-fn-array-literal.js	0
@@ -25095,6 +25119,10 @@ language/statementList/eval-fn-expr-arrow-function-boolean-literal.js	0
 language/statementList/eval-fn-expr-arrow-function-boolean-literal.js	1
 language/statementList/eval-fn-let-declaration.js	0
 language/statementList/eval-fn-let-declaration.js	1
+language/statementList/eval-fn-regexp-literal-flags.js	0
+language/statementList/eval-fn-regexp-literal-flags.js	1
+language/statementList/eval-fn-regexp-literal.js	0
+language/statementList/eval-fn-regexp-literal.js	1
 language/statementList/fn-array-literal-with-item.js	0
 language/statementList/fn-array-literal-with-item.js	1
 language/statementList/fn-array-literal.js	0
