@@ -1382,7 +1382,7 @@ public class JSContext {
 		private static final List<String> OBJECT_CTOR_PROPS  = List.of(
 		 "name", "length", "prototype", "is", "getPrototypeOf", "setPrototypeOf", "create", "getOwnPropertyNames",
 		 "defineProperty", "defineProperties", "getOwnPropertyDescriptor", "getOwnPropertyDescriptors", "keys",
-		 "preventExtensions", "isExtensible"
+		 "preventExtensions", "isExtensible", "seal", "freeze", "isSealed", "isFrozen"
 		);
 
 		private static final JSShape OBJECT_PROTO_SHAPE = JSShape.createStaticPrototypeShape(OBJECT_PROTO_PROPS);
@@ -1679,6 +1679,56 @@ public class JSContext {
 					return jsObj.isExtensible() ? Boolean.TRUE : Boolean.FALSE;
 				}
 				return Boolean.FALSE;
+			}));
+
+			ctor.put("seal", makeMethod("seal", 1, (cx, thisObj, args) -> {
+				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				if (target instanceof JSBridgedObject bridged) {
+					JSObject jsObj = bridged.getJSObject();
+					if (jsObj != null) jsObj.seal();
+					return target;
+				}
+				if (target instanceof JSObject jsObj) {
+					jsObj.seal();
+				}
+				return target;
+			}));
+
+			ctor.put("freeze", makeMethod("freeze", 1, (cx, thisObj, args) -> {
+				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				if (target instanceof JSBridgedObject bridged) {
+					JSObject jsObj = bridged.getJSObject();
+					if (jsObj != null) jsObj.freeze();
+					return target;
+				}
+				if (target instanceof JSObject jsObj) {
+					jsObj.freeze();
+				}
+				return target;
+			}));
+
+			ctor.put("isSealed", makeMethod("isSealed", 1, (cx, thisObj, args) -> {
+				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				if (target instanceof JSBridgedObject bridged) {
+					JSObject jsObj = bridged.getJSObject();
+					return (jsObj == null || jsObj.isSealed()) ? Boolean.TRUE : Boolean.FALSE;
+				}
+				if (target instanceof JSObject jsObj) {
+					return jsObj.isSealed() ? Boolean.TRUE : Boolean.FALSE;
+				}
+				return Boolean.TRUE;
+			}));
+
+			ctor.put("isFrozen", makeMethod("isFrozen", 1, (cx, thisObj, args) -> {
+				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				if (target instanceof JSBridgedObject bridged) {
+					JSObject jsObj = bridged.getJSObject();
+					return (jsObj == null || jsObj.isFrozen()) ? Boolean.TRUE : Boolean.FALSE;
+				}
+				if (target instanceof JSObject jsObj) {
+					return jsObj.isFrozen() ? Boolean.TRUE : Boolean.FALSE;
+				}
+				return Boolean.TRUE;
 			}));
 
 			return ctor;
@@ -3550,6 +3600,10 @@ public class JSContext {
 	}
 
 	public static class JSProxy extends JSObject {
+		@Override public void seal() { throw makeTypeError("Proxy integrity traps not yet implemented"); }
+		@Override public void freeze() { throw makeTypeError("Proxy integrity traps not yet implemented"); }
+		@Override public boolean isSealed() { throw makeTypeError("Proxy integrity traps not yet implemented"); }
+		@Override public boolean isFrozen() { throw makeTypeError("Proxy integrity traps not yet implemented"); }
 		public Object  target;
 		public Object  handler;
 		public boolean revoked;

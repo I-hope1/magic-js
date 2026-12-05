@@ -43,6 +43,7 @@ public class JSRegExp extends JSObject {
 	private final boolean dotAll;
 	private final boolean unicode;
 	private int lastIndex = 0;
+	private boolean lastIndexWritable = true;
 
 	public JSRegExp(String pattern, String flags) {
 		super(JSContext.currentRegExpPrototype());
@@ -177,12 +178,36 @@ public class JSRegExp extends JSObject {
 	}
 
 	@Override
+	public void freeze() {
+		super.freeze();
+		this.lastIndexWritable = false;
+	}
+
+	@Override
+	public boolean isFrozen() {
+		return !this.lastIndexWritable && super.isFrozen();
+	}
+
+	@Override
 	public void put(String key, Object value) {
 		if ("lastIndex".equals(key)) {
+			if (!this.lastIndexWritable) return;
 			this.lastIndex = JSOps.toInt(value);
 			return;
 		}
 		super.put(key, value);
+	}
+
+	@Override
+	public void putStrict(String key, Object value) {
+		if ("lastIndex".equals(key)) {
+			if (!this.lastIndexWritable) {
+				throw JSContext.makeTypeError("Cannot assign to read only property 'lastIndex' of object '[object RegExp]'");
+			}
+			this.lastIndex = JSOps.toInt(value);
+			return;
+		}
+		super.putStrict(key, value);
 	}
 
 	@Override

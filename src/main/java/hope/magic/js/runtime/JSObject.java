@@ -291,6 +291,30 @@ public class JSObject {
 		}
 	}
 
+	public void seal() {
+		JSShape next = this.shape.seal();
+		if (next != this.shape) {
+			this.shape = next;
+			onStructuralOrPropertyChange();
+		}
+	}
+
+	public void freeze() {
+		JSShape next = this.shape.freeze();
+		if (next != this.shape) {
+			this.shape = next;
+			onStructuralOrPropertyChange();
+		}
+	}
+
+	public boolean isSealed() {
+		return this.shape.isSealedShape();
+	}
+
+	public boolean isFrozen() {
+		return this.shape.isFrozenShape();
+	}
+
 	public void setPrototype(JSObject prototype) {
 		// ECMAScript §9.1.2.1 OrdinarySetPrototypeOf: same prototype is always a no-op
 		if (prototype == this.prototype) {

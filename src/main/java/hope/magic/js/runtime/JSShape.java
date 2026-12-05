@@ -139,6 +139,8 @@ public final class JSShape {
 	private volatile JSShape               singleTransition        = null;
 	private volatile IntObjectMap<JSShape> multiTransitions        = null;
 	private volatile JSShape               nonExtensibleTransition = null;
+	private volatile JSShape               sealedTransition        = null;
+	private volatile JSShape               frozenTransition        = null;
 
 	private JSShape(JSShape parent, int propId, byte propType) {
 		this(parent, propId, propType, parent != null && parent.isBuiltin());
@@ -313,6 +315,112 @@ public final class JSShape {
 			if (next == null) {
 				next = new JSShape(this, false);
 				this.nonExtensibleTransition = next;
+			}
+			return next;
+		}
+	}
+
+	/** Copy constructor for bulk seal()/freeze() transitions (preserves slot layout, updates flags, assigns fresh id). */
+	private JSShape(JSShape source, long newSlotTypes, byte[] newOverflowTypes) {
+		this.parent = source.parent;
+		this.rootShape = source.rootShape;
+		this.hasAccessors = source.hasAccessors;
+		this.extensible = false;
+		this.id = source.isBuiltin() ? BUILTIN_ID_GEN.getAndDecrement() : USER_ID_GEN.getAndIncrement();
+		this.propertyCount = source.propertyCount;
+		this.k0 = source.k0;
+		this.k1 = source.k1;
+		this.k2 = source.k2;
+		this.k3 = source.k3;
+		this.k4 = source.k4;
+		this.k5 = source.k5;
+		this.k6 = source.k6;
+		this.k7 = source.k7;
+		this.slotTypes = newSlotTypes;
+		this.overflowKeys = source.overflowKeys;
+		this.overflowTypes = newOverflowTypes;
+	}
+
+	public boolean isSealedShape() {
+		if (this.extensible) return false;
+		for (int i = 0; i < propertyCount; i++) {
+			if ((getSlotType(i) & FLAG_NOT_CONFIGURABLE) == 0) return false;
+		}
+		return true;
+	}
+
+	public boolean isFrozenShape() {
+		if (this.extensible) return false;
+		for (int i = 0; i < propertyCount; i++) {
+			byte t = getSlotType(i);
+			if ((t & FLAG_NOT_CONFIGURABLE) == 0) return false;
+			if ((t & FLAG_ACCESSOR) == 0 && (t & FLAG_NOT_WRITABLE) == 0) return false;
+		}
+		return true;
+	}
+
+	/** Canonical O(1) cached bulk transition: non-extensible + all properties non-configurable. */
+	public JSShape seal() {
+		if (isSealedShape()) return this;
+		JSShape next = this.sealedTransition;
+		if (next != null) return next;
+		synchronized (this) {
+			next = this.sealedTransition;
+			if (next == null) {
+				long st = this.slotTypes;
+				int inlineCount = Math.min(propertyCount, INLINE_PROPERTY_CAPACITY);
+				for (int i = 0; i < inlineCount; i++) {
+					int shift = i << 3;
+					byte t = (byte) ((st >>> shift) & 0xFFL);
+					t |= FLAG_NOT_CONFIGURABLE;
+					st = (st & ~(0xFFL << shift)) | ((t & 0xFFL) << shift);
+				}
+				byte[] newOf = null;
+				if (this.overflowTypes != null) {
+					newOf = new byte[this.overflowTypes.length];
+					for (int i = 0; i < newOf.length; i++) {
+						newOf[i] = (byte) (this.overflowTypes[i] | FLAG_NOT_CONFIGURABLE);
+					}
+				}
+				next = new JSShape(this, st, newOf);
+				this.sealedTransition = next;
+			}
+			return next;
+		}
+	}
+
+	/** Canonical O(1) cached bulk transition: non-extensible + all properties non-configurable + data properties non-writable. */
+	public JSShape freeze() {
+		if (isFrozenShape()) return this;
+		JSShape next = this.frozenTransition;
+		if (next != null) return next;
+		synchronized (this) {
+			next = this.frozenTransition;
+			if (next == null) {
+				long st = this.slotTypes;
+				int inlineCount = Math.min(propertyCount, INLINE_PROPERTY_CAPACITY);
+				for (int i = 0; i < inlineCount; i++) {
+					int shift = i << 3;
+					byte t = (byte) ((st >>> shift) & 0xFFL);
+					t |= FLAG_NOT_CONFIGURABLE;
+					if ((t & FLAG_ACCESSOR) == 0) {
+						t |= FLAG_NOT_WRITABLE;
+					}
+					st = (st & ~(0xFFL << shift)) | ((t & 0xFFL) << shift);
+				}
+				byte[] newOf = null;
+				if (this.overflowTypes != null) {
+					newOf = new byte[this.overflowTypes.length];
+					for (int i = 0; i < newOf.length; i++) {
+						byte t = (byte) (this.overflowTypes[i] | FLAG_NOT_CONFIGURABLE);
+						if ((t & FLAG_ACCESSOR) == 0) {
+							t |= FLAG_NOT_WRITABLE;
+						}
+						newOf[i] = t;
+					}
+				}
+				next = new JSShape(this, st, newOf);
+				this.frozenTransition = next;
 			}
 			return next;
 		}

@@ -1,0 +1,7 @@
+# Known Object / Syntax API Gaps (Not Yet Implemented)
+# Tracked explicitly so downstream work and Test262 classifications remain transparent.
+- Object.assign (must use Set semantics, invoking prototype/own setters and rejecting read-only targets)
+- Object spread syntax ({ ...o })
+- Object.fromEntries
+- Proxy integrity traps (Object.freeze / Object.seal / Object.isFrozen / Object.isSealed on Proxy)
+- Array Object.freeze / Object.seal (pending Step 4 denseWriteLimit vs frozenElems benchmark decision; currently throws explicit TypeError instead of silently degrading)

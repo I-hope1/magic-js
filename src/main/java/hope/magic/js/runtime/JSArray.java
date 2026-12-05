@@ -177,6 +177,28 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	}
 
 	@Override
+	public void seal() {
+		throw JSContext.makeTypeError("Object.seal on Array is not yet implemented");
+	}
+
+	@Override
+	public void freeze() {
+		throw JSContext.makeTypeError("Object.freeze on Array is not yet implemented");
+	}
+
+	@Override
+	public boolean isSealed() {
+		// Non-extensible empty array has 0 elements and non-configurable length => sealed (per ES6 7.3.15)
+		return this.length == 0 && !this.isExtensible() && super.isSealed();
+	}
+
+	@Override
+	public boolean isFrozen() {
+		// Array length is writable until array freeze is implemented => never falsely report frozen
+		return false;
+	}
+
+	@Override
 	public void preventExtensions() {
 		super.preventExtensions();
 		// Invariant for non-extensible JSArray:
