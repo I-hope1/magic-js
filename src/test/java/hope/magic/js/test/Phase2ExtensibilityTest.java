@@ -280,4 +280,14 @@ public class Phase2ExtensibilityTest {
 		""");
 		assertEquals("true,true,true,true,true,true,true,true,true", res);
 	}
+
+	@Test
+	void testJsonParseProtoCreatesOwnDataProperty() {
+		JSContext cx = new JSContext();
+		Object res = cx.eval(
+		 "var o = JSON.parse('{\"__proto__\": {\"polluted\": 1}}');\n" +
+		 "[o.hasOwnProperty('__proto__'), o['__proto__'].polluted, o.polluted === undefined, Object.getPrototypeOf(o) === Object.prototype].join(',');"
+		);
+		assertEquals("true,1,true,true", res);
+	}
 }

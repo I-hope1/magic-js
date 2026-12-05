@@ -91,7 +91,7 @@ public final class JSJSON {
 				if (newElement == JSUndefined.INSTANCE) {
 					jo.delete(key);
 				} else {
-					jo.put(key, newElement);
+					jo.defineOwnDataProperty(key, newElement);
 				}
 			}
 		}
@@ -203,7 +203,7 @@ public final class JSJSON {
 				skipWhitespace();
 				consume(':');
 				Object val = parseValue();
-				obj.put(key, val);
+				obj.defineOwnDataProperty(key, val);
 				skipWhitespace();
 				if (match('}')) {
 					break;

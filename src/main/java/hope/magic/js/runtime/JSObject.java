@@ -816,6 +816,32 @@ public class JSObject {
 		put(SymbolTable.id(key), value);
 	}
 
+	/** CreateDataProperty(O, key, value): defines/updates an own data property without invoking prototype setters (e.g. __proto__). */
+	public void defineOwnDataProperty(String key, Object value) {
+		int propId = SymbolTable.id(key);
+		checkProtoNumericKey(propId);
+		int offset = shape.getOffset(propId);
+		boolean isNum = value instanceof Number;
+		byte baseType = isNum ? JSShape.TYPE_DOUBLE : JSShape.TYPE_OBJECT;
+		if (offset >= 0) {
+			byte slotType = shape.getSlotType(offset);
+			if ((slotType & JSShape.FLAG_ACCESSOR) != 0 || (slotType & JSShape.TYPE_MASK) != baseType) {
+				byte newSlotType = (byte) ((slotType & ~(JSShape.TYPE_MASK | JSShape.FLAG_ACCESSOR)) | baseType);
+				shape = shape.updatePropertyType(offset, newSlotType);
+			}
+			if (isNum) setDoubleSlot(offset, ((Number) value).doubleValue());
+			else setSlot(offset, value);
+			onStructuralOrPropertyChange();
+			return;
+		}
+		if (!shape.extensible) return;
+		shape = shape.addProperty(propId, baseType);
+		int newOffset = shape.propertyCount - 1;
+		if (isNum) setDoubleSlot(newOffset, ((Number) value).doubleValue());
+		else setSlot(newOffset, value);
+		onStructuralOrPropertyChange();
+	}
+
 	public void putStrict(String key, Object value) {
 		putStrict(SymbolTable.id(key), value);
 	}
