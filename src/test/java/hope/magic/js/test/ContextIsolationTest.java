@@ -10,6 +10,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CyclicBarrier;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -249,5 +250,53 @@ public class ContextIsolationTest {
 		assertFalse(t1.isAlive(), "Thread 1 timed out");
 		if (errors[0] != null) throw new AssertionError("Thread 0 failed", errors[0]);
 		if (errors[1] != null) throw new AssertionError("Thread 1 failed", errors[1]);
+	}
+
+	@Test
+	void cyclicBarrierConcurrentRootShapeTransitionsStressTest() throws Exception {
+		// Force two threads to race on the EXACT same root JSShape simultaneously across 30 repetitions x 50 rounds
+		for (int rep = 0; rep < 30; rep++) {
+			final int repId = rep;
+			final CyclicBarrier barrier = new CyclicBarrier(2);
+			final Throwable[] errors = new Throwable[2];
+			Runnable worker0 = () -> {
+				try {
+					JSContext cx = new JSContext();
+					for (int round = 0; round < 50; round++) {
+						String kA = "cb_r" + repId + "_a_" + round;
+						String kB = "cb_r" + repId + "_b_" + round;
+						barrier.await();
+						Object res = cx.eval("var o = {}; o." + kA + " = 1; o." + kB + " = 2; o." + kA + " + o." + kB + ";");
+						assertEquals(3.0, ((Number) res).doubleValue(), 1e-9);
+					}
+				} catch (Throwable t) {
+					errors[0] = t;
+				}
+			};
+			Runnable worker1 = () -> {
+				try {
+					JSContext cx = new JSContext();
+					for (int round = 0; round < 50; round++) {
+						String kB = "cb_r" + repId + "_b_" + round;
+						String kA = "cb_r" + repId + "_a_" + round;
+						barrier.await();
+						Object res = cx.eval("var o = {}; o." + kB + " = 10; o." + kA + " = 20; o." + kA + " + o." + kB + ";");
+						assertEquals(30.0, ((Number) res).doubleValue(), 1e-9);
+					}
+				} catch (Throwable t) {
+					errors[1] = t;
+				}
+			};
+			Thread t0 = new Thread(worker0, "shape-race-0");
+			Thread t1 = new Thread(worker1, "shape-race-1");
+			t0.start();
+			t1.start();
+			t0.join(30000);
+			t1.join(30000);
+			assertFalse(t0.isAlive(), "worker0 timed out at rep " + rep);
+			assertFalse(t1.isAlive(), "worker1 timed out at rep " + rep);
+			if (errors[0] != null) throw new AssertionError("worker0 failed at rep " + rep, errors[0]);
+			if (errors[1] != null) throw new AssertionError("worker1 failed at rep " + rep, errors[1]);
+		}
 	}
 }

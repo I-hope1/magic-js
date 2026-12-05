@@ -1,0 +1,42 @@
+# Known Cross-Realm Gaps (37 cases exposed when per-JSContext realm isolation landed in f32e298..0c3008a)
+# Verified Dollar262.createRealm() creates a real new JSContext() (JSContext.java:4749).
+# All 37 cases test genuine cross-realm semantics (GetPrototypeFromConstructor / callee-realm Error constructors)
+# that previously passed only because two realms falsely shared JVM-wide static prototype/Error singletons.
+
+built-ins/Error/proto-from-ctor-realm.js	0
+built-ins/Error/proto-from-ctor-realm.js	1
+built-ins/Function/proto-from-ctor-realm-prototype.js	0
+built-ins/Function/proto-from-ctor-realm-prototype.js	1
+built-ins/Function/proto-from-ctor-realm.js	0
+built-ins/Function/proto-from-ctor-realm.js	1
+built-ins/Function/prototype/apply/argarray-not-object-realm.js	0
+built-ins/Function/prototype/apply/argarray-not-object-realm.js	1
+built-ins/Function/prototype/apply/this-not-callable-realm.js	0
+built-ins/Function/prototype/apply/this-not-callable-realm.js	1
+built-ins/Function/prototype/bind/get-fn-realm-recursive.js	0
+built-ins/Function/prototype/bind/get-fn-realm-recursive.js	1
+built-ins/JSON/stringify/replacer-array-proxy-revoked-realm.js	0
+built-ins/JSON/stringify/replacer-array-proxy-revoked-realm.js	1
+built-ins/NativeErrors/EvalError/proto-from-ctor-realm.js	0
+built-ins/NativeErrors/EvalError/proto-from-ctor-realm.js	1
+built-ins/NativeErrors/RangeError/proto-from-ctor-realm.js	0
+built-ins/NativeErrors/RangeError/proto-from-ctor-realm.js	1
+built-ins/NativeErrors/ReferenceError/proto-from-ctor-realm.js	0
+built-ins/NativeErrors/ReferenceError/proto-from-ctor-realm.js	1
+built-ins/NativeErrors/SyntaxError/proto-from-ctor-realm.js	0
+built-ins/NativeErrors/SyntaxError/proto-from-ctor-realm.js	1
+built-ins/NativeErrors/TypeError/proto-from-ctor-realm.js	0
+built-ins/NativeErrors/TypeError/proto-from-ctor-realm.js	1
+built-ins/NativeErrors/URIError/proto-from-ctor-realm.js	0
+built-ins/NativeErrors/URIError/proto-from-ctor-realm.js	1
+built-ins/Object/proto-from-ctor-realm.js	0
+built-ins/Object/proto-from-ctor-realm.js	1
+built-ins/Promise/proto-from-ctor-realm.js	0
+built-ins/Promise/proto-from-ctor-realm.js	1
+built-ins/Proxy/revocable/tco-fn-realm.js	1
+built-ins/String/prototype/toString/non-generic-realm.js	0
+built-ins/String/prototype/toString/non-generic-realm.js	1
+built-ins/String/prototype/valueOf/non-generic-realm.js	0
+built-ins/String/prototype/valueOf/non-generic-realm.js	1
+staging/sm/object/setPrototypeOf-cross-realm-cycle.js	0
+staging/sm/object/setPrototypeOf-cross-realm-cycle.js	1

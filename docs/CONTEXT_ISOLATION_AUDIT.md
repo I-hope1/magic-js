@@ -57,3 +57,13 @@ Before implementing per-context isolation, the following performance and correct
    - `ss01` / `ss02`: median delta **`<= +10%`**.
    - Whole-process cold start (`n >= 20`, interleaved): median delta **`<= +15 ms`** (`<= +5%`).
    - If `ctx_new_i01` exceeds `+32 KB/op`, switch built-in method function objects on prototypes to lazy-on-first-access materialization (verifying shape stability in steady state).
+
+## 4. Audited vs Unaudited Scope Boundary
+
+- **Audited & Isolated (verified by `ContextIsolationTest` + full 103,180-case `normal`/`reverse`/`shuffle(seed=42)` order invariance)**:
+  - All 30+ `SLOT_*` built-in globals, constructors, `.prototype` objects, and own `JSBuiltinMethod` function objects (`Object`, `Array`, `Function`, `RegExp`, `Date`, `Promise`, `Error` + 6 NativeErrors, `String`, `Number`, `Boolean`, `Symbol` + `Symbol.for` registry, `Proxy`, `Reflect`, `Math`, `JSON`, `console`, `Java`/`Packages`, `eval`/`parseInt`/`parseFloat`/`isNaN`/`isFinite`/`print`).
+  - `JSShape` transition graph (`singleTransition` / `multiTransitions`) under `CyclicBarrier`-synchronized concurrent root-shape transitions.
+- **Unaudited / Shared Runtime-Internal State (NOT yet per-context isolated; multi-tenant claim remains withheld)**:
+  - `JSLinker` / `ChainedCallSite` polymorphic IC caches and `STATIC_METHOD_CACHE` (`ClassValue`).
+  - `SymbolTable` global string-to-int symbol interning table & `JSShape.USER_ID_GEN` / `PRECOMPUTED_SHAPES` (monotonic across JVM lifetime).
+  - `BuiltinProtector` JVM-wide volatile protectors (`arrayProtector`, `iteratorProtector`, `mathProtector`, `arraySpeciesProtector`) and `JSObject.PROTO_NUMERIC_KEY_DIRTY` / `ANY_CUSTOM_PROTOTYPE`. *(Note: `--order shuffle --seed 42` exposed 1 case—`language/statements/for-of/array-expand.js`—where JVM-wide `invalidateIteratorProtector()` switched `for-of` to a slow path that snapshots `length` instead of reading live length.)*

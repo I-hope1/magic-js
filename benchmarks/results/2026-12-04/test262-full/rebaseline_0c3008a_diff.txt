@@ -1,0 +1,39 @@
+# Documented Re-Baseline Diff: 1735553 (shared static prototypes) -> 0c3008a (per-JSContext isolated realms)
+# Old PASS (1735553): 28481 | New PASS (0c3008a): 30771
+# Gross Gained: +2357 | Flipped PASS->FAIL: 67 (37 cross-realm + 30 non-realm) | Net Change: +2290
+# Order-invariance (0c3008a frozen jar sha256=b31547d63b784be9bbce79cbd9361540a5b8e018ff936a858a7851b1f113f16e):
+#   normal vs reverse (chunk=500): 30,771 vs 30,771 (0 diffs, 0 timeout flips)
+#   normal vs shuffle(seed=42, chunk=500): 30,771 vs 30,771 (1 timeout flip: staging/sm/RegExp/regress-yarr-regexp.js;
+#     1 non-timeout diff: language/statements/for-of/array-expand.js strict=1 due to JVM-wide BuiltinProtector.invalidateIteratorProtector() slow-path length snapshot)
+
+--- Non-Realm Flips (30 cases) ---
+  built-ins/Array/from/source-object-length-set-elem-prop-err.js	0 :: JSException(non-Error): Test262Error: Array.from.call(A2, items) throws a TypeError exception Expected a TypeError to be thrown but no excep
+  built-ins/Array/from/source-object-length-set-elem-prop-err.js	1 :: JSException(non-Error): Test262Error: Array.from.call(A2, items) throws a TypeError exception Expected a TypeError to be thrown but no excep
+  built-ins/Array/of/return-abrupt-from-data-property.js	0 :: JSException(non-Error): Test262Error: Array.of.call(T1, "Bob") throws a TypeError exception Expected a TypeError to be thrown but no excepti
+  built-ins/Array/of/return-abrupt-from-data-property.js	1 :: JSException(non-Error): Test262Error: Array.of.call(T1, "Bob") throws a TypeError exception Expected a TypeError to be thrown but no excepti
+  built-ins/Array/prototype/concat/create-non-array.js	0 :: JSException(non-Error): Test262Error: The value of callCount is expected to be 0 Expected SameValue(«1», «0») to be true
+  built-ins/Array/prototype/concat/create-non-array.js	1 :: JSException(non-Error): Test262Error: The value of callCount is expected to be 0 Expected SameValue(«1», «0») to be true
+  built-ins/Array/prototype/filter/target-array-with-non-configurable-property.js	0 :: JSException(non-Error): Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+  built-ins/Array/prototype/filter/target-array-with-non-configurable-property.js	1 :: JSException(non-Error): Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+  built-ins/Array/prototype/flat/target-array-with-non-configurable-property.js	0 :: JSException(non-Error): Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+  built-ins/Array/prototype/flat/target-array-with-non-configurable-property.js	1 :: JSException(non-Error): Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+  built-ins/Array/prototype/map/target-array-with-non-configurable-property.js	0 :: JSException(non-Error): Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+  built-ins/Array/prototype/map/target-array-with-non-configurable-property.js	1 :: JSException(non-Error): Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+  built-ins/Array/prototype/slice/create-non-array.js	0 :: JSException(non-Error): Test262Error: `constructor` property not accessed Expected SameValue(«1», «0») to be true
+  built-ins/Array/prototype/slice/create-non-array.js	1 :: JSException(non-Error): Test262Error: `constructor` property not accessed Expected SameValue(«1», «0») to be true
+  built-ins/Array/prototype/slice/target-array-with-non-configurable-property.js	0 :: JSException(non-Error): Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+  built-ins/Array/prototype/slice/target-array-with-non-configurable-property.js	1 :: JSException(non-Error): Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+  built-ins/Array/prototype/splice/target-array-non-extensible.js	0 :: JSException(non-Error): Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+  built-ins/Array/prototype/splice/target-array-non-extensible.js	1 :: JSException(non-Error): Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+  built-ins/Array/prototype/splice/target-array-with-non-configurable-property.js	0 :: JSException(non-Error): Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+  built-ins/Array/prototype/splice/target-array-with-non-configurable-property.js	1 :: JSException(non-Error): Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+  built-ins/JSON/stringify/replacer-array-proxy-revoked.js	0 :: JSException(non-Error): Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+  built-ins/JSON/stringify/replacer-array-proxy-revoked.js	1 :: JSException(non-Error): Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+  built-ins/Object/prototype/toString/proxy-revoked.js	0 :: JSException(non-Error): Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+  built-ins/Object/prototype/toString/proxy-revoked.js	1 :: JSException(non-Error): Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+  built-ins/RegExp/prototype/toString/called-as-function.js	0 :: JSException(non-Error): Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+  built-ins/RegExp/prototype/toString/called-as-function.js	1 :: JSException(non-Error): Test262Error: Expected a TypeError to be thrown but no exception was thrown at all
+  language/arguments-object/S10.6_A3_T2.js	0 :: JSException(non-Error): Test262Error: #1: arguments object don't exists
+  language/arguments-object/S10.6_A3_T2.js	1 :: JSException(non-Error): Test262Error: #1: arguments object don't exists
+  language/arguments-object/S10.6_A5_T2.js	0 :: JSException(non-Error): Test262Error: #1: arguments object don't exists
+  language/arguments-object/S10.6_A5_T2.js	1 :: JSException(non-Error): Test262Error: #1: arguments object don't exists
