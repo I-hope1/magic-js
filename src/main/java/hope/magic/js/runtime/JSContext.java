@@ -3533,15 +3533,20 @@ public class JSContext {
 		public static final JSObject URI_ERROR       = createErrorConstructor("URIError");
 		public static final JSObject EVAL_ERROR      = createErrorConstructor("EvalError");
 
-		static {
-			ERROR.put("captureStackTrace", makeMethod("captureStackTrace", 2, (cx, thisObj, args) -> {
+		/**
+		 * V8-compatible statics that live on the Error constructor only (not on TypeError etc.).
+		 * Must be installed on every per-realm Error constructor after context isolation; the
+		 * static {@link #ERROR} instance is only the fallback used when no context is current.
+		 */
+		static void installErrorStatics(JSObject ctor) {
+			ctor.put("captureStackTrace", makeMethod("captureStackTrace", 2, (cx, thisObj, args) -> {
 				if (args.length > 0 && args[0] instanceof JSObject target) {
 					Object ctorOpt = args.length > 1 ? args[1] : null;
 					JSStackTrace.captureStackTrace(target, ctorOpt);
 				}
 				return JSUndefined.INSTANCE;
 			}));
-			ERROR.put("stackTraceLimit", JSStackTrace.DEFAULT_STACK_TRACE_LIMIT);
+			ctor.put("stackTraceLimit", JSStackTrace.DEFAULT_STACK_TRACE_LIMIT);
 		}
 
 		public static JSObject createErrorInstance(JSObject constructor, String message) {
@@ -3611,7 +3616,9 @@ public class JSContext {
 				}
 			}
 
-			return new JSErrorConstructor();
+			JSErrorConstructor ctor = new JSErrorConstructor();
+			if ("Error".equals(errorName)) installErrorStatics(ctor);
+			return ctor;
 		}
 	}
 
