@@ -2073,7 +2073,9 @@ public class JSContext {
 		 "map", "forEach", "find", "findIndex", "some", "every",
 		 "includes", "indexOf", "lastIndexOf", "slice", "splice",
 		 "concat", "push", "pop", "shift", "unshift", "reverse",
-		 "fill", "flat", "toString", "join"
+		 "fill", "flat", "toString", "join",
+		 "at", "copyWithin", "findLast", "findLastIndex", "flatMap",
+		 "toReversed", "toSorted", "toSpliced", "with", "keys", "entries"
 		);
 		private static final List<String> ARRAY_CTOR_PROPS  = List.of(
 		 "name", "length", "prototype", "isArray", "of", "from"
@@ -2922,6 +2924,233 @@ public class JSContext {
 				return result;
 			}));
 
+			// ES2020 Array.prototype.at(index)
+			proto.put("at", makeMethod("at", 1, (cx, thisObj, args) -> {
+				Object O   = toObject(thisObj);
+				long   len = toLength(O);
+				long   rel = toIntegerOrInfinity(args.length > 0 ? args[0] : JSUndefined.INSTANCE);
+				long   k;
+				if (rel < 0) {
+					if (rel < -len) return JSUndefined.INSTANCE;
+					k = len + rel;
+				} else {
+					k = rel;
+				}
+				return k < len ? getProperty(O, k) : JSUndefined.INSTANCE;
+			}));
+
+			proto.put("copyWithin", makeMethod("copyWithin", 2, (cx, thisObj, args) -> {
+				Object O   = toObject(thisObj);
+				long   len = toLength(O);
+				long   to  = relativeIndex(len, args.length > 0 ? args[0] : JSUndefined.INSTANCE);
+				long   from = relativeIndex(len, args.length > 1 ? args[1] : JSUndefined.INSTANCE);
+				long   fin  = args.length > 2 && args[2] != JSUndefined.INSTANCE ? relativeIndex(len, args[2]) : len;
+				long   count = Math.min(fin - from, len - to);
+				if (count > 0 && O instanceof JSArray arr && arr.isElementsFrozen()) {
+					throw makeTypeError("Cannot assign to read only property of object '[object Array]'");
+				}
+				if (from < to && to < from + count) {
+					long f = from + count - 1;
+					long t = to + count - 1;
+					while (count-- > 0) {
+						copyWithinElement(O, f, t);
+						f--;
+						t--;
+					}
+				} else {
+					long f = from;
+					long t = to;
+					for (long i = 0; i < count; i++) {
+						copyWithinElement(O, f, t);
+						f++;
+						t++;
+					}
+				}
+				return O;
+			}));
+
+			proto.put("findLast", makeMethod("findLast", 1, (cx, thisObj, args) -> {
+				Object O   = toObject(thisObj);
+				long   len = toLength(O);
+				if (args.length == 0 || !(args[0] instanceof JSFunction callback)) {
+					throw makeTypeError("predicate must be a function");
+				}
+				Object thisArg = args.length > 1 ? args[1] : JSUndefined.INSTANCE;
+				for (long k = len - 1; k >= 0; k--) {
+					if (hasProperty(O, k)) {
+						Object kValue = getProperty(O, k);
+						try {
+							if (JSOps.toBoolean(callback.call3(cx, thisArg, kValue, (double) k, O))) {
+								return kValue;
+							}
+						} catch (Throwable t) {
+							if (t instanceof RuntimeException re) throw re;
+							throw new RuntimeException(t);
+						}
+					}
+				}
+				return JSUndefined.INSTANCE;
+			}));
+
+			proto.put("findLastIndex", makeMethod("findLastIndex", 1, (cx, thisObj, args) -> {
+				Object O   = toObject(thisObj);
+				long   len = toLength(O);
+				if (args.length == 0 || !(args[0] instanceof JSFunction callback)) {
+					throw makeTypeError("predicate must be a function");
+				}
+				Object thisArg = args.length > 1 ? args[1] : JSUndefined.INSTANCE;
+				for (long k = len - 1; k >= 0; k--) {
+					if (hasProperty(O, k)) {
+						Object kValue = getProperty(O, k);
+						try {
+							if (JSOps.toBoolean(callback.call3(cx, thisArg, kValue, (double) k, O))) {
+								return (double) k;
+							}
+						} catch (Throwable t) {
+							if (t instanceof RuntimeException re) throw re;
+							throw new RuntimeException(t);
+						}
+					}
+				}
+				return -1.0;
+			}));
+
+			proto.put("flatMap", makeMethod("flatMap", 1, (cx, thisObj, args) -> {
+				Object O   = toObject(thisObj);
+				long   len = toLength(O);
+				if (args.length == 0 || !(args[0] instanceof JSFunction callback)) {
+					throw makeTypeError("callback must be a function");
+				}
+				Object thisArg = args.length > 1 ? args[1] : JSUndefined.INSTANCE;
+				JSObject result;
+				try { result = speciesConstruct(cx, O, 0); } catch (Throwable t) {
+					if (t instanceof RuntimeException re) throw re;
+					throw new RuntimeException(t);
+				}
+				long targetIndex = 0;
+				for (long k = 0; k < len; k++) {
+					if (!hasProperty(O, k)) continue;
+					Object kValue = getProperty(O, k);
+					Object mapped;
+					try {
+						mapped = callback.call3(cx, thisArg, kValue, (double) k, O);
+					} catch (Throwable t) {
+						if (t instanceof RuntimeException re) throw re;
+						throw new RuntimeException(t);
+					}
+					if (mapped instanceof JSArray mappedArr) {
+						for (long j = 0; j < mappedArr.length(); j++) {
+							if (mappedArr.hasElement(j)) {
+								createDataPropertyOrThrow(result, targetIndex++, mappedArr.getElement(j));
+							}
+						}
+					} else {
+						createDataPropertyOrThrow(result, targetIndex++, mapped);
+					}
+				}
+				setLengthOrThrow(result, targetIndex);
+				return result;
+			}));
+
+			proto.put("toReversed", makeMethod("toReversed", 0, (cx, thisObj, args) -> {
+				Object O   = toObject(thisObj);
+				long   len = toLength(O);
+				JSArray A  = arrayCreate(len);
+				for (long k = 0; k < len; k++) {
+					long fromKey = len - k - 1;
+					if (hasProperty(O, fromKey)) {
+						createDataPropertyOrThrow(A, k, getProperty(O, fromKey));
+					}
+				}
+				return A;
+			}));
+
+			proto.put("toSorted", makeMethod("toSorted", 1, (cx, thisObj, args) -> {
+				Object     O   = toObject(thisObj);
+				long       len = toLength(O);
+				JSFunction cmp = null;
+				if (args.length > 0 && args[0] != JSUndefined.INSTANCE) {
+					if (!(args[0] instanceof JSFunction fn)) {
+						throw makeTypeError("The comparison function must be either a function or undefined");
+					}
+					cmp = fn;
+				}
+				List<Object> items = new ArrayList<>();
+				for (long k = 0; k < len; k++) {
+					if (hasProperty(O, k)) items.add(getProperty(O, k));
+				}
+				final JSFunction comparator = cmp;
+				items.sort((a, b) -> sortCompare(cx, comparator, a, b));
+				JSArray A = arrayCreate(len);
+				long j = 0;
+				for (Object item : items) {
+					createDataPropertyOrThrow(A, j++, item);
+				}
+				return A;
+			}));
+
+			proto.put("toSpliced", makeMethod("toSpliced", 2, (cx, thisObj, args) -> {
+				Object O   = toObject(thisObj);
+				long   len = toLength(O);
+				long   actualStart;
+				long   actualDeleteCount;
+				if (args.length == 0) {
+					actualStart = 0;
+					actualDeleteCount = 0;
+				} else if (args.length == 1) {
+					actualStart = relativeIndex(len, args[0]);
+					actualDeleteCount = len - actualStart;
+				} else {
+					actualStart = relativeIndex(len, args[0]);
+					long dc = toIntegerOrInfinity(args[1]);
+					if (dc < 0) dc = 0;
+					actualDeleteCount = Math.min(dc, len - actualStart);
+				}
+				long itemCount = Math.max(args.length - 2, 0);
+				long newLen    = len - actualDeleteCount + itemCount;
+				JSArray A = arrayCreate(newLen);
+				long k = 0;
+				for (long i = 0; i < actualStart; i++) {
+					createDataPropertyOrThrow(A, k++, getProperty(O, i));
+				}
+				for (long i = 0; i < itemCount; i++) {
+					createDataPropertyOrThrow(A, k++, args[(int) i + 2]);
+				}
+				long r = actualStart + actualDeleteCount;
+				while (r < len) {
+					createDataPropertyOrThrow(A, k++, getProperty(O, r));
+					r++;
+				}
+				return A;
+			}));
+
+			proto.put("with", makeMethod("with", 2, (cx, thisObj, args) -> {
+				Object O   = toObject(thisObj);
+				long   len = toLength(O);
+				long   rel = toIntegerOrInfinity(args.length > 0 ? args[0] : JSUndefined.INSTANCE);
+				long   actual;
+				if (rel < 0) {
+					if (rel < -len) throw makeRangeError("Invalid index");
+					actual = len + rel;
+				} else {
+					actual = rel;
+				}
+				if (actual < 0 || actual >= len) throw makeRangeError("Invalid index");
+				Object value = args.length > 1 ? args[1] : JSUndefined.INSTANCE;
+				JSArray A = arrayCreate(len);
+				long k = 0;
+				while (k < len) {
+					Object fromValue = getProperty(O, k);
+					createDataPropertyOrThrow(A, k, k == actual ? value : fromValue);
+					k++;
+				}
+				return A;
+			}));
+
+			proto.put("keys", makeMethod("keys", 0, (cx, thisObj, args) -> new JSArrayIterator(toObject(thisObj), JSArrayIterator.KIND_KEYS)));
+
+			proto.put("entries", makeMethod("entries", 0, (cx, thisObj, args) -> new JSArrayIterator(toObject(thisObj), JSArrayIterator.KIND_ENTRIES)));
+
 			proto.put("toString", makeMethod("toString", 0, (cx, thisObj, args) -> {
 				Object O = toObject(thisObj);
 				if (O instanceof JSObject jsObj) {
@@ -3135,6 +3364,61 @@ public class JSContext {
 			return 0;
 		}
 
+		/** ES2020 ToIntegerOrInfinity (saturating to long bounds for the ±Infinity cases). */
+		private static long toIntegerOrInfinity(Object value) {
+			double d = (value == null || value == JSUndefined.INSTANCE) ? 0.0 : JSOps.toDouble(value);
+			if (Double.isNaN(d) || d == 0.0) return 0;
+			if (d == Double.POSITIVE_INFINITY) return Long.MAX_VALUE;
+			if (d == Double.NEGATIVE_INFINITY) return Long.MIN_VALUE;
+			if (d >= 9.223372036854775807E18) return Long.MAX_VALUE;
+			if (d <= -9.223372036854775808E18) return Long.MIN_VALUE;
+			return (long) d;
+		}
+
+		/** ES2023 ComputeRelativeIndex: clamp a relative index into [0, len]. */
+		private static long relativeIndex(long len, Object value) {
+			long rel = toIntegerOrInfinity(value);
+			if (rel == Long.MIN_VALUE) return 0;
+			if (rel < 0) {
+				if (rel < -len) return 0;
+				return len + rel;
+			}
+			return Math.min(rel, len);
+		}
+
+		/** ArrayCreate(len): a fresh Array with the given length and no elements yet. */
+		private static JSArray arrayCreate(long len) {
+			JSArray arr = new JSArray();
+			if (len > 0) arr.setLength((double) len);
+			return arr;
+		}
+
+		/** copyWithin 单个位置：存在则 Set，不存在则 DeletePropertyOrThrow（sealed 数组抛 TypeError）。 */
+		private static void copyWithinElement(Object obj, long from, long to) {
+			if (hasProperty(obj, from)) {
+				setPropertyOrThrow(obj, to, getProperty(obj, from));
+			} else {
+				if (obj instanceof JSArray arr && arr.isElementsSealed()) {
+					throw makeTypeError("Cannot delete property '" + to + "' of [object Array]");
+				}
+				deleteProperty(obj, to);
+			}
+		}
+
+		/** 与 Array.prototype.sort 一致的比较语义（默认按字符串 code unit 比较）。 */
+		private static int sortCompare(JSContext cx, JSFunction cmp, Object a, Object b) {
+			if (cmp == null) return JSOps.toStr(a).compareTo(JSOps.toStr(b));
+			try {
+				Object res = cmp.call2(cx, JSUndefined.INSTANCE, a, b);
+				double d   = JSOps.toDouble(res);
+				if (Double.isNaN(d) || d == 0.0) return 0;
+				return d < 0 ? -1 : 1;
+			} catch (Throwable t) {
+				if (t instanceof RuntimeException re) throw re;
+				throw new RuntimeException(t);
+			}
+		}
+
 		private static boolean hasProperty(Object obj, long index) {
 			if (obj instanceof JSArray arr) return arr.has(index);
 			if (obj instanceof CharSequence seq) return index >= 0 && index < seq.length();
@@ -3317,13 +3601,23 @@ public class JSContext {
 		}
 
 		public static class JSArrayIterator extends JSObject {
+			public static final int KIND_VALUES  = 0;
+			public static final int KIND_KEYS    = 1;
+			public static final int KIND_ENTRIES = 2;
+
 			private final Object  target;
+			private final int     kind;
 			private       long    index = 0;
 			private       boolean done  = false;
 
 			public JSArrayIterator(Object target) {
+				this(target, KIND_VALUES);
+			}
+
+			public JSArrayIterator(Object target, int kind) {
 				super(currentObjectPrototype());
 				this.target = target;
+				this.kind   = kind;
 				put("next", makeMethod("next", 0, (cx, thisObj, args) -> {
 					JSObject res = new JSObject();
 					if (done) {
@@ -3336,9 +3630,15 @@ public class JSContext {
 							res.put("value", JSUndefined.INSTANCE);
 							res.put("done", Boolean.TRUE);
 						} else {
-							Object val = getProperty(target, index);
+							long idx = index;
 							index++;
-							res.put("value", val);
+							if (kind == KIND_KEYS) {
+								res.put("value", (double) idx);
+							} else if (kind == KIND_ENTRIES) {
+								res.put("value", JSArray.fromElements(new Object[]{(double) idx, getProperty(target, idx)}));
+							} else {
+								res.put("value", getProperty(target, idx));
+							}
 							res.put("done", Boolean.FALSE);
 						}
 					}
