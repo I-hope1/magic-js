@@ -147,6 +147,7 @@ public class JSRegExp extends JSObject {
 			}
 			result.put("index", (double) matcher.start());
 			result.put("input", str);
+			JSContext.updateLegacyRegExpState(matcher, str);
 			if (global) {
 				lastIndex = matcher.end();
 			}

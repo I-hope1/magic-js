@@ -1317,7 +1317,56 @@ public class JSContext {
 		static JSObject createRegExp(JSObject regExpProto) {
 			JSBuiltinConstructor ctor = new JSBuiltinConstructor("RegExp", 2, regExpProto, REGEXP);
 			regExpProto.put("constructor", ctor);
+			installLegacyRegExpAccessors(ctor);
 			return ctor;
+		}
+
+		/** Annex B B.2.4: RegExp.input/$_、lastMatch/$&、lastParen/$+、leftContext/$`、rightContext/$'、$1-$9 */
+		private static void installLegacyRegExpAccessors(JSObject ctor) {
+			installLegacyAccessor(ctor, "input", true, (cx, thisObj, args) -> legacyState(cx).legacyRegExpInput);
+			installLegacyAccessor(ctor, "$_", true, (cx, thisObj, args) -> legacyState(cx).legacyRegExpInput);
+			installLegacyAccessor(ctor, "lastMatch", false, (cx, thisObj, args) -> legacyState(cx).legacyRegExpLastMatch);
+			installLegacyAccessor(ctor, "$&", false, (cx, thisObj, args) -> legacyState(cx).legacyRegExpLastMatch);
+			installLegacyAccessor(ctor, "lastParen", false, (cx, thisObj, args) -> legacyState(cx).legacyRegExpLastParen);
+			installLegacyAccessor(ctor, "$+", false, (cx, thisObj, args) -> legacyState(cx).legacyRegExpLastParen);
+			installLegacyAccessor(ctor, "leftContext", false, (cx, thisObj, args) -> legacyState(cx).legacyRegExpLeftContext);
+			installLegacyAccessor(ctor, "$`", false, (cx, thisObj, args) -> legacyState(cx).legacyRegExpLeftContext);
+			installLegacyAccessor(ctor, "rightContext", false, (cx, thisObj, args) -> legacyState(cx).legacyRegExpRightContext);
+			installLegacyAccessor(ctor, "$'", false, (cx, thisObj, args) -> legacyState(cx).legacyRegExpRightContext);
+			for (int i = 1; i <= 9; i++) {
+				final int index = i;
+				installLegacyAccessor(ctor, "$" + i, false, (cx, thisObj, args) -> legacyState(cx).legacyRegExpParens[index]);
+			}
+		}
+
+		private static JSContext legacyState(JSContext cx) {
+			JSContext effective = cx != null ? cx : JSContext.current();
+			return effective != null ? effective : new JSContext();
+		}
+
+		private static void installLegacyAccessor(JSObject ctor, String name, boolean writable,
+		 JSFunction getter) {
+			// 描述符对象必须无原型，避免被 Object.prototype 上的同名属性污染（ToPropertyDescriptor 的 HasProperty 沿原型链）
+			JSObject desc = new JSObject((JSObject) null);
+			desc.put("get", makeMethod("get " + name, 0, (cx, thisObj, args) -> {
+				if (thisObj != ctor) {
+					throw makeTypeError("RegExp." + name + " getter called on incompatible receiver");
+				}
+				return getter.call(cx, thisObj, args);
+			}));
+			desc.put("enumerable", Boolean.FALSE);
+			desc.put("configurable", Boolean.TRUE);
+			if (writable) {
+				desc.put("set", makeMethod("set " + name, 1, (cx, thisObj, args) -> {
+					if (thisObj != ctor) {
+						throw makeTypeError("RegExp." + name + " setter called on incompatible receiver");
+					}
+					legacyState(cx).legacyRegExpInput =
+					 args.length > 0 && args[0] != JSUndefined.INSTANCE ? JSOps.toStr(args[0]) : "undefined";
+					return JSUndefined.INSTANCE;
+				}));
+			}
+			LazyObject.definePropertyCore(null, ctor, name, desc);
 		}
 		static JSBuiltinMethod createParseInt() {
 			return makeMethod("parseInt", 2, (cx, thisObj, args) -> {
@@ -1625,7 +1674,10 @@ public class JSContext {
 					// ES2015 19.1.2.18 step 4: Type(O) 不是 Object 时直接返回 O
 					return args[0];
 				}
-				jsObj.setPrototype(p == null || p == JSUndefined.INSTANCE ? null : (JSObject) p);
+				JSObject newProto = p == null || p == JSUndefined.INSTANCE ? null : (JSObject) p;
+				if (!jsObj.setPrototypeOfChecked(newProto)) {
+					throw makeTypeError("Cannot set prototype of non-extensible object to a different prototype");
+				}
 				return args[0];
 			}));
 
@@ -4247,6 +4299,34 @@ public class JSContext {
 		}
 	}
 
+	// Annex B B.2.4 遗留 RegExp 静态属性状态（每 realm 一份）
+	String legacyRegExpInput = "";
+	String legacyRegExpLastMatch = "";
+	String legacyRegExpLastParen = "";
+	String legacyRegExpLeftContext = "";
+	String legacyRegExpRightContext = "";
+	final String[] legacyRegExpParens = new String[10];
+
+	/** 由 JSRegExp.exec 在成功匹配后更新遗留静态属性状态。 */
+	public static void updateLegacyRegExpState(java.util.regex.Matcher matcher, String input) {
+		JSContext cx = CURRENT.get();
+		if (cx == null) return;
+		cx.legacyRegExpInput = input;
+		cx.legacyRegExpLastMatch = matcher.group();
+		int start = matcher.start();
+		int end = matcher.end();
+		cx.legacyRegExpLeftContext = input.substring(0, Math.min(start, input.length()));
+		cx.legacyRegExpRightContext = input.substring(Math.min(end, input.length()));
+		String lastParen = "";
+		int groupCount = matcher.groupCount();
+		for (int i = 1; i <= 9; i++) {
+			String value = i <= groupCount ? matcher.group(i) : null;
+			cx.legacyRegExpParens[i] = value != null ? value : "";
+			if (i <= groupCount && value != null) lastParen = value;
+		}
+		cx.legacyRegExpLastParen = lastParen;
+	}
+
 	public static class JSProxy extends JSObject {
 		@Override public void seal() { throw makeTypeError("Proxy integrity traps not yet implemented"); }
 		@Override public void freeze() { throw makeTypeError("Proxy integrity traps not yet implemented"); }
@@ -4260,6 +4340,113 @@ public class JSContext {
 			super(currentObjectPrototype());
 			this.target = target;
 			this.handler = handler;
+		}
+
+		@Override
+		public boolean setPrototypeOfChecked(JSObject prototype) {
+			if (revoked) throw makeTypeError("Cannot perform 'setPrototypeOf' on a revoked proxy");
+			JSObject handlerObj = handler instanceof JSObject h ? h : null;
+			Object trap = handlerObj != null ? handlerObj.get("setPrototypeOf") : JSUndefined.INSTANCE;
+			JSObject targetObj = target instanceof JSObject t ? t : null;
+			if (trap == null || trap == JSUndefined.INSTANCE) {
+				if (targetObj == null) return false;
+				return targetObj.setPrototypeOfChecked(prototype);
+			}
+			if (!(trap instanceof JSFunction trapFn)) {
+				throw makeTypeError("Proxy setPrototypeOf trap is not callable");
+			}
+			boolean result = JSOps.toBoolean(callTrap(trapFn, handlerObj, new Object[]{ target, prototype }));
+			if (!result) return false;
+			// ProxySetPrototypeOf 精确步骤 9-12：先 [[IsExtensible]]（可扩展直接成功），
+			// 再 target.[[GetPrototypeOf]]，与 V 相同则成功，否则 TypeError。
+			if (targetObj != null && isExtensibleOrdinary(targetObj)) return true;
+			JSObject targetProto = targetObj == null ? null : getPrototypeOfOrdinary(targetObj);
+			if (prototype == targetProto) return true;
+			throw makeTypeError("Proxy setPrototypeOf invariant violated: non-extensible target with different prototype");
+		}
+
+		/** target.[[GetPrototypeOf]]（target 本身是 proxy 时需运行其 getPrototypeOf trap）。 */
+		static JSObject getPrototypeOfOrdinary(JSObject obj) {
+			if (obj instanceof JSProxy proxy) return proxy.getPrototypeOfTrap();
+			return obj.getPrototype();
+		}
+
+		/** target.[[IsExtensible]]（target 本身是 proxy 时需运行其 isExtensible trap）。 */
+		static boolean isExtensibleOrdinary(JSObject obj) {
+			if (obj instanceof JSProxy proxy) return proxy.isExtensibleTrap();
+			return obj.isExtensible();
+		}
+
+		/** Proxy [[GetPrototypeOf]]。 */
+		public JSObject getPrototypeOfTrap() {
+			if (revoked) throw makeTypeError("Cannot perform 'getPrototypeOf' on a revoked proxy");
+			Object trap = handler instanceof JSObject h ? h.get("getPrototypeOf") : JSUndefined.INSTANCE;
+			if (trap instanceof JSFunction trapFn) {
+				Object result = callTrap(trapFn, handler, new Object[]{ target });
+				if (result == null) {
+					if (target instanceof JSObject t && !isExtensibleOrdinary(t)) {
+						throw makeTypeError("Proxy getPrototypeOf trap returned null for non-extensible target");
+					}
+					return null;
+				}
+				if (!(result instanceof JSObject resultObj)) {
+					throw makeTypeError("Proxy getPrototypeOf trap must return an object or null");
+				}
+				if (target instanceof JSObject t && !isExtensibleOrdinary(t)) {
+					JSObject targetProto = getPrototypeOfOrdinary(t);
+					if (targetProto != resultObj) {
+						throw makeTypeError("Proxy getPrototypeOf invariant violated for non-extensible target");
+					}
+				}
+				return resultObj;
+			}
+			return target instanceof JSObject t ? getPrototypeOfOrdinary(t) : null;
+		}
+
+		@Override
+		public boolean isExtensible() {
+			return isExtensibleTrap();
+		}
+
+		/** 转发 [[PreventExtensions]] 到 target（target 为 proxy 时递归运行其 trap）。 */
+		static void preventExtensionsOrdinary(JSObject obj) {
+			if (obj instanceof JSProxy proxy) proxy.preventExtensions();
+			else obj.preventExtensions();
+		}
+
+		@Override
+		public void preventExtensions() {
+			if (revoked) throw makeTypeError("Cannot perform 'preventExtensions' on a revoked proxy");
+			Object trap = handler instanceof JSObject h ? h.get("preventExtensions") : JSUndefined.INSTANCE;
+			if (trap instanceof JSFunction trapFn) {
+				boolean result = JSOps.toBoolean(callTrap(trapFn, handler, new Object[]{ target }));
+				if (!result) throw makeTypeError("Proxy preventExtensions trap returned false");
+			} else if (target instanceof JSObject t) {
+				preventExtensionsOrdinary(t);
+			}
+			if (target instanceof JSObject t && isExtensibleOrdinary(t)) {
+				throw makeTypeError("Proxy preventExtensions invariant violated: target is still extensible");
+			}
+		}
+
+		/** Proxy [[IsExtensible]]。 */
+		public boolean isExtensibleTrap() {
+			if (revoked) throw makeTypeError("Cannot perform 'isExtensible' on a revoked proxy");
+			Object trap = handler instanceof JSObject h ? h.get("isExtensible") : JSUndefined.INSTANCE;
+			if (trap instanceof JSFunction trapFn) {
+				boolean result = JSOps.toBoolean(callTrap(trapFn, handler, new Object[]{ target }));
+				boolean actual = target instanceof JSObject t ? isExtensibleOrdinary(t) : false;
+				if (result != actual) {
+					throw makeTypeError("Proxy isExtensible trap result does not match target");
+				}
+				return result;
+			}
+			return target instanceof JSObject t ? isExtensibleOrdinary(t) : false;
+		}
+
+		@Override
+		public void setPrototype(JSObject prototype) {
+			setPrototypeOfChecked(prototype);
 		}
 
 		private static Object callTrap(JSFunction trapFn, Object thisArg, Object[] args) {
@@ -4528,6 +4715,20 @@ public class JSContext {
 				Object key = args.length > 1 ? args[1] : JSUndefined.INSTANCE;
 				Object value = args.length > 2 ? args[2] : JSUndefined.INSTANCE;
 				String name = key instanceof JSSymbol sym ? sym.getKey() : JSOps.toPropertyKey(key);
+				Object receiver = args.length > 2 ? args[2] : jsObj;
+				int propId = SymbolTable.id(name);
+				int offset = jsObj.shape.getOffset(propId);
+				if (receiver != jsObj && offset >= 0 && jsObj.shape.isAccessor(offset)
+				 && jsObj.getRawObjectSlot(offset) instanceof PropertyAccessor accessor && accessor.setter != null) {
+					try {
+						accessor.setter.call(null, receiver, new Object[]{ value });
+					} catch (RuntimeException | Error e) {
+						throw e;
+					} catch (Throwable t) {
+						throw new RuntimeException(t);
+					}
+					return Boolean.TRUE;
+				}
 				jsObj.put(name, value);
 				return Boolean.TRUE;
 			}));
@@ -4539,8 +4740,7 @@ public class JSContext {
 				if (proto != null && !(proto instanceof JSObject)) {
 					throw makeTypeError("Object prototype may only be an Object or null");
 				}
-				jsObj.setPrototype(proto == null ? null : (JSObject) proto);
-				return Boolean.TRUE;
+				return jsObj.setPrototypeOfChecked(proto == null ? null : (JSObject) proto) ? Boolean.TRUE : Boolean.FALSE;
 			}));
 
 			return reflect;

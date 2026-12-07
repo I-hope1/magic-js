@@ -315,6 +315,13 @@ public class JSObject {
 		return this.shape.isFrozenShape();
 	}
 
+	/** OrdinarySetPrototypeOf：返回 false 表示不可扩展且原型不同（供 Reflect/Object.setPrototypeOf 使用）。 */
+	public boolean setPrototypeOfChecked(JSObject prototype) {
+		if (!isExtensible() && getPrototype() != prototype) return false;
+		setPrototype(prototype);
+		return true;
+	}
+
 	public void setPrototype(JSObject prototype) {
 		// ECMAScript §9.1.2.1 OrdinarySetPrototypeOf: same prototype is always a no-op
 		if (prototype == this.prototype) {
