@@ -1674,7 +1674,7 @@ public class JSCompiler {
 			action.accept(ternary.thenExpr);
 			action.accept(ternary.elseExpr);
 		} else if (node instanceof Node.ArrayLiteralExpr arr) {
-			for (Node el : arr.elements) action.accept(el);
+			for (Node el : arr.elements) if (el != null) action.accept(el);
 		} else if (node instanceof Node.SpreadExpr se) {
 			action.accept(se.expr);
 		} else if (node instanceof Node.ObjectLiteralExpr obj) {
@@ -5138,6 +5138,13 @@ public class JSCompiler {
 			return;
 		}
 
+		// 空位（elision）在 AST 中以 null 占位；编译期直接物化为 JSArray.HOLE 哨兵，
+		// 与显式 undefined 元素严格区分（[undefined] 有 0 号属性，[,] 没有）。
+		boolean hasHole = false;
+		for (Node elem : arrLit.elements) {
+			if (elem == null) { hasHole = true; break; }
+		}
+
 		if (hasSpreadArg(arrLit.elements)) {
 			mv.visitVarInsn(Opcodes.ALOAD, 1); // cx
 			pushInt(mv, size);
@@ -5145,7 +5152,7 @@ public class JSCompiler {
 			for (int i = 0; i < size; i++) {
 				mv.visitInsn(Opcodes.DUP);
 				pushInt(mv, i);
-				compileNode(arrLit.elements.get(i), ctx, true);
+				compileArrayElementOrHole(arrLit.elements.get(i), ctx);
 				mv.visitInsn(Opcodes.AASTORE);
 			}
 			mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "buildSpreadArray", "(L" + IN_JSContext + ";[Ljava/lang/Object;)L" + IN_JSArray + ";", false);
@@ -5153,12 +5160,14 @@ public class JSCompiler {
 			return;
 		}
 
-		boolean allNumeric = true;
-		for (Node elem : arrLit.elements) {
-			VarType vt = inferVarType(elem, ctx);
-			if (!isNumeric(vt) && !isNumericExpr(elem)) {
-				allNumeric = false;
-				break;
+		boolean allNumeric = !hasHole;
+		if (allNumeric) {
+			for (Node elem : arrLit.elements) {
+				VarType vt = inferVarType(elem, ctx);
+				if (!isNumeric(vt) && !isNumericExpr(elem)) {
+					allNumeric = false;
+					break;
+				}
 			}
 		}
 
@@ -5181,11 +5190,20 @@ public class JSCompiler {
 		for (int i = 0; i < size; i++) {
 			mv.visitInsn(Opcodes.DUP);
 			pushInt(mv, i);
-			compileNode(arrLit.elements.get(i), ctx, true);
+			compileArrayElementOrHole(arrLit.elements.get(i), ctx);
 			mv.visitInsn(Opcodes.AASTORE);
 		}
 		mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSArray, "fromElements", "([Ljava/lang/Object;)L" + IN_JSArray + ";", false);
 		if (!needResult) mv.visitInsn(Opcodes.POP);
+	}
+
+	/** 数组字面量元素：null 表示 elision 空位，压入 HOLE 哨兵；其余正常编译。 */
+	private static void compileArrayElementOrHole(Node elem, CompileContext ctx) {
+		if (elem == null) {
+			ctx.mv.visitFieldInsn(Opcodes.GETSTATIC, IN_JSArray, "HOLE", "Ljava/lang/Object;");
+		} else {
+			compileNode(elem, ctx, true);
+		}
 	}
 
 	private static void compileRegExp(Node.RegExpLiteral regLit, CompileContext ctx, boolean needResult) {

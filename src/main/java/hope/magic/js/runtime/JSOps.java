@@ -1093,6 +1093,9 @@ public class JSOps {
 				while (it.hasNext()) {
 					out.push(it.next());
 				}
+			} else if (item == JSArray.HOLE) {
+				// 数组字面量中的 elision 空位：只推进 length，不创建元素（保持 [[HasProperty]] === false）
+				out.setLength(out.length() + 1);
 			} else {
 				out.push(item);
 			}

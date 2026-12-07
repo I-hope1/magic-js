@@ -1216,20 +1216,22 @@ public class JSParser {
 			return olExpr;
 		}
 
-		// 数组字面量 [ 1, 2, 3 ]
+		// 数组字面量 [ 1, 2, 3 ]；空位（elision，例如 [,,] / [1,,3]）以 null 元素占位
 		if (match(TokenType.LBRACKET)) {
 			Token lbracket = previous();
 			List<Node> elements = new ArrayList<>();
-			if (!check(TokenType.RBRACKET)) {
-				do {
-					if (check(TokenType.RBRACKET)) break;
-					if (match(TokenType.ELLIPSIS)) {
-						Token el = previous();
-						elements.add(new Node.SpreadExpr(parseAssignment(), el.line, el.column));
-					} else {
-						elements.add(parseAssignment());
-					}
-				} while (match(TokenType.COMMA));
+			while (!check(TokenType.RBRACKET) && !isAtEnd()) {
+				if (match(TokenType.COMMA)) {
+					elements.add(null);
+					continue;
+				}
+				if (match(TokenType.ELLIPSIS)) {
+					Token el = previous();
+					elements.add(new Node.SpreadExpr(parseAssignment(), el.line, el.column));
+				} else {
+					elements.add(parseAssignment());
+				}
+				if (!match(TokenType.COMMA)) break;
 			}
 			consume(TokenType.RBRACKET, "Expected ']' after array literal");
 			return new Node.ArrayLiteralExpr(elements, lbracket.line, lbracket.column);
