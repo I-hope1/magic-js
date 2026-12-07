@@ -1,43 +1,43 @@
 {
   "date": "2026-12-07",
   "mode": "FULL",
-  "magic_js_commit": "4de1feb031eba6a1f0797c0ef7fcc9435b176ec7",
+  "magic_js_commit": "751c1bfab6a2afc1a946b1052547357cf46a57ed",
   "test262_commit": "b0f0d0972a66d8d35665c16edba725889faef15b",
   "max_per_subdir": 0,
   "chunk_size": 500,
   "timeout_ms": 2000,
   "order": "normal",
   "seed": 42,
-  "magic_metaspace_peak_mb": 89.9,
+  "magic_metaspace_peak_mb": 90.0,
   "magic": {
     "engine": "magic",
     "total_cases": 103180,
-    "passed": 34590,
-    "target_scope_passed": 32566,
+    "passed": 35472,
+    "target_scope_passed": 33410,
     "static_intentionally_unsupported_total": 26546,
-    "intentionally_unsupported_failed": 24490,
+    "intentionally_unsupported_failed": 24452,
     "not_yet_implemented": 15974,
-    "real_defect": 27969,
-    "timeout_or_crash": 157,
-    "timeout_count": 132,
+    "real_defect": 27129,
+    "timeout_or_crash": 153,
+    "timeout_count": 128,
     "neg_passed": 6218,
     "neg_failed": 2581,
     "neg_in_scope_passed": 4260,
     "neg_in_scope_failed": 1955,
-    "overall_pass_rate_pct": 33.52,
+    "overall_pass_rate_pct": 34.38,
     "target_scope_cases": 76634,
-    "target_scope_pass_rate_pct": 42.5,
+    "target_scope_pass_rate_pct": 43.6,
     "by_top_dir": {
       "annexB": {
         "INTENTIONALLY_UNSUPPORTED": 58,
-        "REAL_DEFECT": 941,
-        "PASS": 374,
+        "PASS": 470,
+        "REAL_DEFECT": 845,
         "NOT_YET_IMPLEMENTED": 4
       },
       "built-ins": {
-        "INTENTIONALLY_UNSUPPORTED": 14493,
-        "REAL_DEFECT": 8136,
-        "PASS": 18705,
+        "INTENTIONALLY_UNSUPPORTED": 14487,
+        "REAL_DEFECT": 7388,
+        "PASS": 19459,
         "NOT_YET_IMPLEMENTED": 6101,
         "TIMEOUT_OR_CRASH": 50
       },
@@ -46,23 +46,23 @@
         "PASS": 82
       },
       "language": {
-        "REAL_DEFECT": 18892,
+        "REAL_DEFECT": 18896,
         "PASS": 14720,
         "NOT_YET_IMPLEMENTED": 9869,
-        "TIMEOUT_OR_CRASH": 100,
+        "TIMEOUT_OR_CRASH": 96,
         "INTENTIONALLY_UNSUPPORTED": 1128
       },
       "staging": {
-        "INTENTIONALLY_UNSUPPORTED": 2075,
-        "PASS": 709,
+        "INTENTIONALLY_UNSUPPORTED": 2043,
+        "PASS": 741,
         "TIMEOUT_OR_CRASH": 7
       }
     },
     "by_subdir": {
       "annexB/built-ins": {
         "INTENTIONALLY_UNSUPPORTED": 22,
-        "REAL_DEFECT": 374,
-        "PASS": 82,
+        "PASS": 178,
+        "REAL_DEFECT": 278,
         "NOT_YET_IMPLEMENTED": 4
       },
       "annexB/language": {
@@ -79,8 +79,8 @@
         "INTENTIONALLY_UNSUPPORTED": 2
       },
       "built-ins/Array": {
-        "PASS": 4852,
-        "REAL_DEFECT": 1075,
+        "PASS": 4864,
+        "REAL_DEFECT": 1063,
         "NOT_YET_IMPLEMENTED": 10,
         "INTENTIONALLY_UNSUPPORTED": 166,
         "TIMEOUT_OR_CRASH": 18
@@ -146,10 +146,10 @@
         "PASS": 2
       },
       "built-ins/Error": {
-        "REAL_DEFECT": 114,
-        "PASS": 60,
+        "REAL_DEFECT": 102,
+        "PASS": 76,
         "NOT_YET_IMPLEMENTED": 2,
-        "INTENTIONALLY_UNSUPPORTED": 10
+        "INTENTIONALLY_UNSUPPORTED": 6
       },
       "built-ins/FinalizationRegistry": {
         "INTENTIONALLY_UNSUPPORTED": 94
@@ -190,8 +190,8 @@
         "REAL_DEFECT": 22
       },
       "built-ins/Math": {
-        "REAL_DEFECT": 304,
-        "PASS": 340,
+        "REAL_DEFECT": 116,
+        "PASS": 528,
         "INTENTIONALLY_UNSUPPORTED": 10
       },
       "built-ins/NaN": {
@@ -210,8 +210,8 @@
         "INTENTIONALLY_UNSUPPORTED": 2
       },
       "built-ins/Object": {
-        "REAL_DEFECT": 1613,
-        "PASS": 5143,
+        "REAL_DEFECT": 1319,
+        "PASS": 5437,
         "NOT_YET_IMPLEMENTED": 20,
         "INTENTIONALLY_UNSUPPORTED": 26
       },
@@ -223,14 +223,14 @@
         "INTENTIONALLY_UNSUPPORTED": 2
       },
       "built-ins/Proxy": {
-        "INTENTIONALLY_UNSUPPORTED": 53,
-        "REAL_DEFECT": 409,
-        "PASS": 144,
+        "INTENTIONALLY_UNSUPPORTED": 51,
+        "REAL_DEFECT": 331,
+        "PASS": 224,
         "NOT_YET_IMPLEMENTED": 1
       },
       "built-ins/Reflect": {
-        "REAL_DEFECT": 234,
-        "PASS": 72
+        "REAL_DEFECT": 70,
+        "PASS": 236
       },
       "built-ins/RegExp": {
         "PASS": 2068,
@@ -551,8 +551,8 @@
       },
       "language/identifiers": {
         "PASS": 168,
-        "REAL_DEFECT": 357,
-        "TIMEOUT_OR_CRASH": 10
+        "REAL_DEFECT": 361,
+        "TIMEOUT_OR_CRASH": 6
       },
       "language/import": {
         "NOT_YET_IMPLEMENTED": 4,
@@ -648,8 +648,8 @@
         "INTENTIONALLY_UNSUPPORTED": 6
       },
       "staging/sm": {
-        "INTENTIONALLY_UNSUPPORTED": 1940,
-        "PASS": 684,
+        "INTENTIONALLY_UNSUPPORTED": 1908,
+        "PASS": 716,
         "TIMEOUT_OR_CRASH": 7
       },
       "staging/source-phase-imports": {
@@ -662,37 +662,37 @@
     "by_es_version": {
       "AnnexB": {
         "INTENTIONALLY_UNSUPPORTED": 58,
-        "REAL_DEFECT": 941,
-        "PASS": 374,
+        "PASS": 470,
+        "REAL_DEFECT": 845,
         "NOT_YET_IMPLEMENTED": 4
       },
       "ES2016+": {
-        "PASS": 7675,
-        "REAL_DEFECT": 3265,
-        "TIMEOUT_OR_CRASH": 30,
+        "PASS": 7741,
+        "REAL_DEFECT": 3203,
+        "TIMEOUT_OR_CRASH": 26,
         "NOT_YET_IMPLEMENTED": 1119
       },
       "ES2016-2020": {
-        "PASS": 2744,
-        "REAL_DEFECT": 1858,
+        "PASS": 2778,
+        "REAL_DEFECT": 1824,
         "NOT_YET_IMPLEMENTED": 8505,
         "TIMEOUT_OR_CRASH": 6
       },
       "ES2021+": {
-        "INTENTIONALLY_UNSUPPORTED": 15611,
-        "REAL_DEFECT": 7999,
-        "PASS": 4038,
+        "INTENTIONALLY_UNSUPPORTED": 15605,
+        "REAL_DEFECT": 7805,
+        "PASS": 4238,
         "NOT_YET_IMPLEMENTED": 3734,
         "TIMEOUT_OR_CRASH": 36
       },
       "ES5": {
-        "PASS": 12006,
-        "REAL_DEFECT": 3205,
+        "PASS": 12016,
+        "REAL_DEFECT": 3195,
         "TIMEOUT_OR_CRASH": 10
       },
       "ES6": {
-        "REAL_DEFECT": 10701,
-        "PASS": 6962,
+        "REAL_DEFECT": 10257,
+        "PASS": 7406,
         "TIMEOUT_OR_CRASH": 68,
         "NOT_YET_IMPLEMENTED": 2612,
         "INTENTIONALLY_UNSUPPORTED": 10
@@ -702,16 +702,10 @@
         "PASS": 82
       },
       "Staging": {
-        "INTENTIONALLY_UNSUPPORTED": 2075,
-        "PASS": 709,
+        "INTENTIONALLY_UNSUPPORTED": 2043,
+        "PASS": 741,
         "TIMEOUT_OR_CRASH": 7
       }
     }
-  },
-  "notes": [
-    "Phase 4e full run (commit 4de1feb): PASS 34074 -> 34590 (+516 vs Phase 4d baseline), 0 hard regressions, 0 timeout flips; ES2016-2020 2308 -> 2744 due to Unicode property escapes.",
-    "ES5 12006/15221 = 78.9%; target scope 32566/76634 = 42.5%; peak metaspace 89.9 MB.",
-    "Remaining property-escape failures: Script_Extensions exact-set mismatches (approximated by Script; Java Pattern has no scx) and Unicode-17-vs-JDK21(15.1) data differences, plus ES2024 v-flag string properties.",
-    "staging/sm/Math/exp-exact.js strict/non-strict still fail in this JDK21 environment (reproduced at Phase 3b baseline 664b68b); environment delta, not a code regression."
-  ]
+  }
 }

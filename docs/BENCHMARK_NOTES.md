@@ -159,3 +159,18 @@ Warm-JVM breakdown (`n=20`, median total `82.52 ms`):
 - **Array.prototype.toLocaleString**: element-wise `toLocaleString` with `,` separator and `null`/`undefined` empty.
 - **Math**: added `expm1`, `log1p`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `sumPrecise` (BigDecimal exact accumulation for finite inputs, NaN/±Infinity rules); `JSMathFunction` now carries own non-writable/non-enumerable `name`/`length` (previously every `Math.x` failed descriptor checks).
 - Measured on the isolated 2,450-case subset (`Object/hasOwn|assign|entries|values|fromEntries|prototype/__lookup*`, `Reflect/**`, `Date/prototype`, `annexB/Date/setYear`, `RegExp/prototype/compile`, `Array/prototype/toLocaleString`, `Math/**`, `Error/isError`) with the dev jar: **1,220 -> 1,892 PASS (+672), 0 lost**.
+
+#### Phase 4f full-run result (re-run after the legacy-`RegExp` + Proxy-`setPrototypeOf` fix)
+- Full Test262 (103,180 expanded cases, test262 `b0f0d09`): **PASS=35,472** (34.38% overall, **43.6% target-scope 33,410/76,634**), REAL_DEFECT 27,129, ES5 78.9%, ES6 36.4%, peak metaspace 90.0 MB.
+- Regression gate vs the Phase 4e archive (34,590): **+882 gained, 0 hard regressions, 0 timeout flips, 0 accidental flips**.
+- Phase 4f content and its isolated-slice measurement are described in the next section; the first 4f run had 16 hard regressions caused by `Reflect.get`/`Reflect.setPrototypeOf` accidentally satisfying `assert.throws(TypeError)` tests, which the legacy accessors + Proxy `[[SetPrototypeOf]]` implementation now fix properly.
+
+#### Phase 4f performance guardrails (same-session back-to-back A/B, 4e jar vs 4f jar)
+| benchmark | 4e | 4f | delta |
+|---|---|---|---|
+| `st01_proto_churn_steady_magic` (avgt) | 49.069 ± 4.025 ms/op | 49.977 ± 6.130 ms/op | +1.9% (overlapping CI) |
+| `ss01_r10_deltablue_cold_magic` (ss) | 164.223 ± 20.029 ms | 164.345 ± 29.058 ms | +0.1% (overlapping CI) |
+| `ss02_r05_poly_cold_magic` (ss) | 10.966 ± 2.764 ms | 11.359 ± 3.076 ms | +3.6% (overlapping CI) |
+| `ss03_proto_churn_cold_magic` (ss) | 137.313 ± 17.770 ms | 134.382 ± 10.008 ms | -2.1% (overlapping CI) |
+
+- Same methodology as Phase 4d: `java -cp <jar cp> org.openjdk.jmh.Main 'hope.magic.example.GuardrailBaselineJmhBench.*magic' -f 3 -wi 2 -i 3 -w 200ms -r 200ms`, both runs executed back-to-back in one session. All deltas overlap their 99.9% CIs; no statistically meaningful regression. The Graal/JavaInterop guardrails remain unrunnable in this sandbox (polyglot cache outside the writable area).
