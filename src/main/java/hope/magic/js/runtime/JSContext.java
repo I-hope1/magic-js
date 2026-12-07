@@ -1832,11 +1832,13 @@ public class JSContext {
 				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
 				if (target instanceof JSBridgedObject bridged) {
 					JSObject jsObj = bridged.getJSObject();
-					if (jsObj != null) jsObj.preventExtensions();
+					if (jsObj != null && !jsObj.preventExtensionsChecked()) {
+						throw makeTypeError("Cannot prevent extensions");
+					}
 					return target;
 				}
 				if (target instanceof JSObject jsObj) {
-					jsObj.preventExtensions();
+					if (!jsObj.preventExtensionsChecked()) throw makeTypeError("Cannot prevent extensions");
 				}
 				return target;
 			}));
@@ -2095,7 +2097,44 @@ public class JSContext {
 				throw makeTypeError("Object.defineProperty called on non-object");
 			}
 			if (jsObj instanceof JSProxy proxy) {
-				if (!proxy.definePropertyTrap(propKey, descObj)) {
+				// ToPropertyDescriptor（ES 7.3.4 读取顺序）+ FromPropertyDescriptor（只含当前已存在字段）
+				if (descObj == null || descObj == JSUndefined.INSTANCE || !(descObj instanceof JSObject desc)) {
+					throw makeTypeError("Property description must be an object: " + descObj);
+				}
+				JSObject fromDesc = new JSObject();
+				boolean hasEnumerable   = desc.has("enumerable");
+				boolean descEnumerable  = hasEnumerable && JSOps.toBoolean(desc.get("enumerable"));
+				boolean hasConfigurable = desc.has("configurable");
+				boolean descConfigurable = hasConfigurable && JSOps.toBoolean(desc.get("configurable"));
+				boolean hasValue        = desc.has("value");
+				Object  descValue       = hasValue ? desc.get("value") : JSUndefined.INSTANCE;
+				boolean hasWritable     = desc.has("writable");
+				boolean descWritable    = hasWritable && JSOps.toBoolean(desc.get("writable"));
+				boolean hasGet          = desc.has("get");
+				Object  getVal          = hasGet ? desc.get("get") : JSUndefined.INSTANCE;
+				boolean hasSet          = desc.has("set");
+				Object  setVal          = hasSet ? desc.get("set") : JSUndefined.INSTANCE;
+				if (hasGet && getVal != JSUndefined.INSTANCE && !(getVal instanceof JSFunction)) {
+					throw makeTypeError("Getter must be a function: " + getVal);
+				}
+				if (hasSet && setVal != JSUndefined.INSTANCE && !(setVal instanceof JSFunction)) {
+					throw makeTypeError("Setter must be a function: " + setVal);
+				}
+				boolean isAccessorDesc = hasGet || hasSet;
+				boolean isDataDesc     = hasValue || hasWritable;
+				if (isAccessorDesc && isDataDesc) {
+					throw makeTypeError("Invalid property descriptor. Cannot both specify accessors and a value or writable attribute");
+				}
+				if (isAccessorDesc) {
+					if (hasGet) fromDesc.put("get", getVal);
+					if (hasSet) fromDesc.put("set", setVal);
+				} else {
+					if (hasValue) fromDesc.put("value", descValue);
+					if (hasWritable) fromDesc.put("writable", descWritable);
+				}
+				if (hasEnumerable) fromDesc.put("enumerable", descEnumerable);
+				if (hasConfigurable) fromDesc.put("configurable", descConfigurable);
+				if (!proxy.definePropertyTrap(propKey, fromDesc)) {
 					throw makeTypeError("Proxy defineProperty trap returned false");
 				}
 				return jsObj;
@@ -4636,23 +4675,7 @@ public class JSContext {
 			if (trap == null) {
 				JSObject targetObj = targetObject();
 				if (targetObj == null) return false;
-				if (receiver instanceof JSObject rec && receiver != targetObj) {
-					boolean targetHasOwn = targetObj.hasOwnProperty(key);
-					JSObject targetProto  = targetObj.internalGetPrototype();
-					boolean protoHasKey   = targetProto != null && targetProto.has(key);
-					if (!targetHasOwn && !protoHasKey) {
-						// 规范：Receiver 上 CreateDataProperty（触发 Receiver 的 [[DefineOwnProperty]]，可能是另一个 Proxy trap）
-						JSObject desc = new JSObject();
-						desc.put("value", value);
-						desc.put("writable", Boolean.TRUE);
-						desc.put("enumerable", Boolean.TRUE);
-						desc.put("configurable", Boolean.TRUE);
-						if (rec instanceof JSProxy recProxy) return recProxy.definePropertyTrap(key, desc);
-						LazyObject.definePropertyCore(null, rec, key, desc);
-						return true;
-					}
-				}
-				return targetObj.setChecked(key, value, receiver);
+				return ordinarySetWithReceiver(targetObj, key, value, receiver);
 			}
 			boolean result = JSOps.toBoolean(callTrap(trap, handlerObject(), new Object[]{ target, key, value, receiver }));
 			if (!result) return false;
@@ -4671,10 +4694,77 @@ public class JSContext {
 			return true;
 		}
 
+		/** OrdinarySet(O, P, V, Receiver)（10.1.9.2）：原型链访问器 setter 用 Receiver 作为 this。 */
+		boolean ordinarySetWithReceiver(JSObject obj, String key, Object value, Object receiver) {
+			JSObject own = targetOwnDescriptor(obj, key);
+			if (own == null) {
+				JSObject parent = obj.internalGetPrototype();
+				if (parent == null) {
+					// 默认 writable data descriptor
+					own = new JSObject();
+					own.put("writable", Boolean.TRUE);
+				} else if (parent instanceof JSProxy parentProxy) {
+					return parentProxy.setChecked(key, value, receiver);
+				} else {
+					return ordinarySetWithReceiver(parent, key, value, receiver);
+				}
+			}
+			if (isAccessorDescriptor(own)) {
+				Object setter = descValue(own, "set");
+				if (setter == JSUndefined.INSTANCE || setter == null) return false;
+				if (!(setter instanceof JSFunction setterFn)) return false;
+				try {
+					setterFn.call(JSContext.current(), receiver, new Object[]{ value });
+				} catch (RuntimeException | Error e) {
+					throw e;
+				} catch (Throwable t) {
+					throw new RuntimeException(t);
+				}
+				return true;
+			}
+			if (!descField(own, "writable")) return false;
+			if (!(receiver instanceof JSObject rec)) return false;
+			JSObject existing = targetOwnDescriptor(rec, key);
+			if (existing == null) {
+				JSObject desc = new JSObject();
+				desc.put("value", value);
+				desc.put("writable", Boolean.TRUE);
+				desc.put("enumerable", Boolean.TRUE);
+				desc.put("configurable", Boolean.TRUE);
+				if (rec instanceof JSProxy recProxy) return recProxy.definePropertyTrap(key, desc);
+				LazyObject.definePropertyCore(null, rec, key, desc);
+				return true;
+			}
+			if (isAccessorDescriptor(existing) || !descField(existing, "writable")) return false;
+			JSObject desc = new JSObject();
+			desc.put("value", value);
+			if (rec instanceof JSProxy recProxy) return recProxy.definePropertyTrap(key, desc);
+			LazyObject.definePropertyCore(null, rec, key, desc);
+			return true;
+		}
+
 		@Override public void put(int propId, Object value) {
 			String name = SymbolTable.name(propId);
 			if (name == null) { super.put(propId, value); return; }
 			setChecked(name, value, this);
+		}
+
+		@Override public void putStrict(String key, Object value) {
+			if (!setChecked(key, value, this)) {
+				throw makeTypeError("Cannot assign to read only property '" + key + "' of proxy");
+			}
+		}
+
+		@Override public void putStrict(int propId, Object value) {
+			String name = SymbolTable.name(propId);
+			if (name == null) { super.putStrict(propId, value); return; }
+			putStrict(name, value);
+		}
+
+		@Override public void putDoubleStrict(int propId, double value) {
+			String name = SymbolTable.name(propId);
+			if (name == null) { super.putDoubleStrict(propId, value); return; }
+			putStrict(name, value);
 		}
 
 		@Override
@@ -4903,12 +4993,10 @@ public class JSContext {
 			if (descObj == null || descObj == JSUndefined.INSTANCE || !(descObj instanceof JSObject desc)) {
 				throw makeTypeError("Property description must be an object: " + descObj);
 			}
-			// ToPropertyDescriptor 校验 + FromPropertyDescriptor（当前 realm 重建完整描述符）
 			boolean hasGet = desc.has("get");
 			boolean hasSet = desc.has("set");
 			boolean hasValue = desc.has("value");
 			boolean hasWritable = desc.has("writable");
-			boolean hasEnumerable = desc.has("enumerable");
 			boolean hasConfigurable = desc.has("configurable");
 			boolean accessor = hasGet || hasSet;
 			if (accessor && (hasValue || hasWritable)) {
@@ -4917,30 +5005,15 @@ public class JSContext {
 			boolean descConfigurable = hasConfigurable && JSOps.toBoolean(desc.get("configurable"));
 			boolean descWritable = hasWritable && JSOps.toBoolean(desc.get("writable"));
 			boolean settingConfigFalse = hasConfigurable && !descConfigurable;
-			Object getter = JSUndefined.INSTANCE;
-			Object setter = JSUndefined.INSTANCE;
-			if (hasGet) {
-				getter = desc.get("get");
-				if (getter != JSUndefined.INSTANCE && !(getter instanceof JSFunction)) {
-					throw makeTypeError("Getter must be a function: " + getter);
-				}
+			Object getter = hasGet ? desc.get("get") : JSUndefined.INSTANCE;
+			Object setter = hasSet ? desc.get("set") : JSUndefined.INSTANCE;
+			if (getter != JSUndefined.INSTANCE && !(getter instanceof JSFunction)) {
+				throw makeTypeError("Getter must be a function: " + getter);
 			}
-			if (hasSet) {
-				setter = desc.get("set");
-				if (setter != JSUndefined.INSTANCE && !(setter instanceof JSFunction)) {
-					throw makeTypeError("Setter must be a function: " + setter);
-				}
+			if (setter != JSUndefined.INSTANCE && !(setter instanceof JSFunction)) {
+				throw makeTypeError("Setter must be a function: " + setter);
 			}
-			JSObject fromDesc = new JSObject();
-			if (accessor) {
-				fromDesc.put("get", getter);
-				fromDesc.put("set", setter);
-			} else {
-				fromDesc.put("value", hasValue ? desc.get("value") : JSUndefined.INSTANCE);
-				fromDesc.put("writable", descWritable);
-			}
-			fromDesc.put("enumerable", hasEnumerable && JSOps.toBoolean(desc.get("enumerable")));
-			fromDesc.put("configurable", descConfigurable);
+			JSObject fromDesc = desc;
 
 			JSFunction trap = trapMethod("defineProperty");
 			JSObject targetObj = targetObject();
@@ -5008,7 +5081,7 @@ public class JSContext {
 		public void seal() {
 			if (revoked) throw makeTypeError("Cannot perform 'seal' on a revoked proxy");
 			JSArray keys = ownKeysTrapArray();
-			preventExtensions();
+			if (!preventExtensionsChecked()) throw makeTypeError("Proxy preventExtensions trap returned false");
 			for (Object key : keys.toArray()) {
 				JSObject desc = new JSObject();
 				desc.put("configurable", Boolean.FALSE);
@@ -5020,7 +5093,7 @@ public class JSContext {
 		public void freeze() {
 			if (revoked) throw makeTypeError("Cannot perform 'freeze' on a revoked proxy");
 			JSArray keys = ownKeysTrapArray();
-			preventExtensions();
+			if (!preventExtensionsChecked()) throw makeTypeError("Proxy preventExtensions trap returned false");
 			for (Object key : keys.toArray()) {
 				JSObject desc = new JSObject();
 				desc.put("configurable", Boolean.FALSE);
@@ -5328,7 +5401,7 @@ public class JSContext {
 				Object key = args.length > 1 ? args[1] : JSUndefined.INSTANCE;
 				Object value = args.length > 2 ? args[2] : JSUndefined.INSTANCE;
 				String name = key instanceof JSSymbol sym ? sym.getKey() : JSOps.toPropertyKey(key);
-				Object receiver = args.length > 2 ? args[2] : jsObj;
+				Object receiver = args.length > 3 ? args[3] : jsObj;
 				if (jsObj instanceof JSProxy proxy) {
 					return proxy.setChecked(name, value, receiver) ? Boolean.TRUE : Boolean.FALSE;
 				}

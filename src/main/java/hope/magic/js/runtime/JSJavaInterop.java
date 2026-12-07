@@ -509,6 +509,9 @@ public class JSJavaInterop {
 			if (proto instanceof JSObject protoObj) {
 				return protoObj;
 			}
+			if (constructor instanceof JSContext.JSProxy && proto != JSUndefined.INSTANCE) {
+				throw JSContext.makeTypeError("Cannot create object: newTarget prototype is not an object");
+			}
 			JSContext realm = ctorObj.realm;
 			if (realm == null) realm = cx;
 			if (realm != null) {
