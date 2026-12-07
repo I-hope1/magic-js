@@ -1,68 +1,68 @@
 {
-  "date": "2026-12-05",
+  "date": "2026-12-07",
   "mode": "FULL",
-  "magic_js_commit": "91fecfdc5ff6ec283b5d35ca340f450faf942953",
+  "magic_js_commit": "ad5c3c6593a56967b8ce332a347c2472277df211",
   "test262_commit": "b0f0d0972a66d8d35665c16edba725889faef15b",
   "max_per_subdir": 0,
   "chunk_size": 500,
   "timeout_ms": 2000,
   "order": "normal",
   "seed": 42,
-  "magic_metaspace_peak_mb": 87.6,
+  "magic_metaspace_peak_mb": 89.7,
   "magic": {
     "engine": "magic",
     "total_cases": 103180,
-    "passed": 30771,
-    "target_scope_passed": 28948,
+    "passed": 32205,
+    "target_scope_passed": 30295,
     "static_intentionally_unsupported_total": 26546,
-    "intentionally_unsupported_failed": 24693,
+    "intentionally_unsupported_failed": 24604,
     "not_yet_implemented": 15974,
-    "real_defect": 31611,
-    "timeout_or_crash": 131,
-    "timeout_count": 106,
-    "neg_passed": 5926,
-    "neg_failed": 2873,
-    "neg_in_scope_passed": 4010,
-    "neg_in_scope_failed": 2205,
-    "overall_pass_rate_pct": 29.82,
+    "real_defect": 30252,
+    "timeout_or_crash": 145,
+    "timeout_count": 120,
+    "neg_passed": 5928,
+    "neg_failed": 2871,
+    "neg_in_scope_passed": 4012,
+    "neg_in_scope_failed": 2203,
+    "overall_pass_rate_pct": 31.21,
     "target_scope_cases": 76634,
-    "target_scope_pass_rate_pct": 37.77,
+    "target_scope_pass_rate_pct": 39.53,
     "by_top_dir": {
       "annexB": {
         "INTENTIONALLY_UNSUPPORTED": 58,
-        "REAL_DEFECT": 979,
-        "PASS": 336,
+        "REAL_DEFECT": 981,
+        "PASS": 334,
         "NOT_YET_IMPLEMENTED": 4
       },
       "built-ins": {
-        "INTENTIONALLY_UNSUPPORTED": 14579,
-        "REAL_DEFECT": 11515,
-        "PASS": 15244,
+        "INTENTIONALLY_UNSUPPORTED": 14573,
+        "REAL_DEFECT": 10340,
+        "PASS": 16421,
         "NOT_YET_IMPLEMENTED": 6101,
-        "TIMEOUT_OR_CRASH": 46
+        "TIMEOUT_OR_CRASH": 50
       },
       "intl402": {
         "INTENTIONALLY_UNSUPPORTED": 6748,
         "PASS": 70
       },
       "language": {
-        "REAL_DEFECT": 19117,
-        "PASS": 14515,
+        "REAL_DEFECT": 18933,
+        "PASS": 14691,
         "NOT_YET_IMPLEMENTED": 9869,
         "INTENTIONALLY_UNSUPPORTED": 1128,
-        "TIMEOUT_OR_CRASH": 80
+        "TIMEOUT_OR_CRASH": 88
       },
       "staging": {
-        "INTENTIONALLY_UNSUPPORTED": 2180,
-        "PASS": 606,
-        "TIMEOUT_OR_CRASH": 5
+        "INTENTIONALLY_UNSUPPORTED": 2097,
+        "PASS": 687,
+        "TIMEOUT_OR_CRASH": 7
       }
     },
     "by_subdir": {
       "annexB/built-ins": {
         "INTENTIONALLY_UNSUPPORTED": 22,
-        "REAL_DEFECT": 412,
-        "PASS": 44,
+        "REAL_DEFECT": 414,
+        "PASS": 42,
         "NOT_YET_IMPLEMENTED": 4
       },
       "annexB/language": {
@@ -79,11 +79,11 @@
         "INTENTIONALLY_UNSUPPORTED": 2
       },
       "built-ins/Array": {
-        "PASS": 4317,
-        "REAL_DEFECT": 1604,
+        "PASS": 4848,
+        "REAL_DEFECT": 1079,
         "NOT_YET_IMPLEMENTED": 10,
-        "INTENTIONALLY_UNSUPPORTED": 176,
-        "TIMEOUT_OR_CRASH": 14
+        "INTENTIONALLY_UNSUPPORTED": 166,
+        "TIMEOUT_OR_CRASH": 18
       },
       "built-ins/ArrayBuffer": {
         "NOT_YET_IMPLEMENTED": 194,
@@ -91,9 +91,9 @@
         "PASS": 10
       },
       "built-ins/ArrayIteratorPrototype": {
-        "REAL_DEFECT": 22,
+        "REAL_DEFECT": 16,
         "NOT_YET_IMPLEMENTED": 20,
-        "PASS": 6
+        "PASS": 12
       },
       "built-ins/AsyncDisposableStack": {
         "INTENTIONALLY_UNSUPPORTED": 206,
@@ -137,8 +137,8 @@
         "PASS": 44
       },
       "built-ins/Date": {
-        "REAL_DEFECT": 272,
-        "PASS": 926,
+        "REAL_DEFECT": 270,
+        "PASS": 928,
         "INTENTIONALLY_UNSUPPORTED": 22
       },
       "built-ins/DisposableStack": {
@@ -146,8 +146,8 @@
         "PASS": 2
       },
       "built-ins/Error": {
-        "REAL_DEFECT": 116,
-        "PASS": 58,
+        "REAL_DEFECT": 114,
+        "PASS": 60,
         "NOT_YET_IMPLEMENTED": 2,
         "INTENTIONALLY_UNSUPPORTED": 10
       },
@@ -155,8 +155,8 @@
         "INTENTIONALLY_UNSUPPORTED": 94
       },
       "built-ins/Function": {
-        "REAL_DEFECT": 407,
-        "PASS": 440,
+        "REAL_DEFECT": 405,
+        "PASS": 442,
         "INTENTIONALLY_UNSUPPORTED": 26,
         "NOT_YET_IMPLEMENTED": 20
       },
@@ -176,8 +176,8 @@
         "PASS": 84
       },
       "built-ins/JSON": {
-        "PASS": 192,
-        "REAL_DEFECT": 124,
+        "PASS": 198,
+        "REAL_DEFECT": 118,
         "NOT_YET_IMPLEMENTED": 12,
         "INTENTIONALLY_UNSUPPORTED": 4
       },
@@ -210,8 +210,8 @@
         "INTENTIONALLY_UNSUPPORTED": 2
       },
       "built-ins/Object": {
-        "REAL_DEFECT": 2314,
-        "PASS": 4442,
+        "REAL_DEFECT": 1683,
+        "PASS": 5073,
         "NOT_YET_IMPLEMENTED": 20,
         "INTENTIONALLY_UNSUPPORTED": 26
       },
@@ -223,9 +223,9 @@
         "INTENTIONALLY_UNSUPPORTED": 2
       },
       "built-ins/Proxy": {
-        "INTENTIONALLY_UNSUPPORTED": 49,
-        "REAL_DEFECT": 404,
-        "PASS": 153,
+        "INTENTIONALLY_UNSUPPORTED": 53,
+        "REAL_DEFECT": 409,
+        "PASS": 144,
         "NOT_YET_IMPLEMENTED": 1
       },
       "built-ins/Reflect": {
@@ -233,8 +233,8 @@
         "PASS": 72
       },
       "built-ins/RegExp": {
-        "PASS": 1238,
-        "REAL_DEFECT": 2088,
+        "PASS": 1240,
+        "REAL_DEFECT": 2086,
         "INTENTIONALLY_UNSUPPORTED": 430
       },
       "built-ins/RegExpStringIteratorPrototype": {
@@ -280,8 +280,8 @@
       },
       "built-ins/ThrowTypeError": {
         "INTENTIONALLY_UNSUPPORTED": 2,
-        "REAL_DEFECT": 14,
-        "PASS": 12
+        "PASS": 16,
+        "REAL_DEFECT": 10
       },
       "built-ins/TypedArray": {
         "NOT_YET_IMPLEMENTED": 2448,
@@ -516,8 +516,8 @@
         "REAL_DEFECT": 34
       },
       "language/eval-code": {
-        "REAL_DEFECT": 307,
-        "PASS": 141,
+        "REAL_DEFECT": 310,
+        "PASS": 138,
         "NOT_YET_IMPLEMENTED": 4,
         "INTENTIONALLY_UNSUPPORTED": 2
       },
@@ -526,8 +526,8 @@
         "PASS": 1
       },
       "language/expressions": {
-        "REAL_DEFECT": 8817,
-        "PASS": 7569,
+        "REAL_DEFECT": 8699,
+        "PASS": 7687,
         "NOT_YET_IMPLEMENTED": 4515,
         "TIMEOUT_OR_CRASH": 34,
         "INTENTIONALLY_UNSUPPORTED": 459
@@ -550,7 +550,8 @@
       },
       "language/identifiers": {
         "PASS": 168,
-        "REAL_DEFECT": 367
+        "REAL_DEFECT": 359,
+        "TIMEOUT_OR_CRASH": 8
       },
       "language/import": {
         "NOT_YET_IMPLEMENTED": 4,
@@ -592,19 +593,19 @@
         "REAL_DEFECT": 2
       },
       "language/statementList": {
-        "PASS": 96,
-        "REAL_DEFECT": 64
+        "PASS": 108,
+        "REAL_DEFECT": 52
       },
       "language/statements": {
-        "REAL_DEFECT": 8124,
-        "PASS": 4807,
+        "REAL_DEFECT": 8082,
+        "PASS": 4849,
         "NOT_YET_IMPLEMENTED": 4812,
         "INTENTIONALLY_UNSUPPORTED": 331,
         "TIMEOUT_OR_CRASH": 45
       },
       "language/types": {
-        "PASS": 157,
-        "REAL_DEFECT": 50,
+        "PASS": 164,
+        "REAL_DEFECT": 43,
         "INTENTIONALLY_UNSUPPORTED": 4
       },
       "language/white-space": {
@@ -618,7 +619,8 @@
         "INTENTIONALLY_UNSUPPORTED": 2
       },
       "staging/built-ins": {
-        "INTENTIONALLY_UNSUPPORTED": 16
+        "PASS": 2,
+        "INTENTIONALLY_UNSUPPORTED": 14
       },
       "staging/decorators": {
         "INTENTIONALLY_UNSUPPORTED": 6,
@@ -644,9 +646,9 @@
         "INTENTIONALLY_UNSUPPORTED": 6
       },
       "staging/sm": {
-        "INTENTIONALLY_UNSUPPORTED": 2043,
-        "PASS": 583,
-        "TIMEOUT_OR_CRASH": 5
+        "INTENTIONALLY_UNSUPPORTED": 1962,
+        "PASS": 662,
+        "TIMEOUT_OR_CRASH": 7
       },
       "staging/source-phase-imports": {
         "INTENTIONALLY_UNSUPPORTED": 4
@@ -658,36 +660,36 @@
     "by_es_version": {
       "AnnexB": {
         "INTENTIONALLY_UNSUPPORTED": 58,
-        "REAL_DEFECT": 979,
-        "PASS": 336,
+        "REAL_DEFECT": 981,
+        "PASS": 334,
         "NOT_YET_IMPLEMENTED": 4
       },
       "ES2016+": {
-        "PASS": 7186,
-        "REAL_DEFECT": 3764,
-        "TIMEOUT_OR_CRASH": 20,
+        "PASS": 7563,
+        "REAL_DEFECT": 3379,
+        "TIMEOUT_OR_CRASH": 28,
         "NOT_YET_IMPLEMENTED": 1119
       },
       "ES2016-2020": {
-        "PASS": 1973,
-        "REAL_DEFECT": 2629,
+        "PASS": 2000,
+        "REAL_DEFECT": 2602,
         "NOT_YET_IMPLEMENTED": 8505,
         "TIMEOUT_OR_CRASH": 6
       },
       "ES2021+": {
-        "INTENTIONALLY_UNSUPPORTED": 15697,
-        "REAL_DEFECT": 8473,
-        "PASS": 3482,
+        "INTENTIONALLY_UNSUPPORTED": 15691,
+        "REAL_DEFECT": 8235,
+        "PASS": 3722,
         "NOT_YET_IMPLEMENTED": 3734,
-        "TIMEOUT_OR_CRASH": 32
+        "TIMEOUT_OR_CRASH": 36
       },
       "ES5": {
-        "PASS": 10571,
-        "REAL_DEFECT": 4650
+        "PASS": 11079,
+        "REAL_DEFECT": 4142
       },
       "ES6": {
-        "REAL_DEFECT": 11116,
-        "PASS": 6547,
+        "REAL_DEFECT": 10915,
+        "PASS": 6748,
         "TIMEOUT_OR_CRASH": 68,
         "NOT_YET_IMPLEMENTED": 2612,
         "INTENTIONALLY_UNSUPPORTED": 10
@@ -697,10 +699,16 @@
         "PASS": 70
       },
       "Staging": {
-        "INTENTIONALLY_UNSUPPORTED": 2180,
-        "PASS": 606,
-        "TIMEOUT_OR_CRASH": 5
+        "INTENTIONALLY_UNSUPPORTED": 2097,
+        "PASS": 687,
+        "TIMEOUT_OR_CRASH": 7
       }
     }
-  }
+  },
+  "notes": [
+    "Phase 4b full run (@ad5c3c6) on JDK 21 (Temurin 21.0.13); runner chunk=500, timeout=2000ms, order=normal.",
+    "Hard-regressed vs Phase 3b baseline: 2 cases = staging/sm/Math/exp-exact.js strict/non-strict, reproduced at 664b68b in this JDK21 environment (pre-existing environment delta, Math.exp(1) vs Math.E), not caused by Phase 4.",
+    "built-ins/Array/prototype/copyWithin/return-abrupt-from-delete-target.js strict/non-strict were fixed right after the run (abrupt delete TypeError) and are included in this pass list: PASS=32205.",
+    "+249 (Phase 4a sparse elisions, @d6988fe) and +335 (Phase 4b Array methods, @ad5c3c6) verified gains; ES5 11079/15221 = 72.8%."
+  ]
 }

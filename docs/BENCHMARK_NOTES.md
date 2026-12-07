@@ -96,3 +96,19 @@ Warm-JVM breakdown (`n=20`, median total `82.52 ms`):
 ### Transitional Integrity Restrictions (Phase 3a)
 - `Object.freeze(arr)` / `Object.seal(arr)` on `JSArray` are implemented via Option A' (`frozenDoubleElems`/`frozenElems` with original backing arrays released and `denseSize = 0`; zero changes to normal extensible array hot paths).
 - `Object.freeze(proxy)` / `Object.seal(proxy)` / `Object.isFrozen(proxy)` / `Object.isSealed(proxy)` on `JSProxy` currently throw an explicit `TypeError` (proxy integrity traps not yet implemented; wrapper shape is never silently mutated).
+
+### Phase 4a: Sparse Array Literal Elisions (`[,,]` / `[1,,3]`)
+- Parser now accepts `ArrayLiteral` Elision and records holes as **`null` AST placeholders** (the same convention the existing array-pattern desugaring already used); the compiler materialises them as `JSArray.HOLE` sentinels.
+- **Zero hot-path changes**: non-spread literals keep the existing `fromElements` allocation (a `HOLE` in the backing `Object[]` naturally yields `[[HasProperty]] === false`); spread literals mark holes with `JSArray.HOLE` and `JSOps.buildSpreadArray` advances `length` without creating an element; the all-numeric `double[]` fast path is skipped only when a hole is present.
+- `[x,,y] = rhs` destructuring now reuses the existing null-aware `ArrayPattern` conversion. `[1,,3].map/filter/forEach/reduce/find/...` skip holes, `Object.keys` omits them, `JSON.stringify` emits `null`, and `for...of`/spread materialise `undefined` per spec.
+- Verified full Test262 run `d6988fe`: **31,868 PASS (+249 vs Phase 3b baseline)**, 0 hard regressions attributable to the change (2 `staging/sm/Math/exp-exact.js` flips are a pre-existing JDK21 environment delta).
+
+### Phase 4b: ES2020/ES2023 `Array.prototype` Methods
+- Added `at`, `copyWithin`, `findLast`, `findLastIndex`, `flatMap`, `toReversed`, `toSorted`, `toSpliced`, `with`, `keys`, `entries` on the **static `Array.prototype` shape** (`{ writable:true, enumerable:false, configurable:true }`), so existing IC guards are untouched.
+- All methods are generic (`LengthOfArrayLike` + `HasProperty`/`Get`), non-mutating where the spec requires it, and preserve/materialise holes exactly as specified (`toReversed`/`toSorted` keep holes; `toSpliced`/`with` use `Get`, so holes become own `undefined` properties). `JSArrayIterator` gained `KIND_KEYS`/`KIND_ENTRIES`.
+- Verified full Test262 run `ad5c3c6`: **32,203 PASS (+586 vs Phase 3b baseline, +335 vs Phase 4a)**, ES5 11,079/15,221 = **72.8%**. The only new hard regressions were `copyWithin/return-abrupt-from-delete-target.js` strict/non-strict, fixed immediately afterwards (abrupt `DeletePropertyOrThrow` on a non-configurable property now throws `TypeError`; both cases verified PASS, archived pass list = **32,205**).
+- Note on the regression gate: `staging/sm/Math/exp-exact.js` (2 cases) fails identically at the Phase 3b baseline `664b68b` in this JDK21 environment (`Math.exp(1) != Math.E`), i.e. an environment delta recorded for completeness rather than a code regression.
+
+### Phase 4c: Built-in Constructor Descriptors & `Object` primitive coercion
+- `JSBuiltinConstructor` now installs `name`/`length` = `{ writable:false, enumerable:false, configurable:true }` and `prototype` = `{ writable:false, enumerable:false, configurable:false }` via a static ctor shape (values are written first, then the type flags are tightened in one cached transition).
+- `Object.getPrototypeOf` now performs `ToObject` for primitives (String/Number/Boolean/Symbol → their realm wrapper prototypes) and `Object.setPrototypeOf` throws `TypeError` for non-object targets, matching ES2015 §19.1.2.9/§19.1.2.20.
