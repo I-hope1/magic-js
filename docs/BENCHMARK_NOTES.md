@@ -183,3 +183,19 @@ Warm-JVM breakdown (`n=20`, median total `82.52 ms`):
 - **Boolean-result plumbing**: `Reflect.set/deleteProperty/defineProperty/preventExtensions` return `[[Set]]`/`[[Delete]]`/`[[DefineOwnProperty]]`/`[[PreventExtensions]]` booleans, while proxy invariant violations throw `TypeError` (not folded into `false`); the assignment fast paths (`setPropFallback`, `setPropDoubleFallback`) and the `delete` operator now route through these hooks instead of writing shapes directly.
 - **`Proxy.revocable`**: the revoke function is a `CreateBuiltinFunction`-shaped builtin (own-property order `length`, `name`; `name === ""`; non-writable/non-enumerable/configurable attributes); revoked proxies throw `TypeError` on every operation.
 - **Measured** on the `built-ins/Proxy/**` slice (622 cases) with the dev jar: **224 -> 530 PASS (+306), 0 lost**. Remaining gaps in that slice are mostly parser (`with` statement) and cross-realm/`isConstructor` engine limitations rather than trap logic.
+
+#### Phase 4g full-run result (re-run after the Proxy-`[[Set]]`/`ToPropertyDescriptor` fix)
+- Full Test262 (103,180 expanded cases, test262 `b0f0d09`): **PASS=35,887** (34.78% overall, **44.04% target-scope 33,746/76,634**), REAL_DEFECT 26,791, ES5 78.9%, ES6 37.9%, peak metaspace 90.1 MB.
+- Regression gate vs the Phase 4f archive (35,472): **+415 gained, 0 hard regressions, 0 timeout flips, 0 accidental flips**.
+- The first 4g run had 16 hard regressions (Object.freeze/seal/preventExtensions `throws-when-false`, `__proto__` set-abrupt, plus four staging SM cases); all were fixed properly inside the batch (spec `[[PreventExtensions]]` boolean plumbing, `OrdinarySet` with Receiver, spec-ordered `ToPropertyDescriptor`/`FromPropertyDescriptor`, `putStrict` routing through `[[Set]]`) and re-verified case-by-case before the re-run.
+
+#### Phase 4g performance guardrails (same-session back-to-back A/B, 4f jar vs 4g jar)
+| benchmark | 4f | 4g | delta |
+|---|---|---|---|
+| `st01_proto_churn_steady_magic` (avgt) | 49.774 ± 4.870 ms/op | 48.951 ± 4.018 ms/op | -1.7% (overlapping CI) |
+| `ss01_r10_deltablue_cold_magic` (ss) | 160.803 ± 22.139 ms | 177.970 ± 41.992 ms | noisy; re-run below |
+| `ss02_r05_poly_cold_magic` (ss) | 11.776 ± 2.150 ms | 10.762 ± 3.088 ms | -8.6% (overlapping CI) |
+| `ss03_proto_churn_cold_magic` (ss) | 151.696 ± 28.316 ms | 129.047 ± 23.797 ms | -14.9% (overlapping CI) |
+
+- The first `ss01_r10` pass showed +10.7% with a very wide CI (±42 ms); a dedicated confirmation A/B (5 forks x 5 iterations) gave **157.001 ± 14.547 ms (4f)** vs **153.994 ± 13.745 ms (4g)** — -1.9%, overlapping CI: no regression.
+- Same methodology as Phase 4d/4f (`java -cp <jar cp> org.openjdk.jmh.Main 'hope.magic.example.GuardrailBaselineJmhBench.*magic' -f 3 -wi 2 -i 3 -w 200ms -r 200ms`, both runs back-to-back in one session). The Graal/JavaInterop guardrails remain unrunnable in this sandbox (polyglot cache outside the writable area).

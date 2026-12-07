@@ -1,32 +1,32 @@
 {
   "date": "2026-12-07",
   "mode": "FULL",
-  "magic_js_commit": "751c1bfab6a2afc1a946b1052547357cf46a57ed",
+  "magic_js_commit": "063e3161ca89bda64a1c4edae699db4252c98204",
   "test262_commit": "b0f0d0972a66d8d35665c16edba725889faef15b",
   "max_per_subdir": 0,
   "chunk_size": 500,
   "timeout_ms": 2000,
   "order": "normal",
   "seed": 42,
-  "magic_metaspace_peak_mb": 90.0,
+  "magic_metaspace_peak_mb": 90.1,
   "magic": {
     "engine": "magic",
     "total_cases": 103180,
-    "passed": 35472,
-    "target_scope_passed": 33410,
+    "passed": 35887,
+    "target_scope_passed": 33746,
     "static_intentionally_unsupported_total": 26546,
-    "intentionally_unsupported_failed": 24452,
+    "intentionally_unsupported_failed": 24371,
     "not_yet_implemented": 15974,
-    "real_defect": 27129,
-    "timeout_or_crash": 153,
-    "timeout_count": 128,
+    "real_defect": 26791,
+    "timeout_or_crash": 157,
+    "timeout_count": 132,
     "neg_passed": 6218,
     "neg_failed": 2581,
     "neg_in_scope_passed": 4260,
     "neg_in_scope_failed": 1955,
-    "overall_pass_rate_pct": 34.38,
+    "overall_pass_rate_pct": 34.78,
     "target_scope_cases": 76634,
-    "target_scope_pass_rate_pct": 43.6,
+    "target_scope_pass_rate_pct": 44.04,
     "by_top_dir": {
       "annexB": {
         "INTENTIONALLY_UNSUPPORTED": 58,
@@ -35,9 +35,9 @@
         "NOT_YET_IMPLEMENTED": 4
       },
       "built-ins": {
-        "INTENTIONALLY_UNSUPPORTED": 14487,
-        "REAL_DEFECT": 7388,
-        "PASS": 19459,
+        "INTENTIONALLY_UNSUPPORTED": 14443,
+        "REAL_DEFECT": 7054,
+        "PASS": 19837,
         "NOT_YET_IMPLEMENTED": 6101,
         "TIMEOUT_OR_CRASH": 50
       },
@@ -46,16 +46,16 @@
         "PASS": 82
       },
       "language": {
-        "REAL_DEFECT": 18896,
-        "PASS": 14720,
+        "REAL_DEFECT": 18892,
+        "PASS": 14722,
         "NOT_YET_IMPLEMENTED": 9869,
-        "TIMEOUT_OR_CRASH": 96,
+        "TIMEOUT_OR_CRASH": 98,
         "INTENTIONALLY_UNSUPPORTED": 1128
       },
       "staging": {
-        "INTENTIONALLY_UNSUPPORTED": 2043,
-        "PASS": 741,
-        "TIMEOUT_OR_CRASH": 7
+        "INTENTIONALLY_UNSUPPORTED": 2006,
+        "PASS": 776,
+        "TIMEOUT_OR_CRASH": 9
       }
     },
     "by_subdir": {
@@ -79,8 +79,8 @@
         "INTENTIONALLY_UNSUPPORTED": 2
       },
       "built-ins/Array": {
-        "PASS": 4864,
-        "REAL_DEFECT": 1063,
+        "PASS": 4868,
+        "REAL_DEFECT": 1059,
         "NOT_YET_IMPLEMENTED": 10,
         "INTENTIONALLY_UNSUPPORTED": 166,
         "TIMEOUT_OR_CRASH": 18
@@ -176,8 +176,8 @@
         "PASS": 84
       },
       "built-ins/JSON": {
-        "PASS": 198,
-        "REAL_DEFECT": 118,
+        "PASS": 206,
+        "REAL_DEFECT": 110,
         "NOT_YET_IMPLEMENTED": 12,
         "INTENTIONALLY_UNSUPPORTED": 4
       },
@@ -210,8 +210,8 @@
         "INTENTIONALLY_UNSUPPORTED": 2
       },
       "built-ins/Object": {
-        "REAL_DEFECT": 1319,
-        "PASS": 5437,
+        "REAL_DEFECT": 1271,
+        "PASS": 5485,
         "NOT_YET_IMPLEMENTED": 20,
         "INTENTIONALLY_UNSUPPORTED": 26
       },
@@ -223,14 +223,14 @@
         "INTENTIONALLY_UNSUPPORTED": 2
       },
       "built-ins/Proxy": {
-        "INTENTIONALLY_UNSUPPORTED": 51,
-        "REAL_DEFECT": 331,
-        "PASS": 224,
+        "PASS": 528,
+        "REAL_DEFECT": 71,
+        "INTENTIONALLY_UNSUPPORTED": 7,
         "NOT_YET_IMPLEMENTED": 1
       },
       "built-ins/Reflect": {
-        "REAL_DEFECT": 70,
-        "PASS": 236
+        "REAL_DEFECT": 56,
+        "PASS": 250
       },
       "built-ins/RegExp": {
         "PASS": 2068,
@@ -527,8 +527,8 @@
         "PASS": 1
       },
       "language/expressions": {
-        "REAL_DEFECT": 8698,
-        "PASS": 7688,
+        "REAL_DEFECT": 8696,
+        "PASS": 7690,
         "NOT_YET_IMPLEMENTED": 4515,
         "TIMEOUT_OR_CRASH": 34,
         "INTENTIONALLY_UNSUPPORTED": 459
@@ -551,8 +551,8 @@
       },
       "language/identifiers": {
         "PASS": 168,
-        "REAL_DEFECT": 361,
-        "TIMEOUT_OR_CRASH": 6
+        "REAL_DEFECT": 359,
+        "TIMEOUT_OR_CRASH": 8
       },
       "language/import": {
         "NOT_YET_IMPLEMENTED": 4,
@@ -648,9 +648,9 @@
         "INTENTIONALLY_UNSUPPORTED": 6
       },
       "staging/sm": {
-        "INTENTIONALLY_UNSUPPORTED": 1908,
-        "PASS": 716,
-        "TIMEOUT_OR_CRASH": 7
+        "INTENTIONALLY_UNSUPPORTED": 1871,
+        "PASS": 751,
+        "TIMEOUT_OR_CRASH": 9
       },
       "staging/source-phase-imports": {
         "INTENTIONALLY_UNSUPPORTED": 4
@@ -667,9 +667,9 @@
         "NOT_YET_IMPLEMENTED": 4
       },
       "ES2016+": {
-        "PASS": 7741,
-        "REAL_DEFECT": 3203,
-        "TIMEOUT_OR_CRASH": 26,
+        "PASS": 7749,
+        "REAL_DEFECT": 3193,
+        "TIMEOUT_OR_CRASH": 28,
         "NOT_YET_IMPLEMENTED": 1119
       },
       "ES2016-2020": {
@@ -679,9 +679,9 @@
         "TIMEOUT_OR_CRASH": 6
       },
       "ES2021+": {
-        "INTENTIONALLY_UNSUPPORTED": 15605,
-        "REAL_DEFECT": 7805,
-        "PASS": 4238,
+        "INTENTIONALLY_UNSUPPORTED": 15561,
+        "REAL_DEFECT": 7789,
+        "PASS": 4298,
         "NOT_YET_IMPLEMENTED": 3734,
         "TIMEOUT_OR_CRASH": 36
       },
@@ -691,8 +691,8 @@
         "TIMEOUT_OR_CRASH": 10
       },
       "ES6": {
-        "REAL_DEFECT": 10257,
-        "PASS": 7406,
+        "REAL_DEFECT": 9945,
+        "PASS": 7718,
         "TIMEOUT_OR_CRASH": 68,
         "NOT_YET_IMPLEMENTED": 2612,
         "INTENTIONALLY_UNSUPPORTED": 10
@@ -702,9 +702,9 @@
         "PASS": 82
       },
       "Staging": {
-        "INTENTIONALLY_UNSUPPORTED": 2043,
-        "PASS": 741,
-        "TIMEOUT_OR_CRASH": 7
+        "INTENTIONALLY_UNSUPPORTED": 2006,
+        "PASS": 776,
+        "TIMEOUT_OR_CRASH": 9
       }
     }
   }
