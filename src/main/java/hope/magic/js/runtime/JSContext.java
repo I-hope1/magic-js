@@ -889,6 +889,16 @@ public class JSContext {
 		return new JSBuiltinMethod(name, length, fn);
 	}
 
+	/** 在 JSObject 上定义内置静态属性：{ writable:true, enumerable:false, configurable:true }。 */
+	public static void defineBuiltinStatic(JSObject obj, String key, Object value) {
+		obj.put(key, value);
+		int off = obj.shape.getOffset(SymbolTable.id(key));
+		if (off < 0) return;
+		byte t = obj.shape.getSlotType(off);
+		byte base = (value instanceof Number) ? JSShape.TYPE_DOUBLE : JSShape.TYPE_OBJECT;
+		obj.shape = obj.shape.updatePropertyType(off, (byte) ((t & ~JSShape.TYPE_MASK) | base | JSShape.FLAG_NOT_ENUMERABLE));
+	}
+
 	public static class BoundFunction extends JSCallableObject {
 		private final JSFunction target;
 		private final Object     boundThis;
@@ -4371,7 +4381,7 @@ public class JSContext {
 		}
 
 		static JSObject createStringConstructor(JSObject proto) {
-			return new JSBuiltinConstructor("String", 1, proto, (cx, thisObj, args) -> {
+			JSObject ctor = new JSBuiltinConstructor("String", 1, proto, (cx, thisObj, args) -> {
 				String s;
 				if (args.length == 0) {
 					s = "";
@@ -4386,6 +4396,67 @@ public class JSContext {
 				}
 				return s;
 			});
+
+			// ES2023 22.1.2.1 String.fromCharCode(...codeUnits)
+			defineBuiltinStatic(ctor, "fromCharCode", makeMethod("fromCharCode", 1, (cx, thisObj, args) -> {
+				if (args.length == 0) return "";
+				StringBuilder sb = new StringBuilder(args.length);
+				for (Object arg : args) {
+					sb.append((char) toUint16(arg));
+				}
+				return sb.toString();
+			}));
+
+			// ES2023 22.1.2.2 String.fromCodePoint(...codePoints)
+			defineBuiltinStatic(ctor, "fromCodePoint", makeMethod("fromCodePoint", 1, (cx, thisObj, args) -> {
+				if (args.length == 0) return "";
+				StringBuilder sb = new StringBuilder(args.length);
+				for (Object arg : args) {
+					double d = (arg == null || arg == JSUndefined.INSTANCE) ? Double.NaN : JSOps.toDouble(arg);
+					if (Double.isNaN(d) || Double.isInfinite(d) || d != Math.floor(d) || d < 0 || d > 0x10FFFF) {
+						throw makeRangeError("Invalid code point " + JSOps.toStr(arg));
+					}
+					sb.appendCodePoint((int) d);
+				}
+				return sb.toString();
+			}));
+
+			// ES2023 22.1.2.4 String.raw(template, ...substitutions)
+			defineBuiltinStatic(ctor, "raw", makeMethod("raw", 1, (cx, thisObj, args) -> {
+				Object template = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				if (template == null || template == JSUndefined.INSTANCE) {
+					throw makeTypeError("Cannot convert undefined or null to object");
+				}
+				Object raw = template instanceof JSObject jsObj ? jsObj.get("raw") : JSUndefined.INSTANCE;
+				if (raw == null || raw == JSUndefined.INSTANCE) {
+					throw makeTypeError("Cannot convert undefined or null to object");
+				}
+				long length;
+				if (raw instanceof JSArray arr) length = arr.length();
+				else if (raw instanceof JSObject ro) length = (long) JSOps.toDouble(ro.get("length"));
+				else length = 0;
+				if (length < 0) length = 0;
+				StringBuilder sb = new StringBuilder();
+				for (long i = 0; i < length; i++) {
+					Object segment = raw instanceof JSArray arr ? arr.getElement(i)
+					 : (raw instanceof JSObject ro ? ro.get(String.valueOf(i)) : JSUndefined.INSTANCE);
+					sb.append(JSOps.toStr(segment));
+					if (i + 1 < length && i + 1 < args.length) {
+						sb.append(JSOps.toStr(args[(int) (i + 1)]));
+					}
+				}
+				return sb.toString();
+			}));
+
+			return ctor;
+		}
+
+		/** ES2023 7.1.7 ToUint16（对有限双精度浮点按截断后取模 2^16）。 */
+		private static int toUint16(Object value) {
+			double d = (value == null || value == JSUndefined.INSTANCE) ? 0.0 : JSOps.toDouble(value);
+			if (Double.isNaN(d) || Double.isInfinite(d) || d == 0.0) return 0;
+			double mod = d % 65536.0;
+			return ((int) mod) & 0xFFFF;
 		}
 	}
 
