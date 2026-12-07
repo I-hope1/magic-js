@@ -72,7 +72,7 @@ public class JSRegExp extends JSObject {
 		this.dotAll = s;
 		this.unicode = u;
 		try {
-			this.compiledPattern = Pattern.compile(this.pattern, javaFlags);
+			this.compiledPattern = Pattern.compile(UnicodePropertyEscapes.translate(this.pattern, u || v), javaFlags);
 		} catch (PatternSyntaxException e) {
 			throw JSContext.makeSyntaxError("Invalid regular expression: " + e.getMessage());
 		}

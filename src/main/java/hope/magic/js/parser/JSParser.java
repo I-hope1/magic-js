@@ -949,7 +949,19 @@ public class JSParser {
 		if (match(TokenType.REGEXP)) {
 			Token token = previous();
 			String[] parts = (String[]) token.value;
-			return new Node.RegExpLiteral(parts[0], parts[1], token.line, token.column);
+			String pattern = parts[0];
+			String flags = parts[1];
+			// ES 22.2.1: Unicode property escape 的合法性属于 parse-time 早期错误，
+			// 必须在解析阶段校验（而不是等到运行时构造 RegExp 才抛错）。
+			if (pattern.indexOf("\\p") >= 0 || pattern.indexOf("\\P") >= 0) {
+				boolean unicode = flags.indexOf('u') >= 0 || flags.indexOf('v') >= 0;
+				try {
+					hope.magic.js.runtime.UnicodePropertyEscapes.translate(pattern, unicode);
+				} catch (java.util.regex.PatternSyntaxException e) {
+					throw syntaxError("Invalid regular expression: " + e.getMessage());
+				}
+			}
+			return new Node.RegExpLiteral(pattern, flags, token.line, token.column);
 		}
 		if (match(TokenType.TRUE)) {
 			return new Node.LiteralExpr(Boolean.TRUE, previous().line, previous().column);
