@@ -942,13 +942,29 @@ public class JSContext {
 	}
 
 	public static class JSBuiltinConstructor extends JSObject implements JSFunction {
+		// ES 内置构造器自身的 name / length / prototype 属性描述符：
+		// name/length = { writable:false, enumerable:false, configurable:true }
+		// prototype   = { writable:false, enumerable:false, configurable:false }
+		private static final List<String> BUILTIN_CTOR_PROPS = List.of("name", "length", "prototype");
+		// 初始 shape 必须可写，构造器内部先写入值，再批量收紧描述符（put() 会静默忽略只读写入）。
+		private static final JSShape BUILTIN_CTOR_SHAPE = JSShape.createStaticPrototypeShape(BUILTIN_CTOR_PROPS);
+		private static final byte BUILTIN_NAME_TYPE =
+		 (byte) (JSShape.TYPE_OBJECT | JSShape.FLAG_NOT_WRITABLE | JSShape.FLAG_NOT_ENUMERABLE);
+		private static final byte BUILTIN_LENGTH_TYPE =
+		 (byte) (JSShape.TYPE_DOUBLE | JSShape.FLAG_NOT_WRITABLE | JSShape.FLAG_NOT_ENUMERABLE);
+		private static final byte BUILTIN_PROTO_TYPE =
+		 (byte) (JSShape.TYPE_OBJECT | JSShape.FLAG_NOT_WRITABLE | JSShape.FLAG_NOT_ENUMERABLE | JSShape.FLAG_NOT_CONFIGURABLE);
+
 		private final JSFunction fn;
 
 		public JSBuiltinConstructor(String name, int length, JSObject prototype, JSFunction fn) {
-			super(currentFunctionPrototype());
+			super(BUILTIN_CTOR_SHAPE, currentFunctionPrototype());
 			put("name", name);
 			put("length", length);
 			put("prototype", prototype);
+			shape = shape.updatePropertyType(shape.getOffset(SymbolTable.id("name")), BUILTIN_NAME_TYPE);
+			shape = shape.updatePropertyType(shape.getOffset(SymbolTable.id("length")), BUILTIN_LENGTH_TYPE);
+			shape = shape.updatePropertyType(shape.getOffset(SymbolTable.id("prototype")), BUILTIN_PROTO_TYPE);
 			if (prototype != null) {
 				prototype.put("constructor", this);
 			}
@@ -1512,9 +1528,16 @@ public class JSContext {
 				if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
 					throw new RuntimeException("TypeError: Cannot convert undefined or null to object");
 				}
-				if (args[0] instanceof JSObject jsObj) {
+				Object target = args[0];
+				if (target instanceof JSObject jsObj) {
 					return jsObj.getPrototype();
 				}
+				// ES2015 19.1.2.9: ToObject(O) 后取 [[Prototype]]，因此原生字符串/数字/布尔/符号
+				// 分别返回对应 realm 的包装原型。
+				if (target instanceof CharSequence) return currentStringPrototype();
+				if (target instanceof Number) return currentNumberPrototype();
+				if (target instanceof Boolean) return currentBooleanPrototype();
+				if (target instanceof JSSymbol) return currentSymbolPrototype();
 				return null;
 			}));
 
@@ -1529,9 +1552,10 @@ public class JSContext {
 				if (p != null && p != JSUndefined.INSTANCE && !(p instanceof JSObject)) {
 					throw makeTypeError("Object prototype may only be an Object or null");
 				}
-				if (args[0] instanceof JSObject jsObj) {
-					jsObj.setPrototype(p == null || p == JSUndefined.INSTANCE ? null : (JSObject) p);
+				if (!(args[0] instanceof JSObject jsObj)) {
+					throw makeTypeError("Object.setPrototypeOf called on non-object");
 				}
+				jsObj.setPrototype(p == null || p == JSUndefined.INSTANCE ? null : (JSObject) p);
 				return args[0];
 			}));
 
@@ -3393,13 +3417,24 @@ public class JSContext {
 			return arr;
 		}
 
-		/** copyWithin 单个位置：存在则 Set，不存在则 DeletePropertyOrThrow（sealed 数组抛 TypeError）。 */
+		/** copyWithin 单个位置：存在则 Set，不存在则 DeletePropertyOrThrow。 */
 		private static void copyWithinElement(Object obj, long from, long to) {
 			if (hasProperty(obj, from)) {
 				setPropertyOrThrow(obj, to, getProperty(obj, from));
 			} else {
-				if (obj instanceof JSArray arr && arr.isElementsSealed()) {
-					throw makeTypeError("Cannot delete property '" + to + "' of [object Array]");
+				if (obj instanceof JSObject jsObj) {
+					String key = String.valueOf(to);
+					int    pid = SymbolTable.lookupId(key);
+					if (pid != SymbolTable.NO_SYMBOL) {
+						int off = jsObj.shape.getOffset(pid);
+						if (off >= 0 && (jsObj.isDoubleSlot(off) || jsObj.getRawObjectSlot(off) != JSObject.NOT_FOUND)
+						    && !jsObj.shape.isConfigurable(off)) {
+							throw makeTypeError("Cannot delete property '" + key + "' of object");
+						}
+					}
+					if (jsObj instanceof JSArray arr && arr.isElementsSealed()) {
+						throw makeTypeError("Cannot delete property '" + key + "' of [object Array]");
+					}
 				}
 				deleteProperty(obj, to);
 			}
