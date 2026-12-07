@@ -1264,7 +1264,8 @@ public class JSContext {
 				String flags = args.length > 1 && args[1] != null && args[1] != JSUndefined.INSTANCE ? JSOps.toStr(args[1]) : oldReg.getFlags();
 				return new JSRegExp(oldReg.getPattern(), flags);
 			}
-			String pat   = JSOps.toStr(args[0]);
+			// ES 22.2.3.1: pattern 为 undefined 时用空模式（而非字符串 "undefined"）
+			String pat   = (args[0] == JSUndefined.INSTANCE) ? "" : JSOps.toStr(args[0]);
 			String flags = args.length > 1 && args[1] != null && args[1] != JSUndefined.INSTANCE ? JSOps.toStr(args[1]) : "";
 			return new JSRegExp(pat, flags);
 		};
@@ -1563,7 +1564,8 @@ public class JSContext {
 					throw makeTypeError("Object prototype may only be an Object or null");
 				}
 				if (!(args[0] instanceof JSObject jsObj)) {
-					throw makeTypeError("Object.setPrototypeOf called on non-object");
+					// ES2015 19.1.2.18 step 4: Type(O) 不是 Object 时直接返回 O
+					return args[0];
 				}
 				jsObj.setPrototype(p == null || p == JSUndefined.INSTANCE ? null : (JSObject) p);
 				return args[0];
@@ -4221,6 +4223,17 @@ public class JSContext {
 	}
 
 	public static class LazyPrimitiveConstructors {
+		private static final List<String> STRING_PROTO_PROPS = List.of(
+		 "name", "constructor", "valueOf", "toString",
+		 "charAt", "charCodeAt", "codePointAt", "at", "indexOf", "lastIndexOf",
+		 "includes", "startsWith", "endsWith", "slice", "substring", "substr",
+		 "concat", "repeat", "padStart", "padEnd", "trim", "trimStart", "trimEnd", "trimLeft", "trimRight",
+		 "toLowerCase", "toUpperCase", "toLocaleLowerCase", "toLocaleUpperCase",
+		 "localeCompare", "normalize", "replace", "replaceAll", "split",
+		 "match", "matchAll", "search"
+		);
+		private static final JSShape STRING_PROTO_SHAPE = JSShape.createStaticPrototypeShape(STRING_PROTO_PROPS);
+
 		public static final JSObject BOOLEAN_PROTOTYPE = createBooleanPrototype();
 		public static final JSObject BOOLEAN           = createBooleanConstructor(BOOLEAN_PROTOTYPE);
 
@@ -4349,35 +4362,619 @@ public class JSContext {
 			return ctor;
 		}
 
-		static JSObject createStringPrototype() {
-			JSObject proto = new JSObject(currentObjectPrototype());
-			proto.put("name", "String");
-			proto.put("valueOf", makeMethod("valueOf", 0, (cx, thisObj, args) -> {
-				if (thisObj instanceof CharSequence s) return s.toString();
-				if (thisObj instanceof JSObject jo && jo.has("[[PrimitiveValue]]")) {
-					return jo.get("[[PrimitiveValue]]");
-				}
-				throw new RuntimeException("TypeError: String.prototype.valueOf requires that 'this' be a String");
-			}));
-			proto.put("toString", makeMethod("toString", 0, (cx, thisObj, args) -> {
-				if (thisObj instanceof CharSequence s) return s.toString();
-				if (thisObj instanceof JSObject jo && jo.has("[[PrimitiveValue]]")) {
-					return JSOps.toStr(jo.get("[[PrimitiveValue]]"));
-				}
-				throw new RuntimeException("TypeError: String.prototype.toString requires that 'this' be a String");
-			}));
-			proto.put(JSSymbol.ITERATOR, makeMethod("[Symbol.iterator]", 0, (cx, thisObj, args) -> {
-				String str;
-				if (thisObj instanceof CharSequence cs) {
-					str = cs.toString();
-				} else if (thisObj instanceof JSObject jo && jo.has("[[PrimitiveValue]]")) {
-					str = JSOps.toStr(jo.get("[[PrimitiveValue]]"));
+		/** RequireObjectCoercible(this) + ToString(this)，String.prototype 泛型方法入口。 */
+		private static String coerceString(Object thisObj) {
+			if (thisObj == null || thisObj == JSUndefined.INSTANCE) {
+				throw makeTypeError("String.prototype method called on null or undefined");
+			}
+			return JSOps.toStr(thisObj);
+		}
+
+		/** 22.1.3.27 thisStringValue：String 原生值或 String 包装对象的 [[PrimitiveValue]]。 */
+		private static String thisStringValue(Object thisObj, String method) {
+			if (thisObj instanceof CharSequence cs) return cs.toString();
+			if (thisObj instanceof JSObject jo) {
+				Object v = jo.get("[[PrimitiveValue]]");
+				if (v instanceof CharSequence cs) return cs.toString();
+			}
+			throw makeTypeError("String.prototype." + method + " requires that 'this' be a String");
+		}
+
+		/** ES2023 ComputeRelativeIndex。 */
+		private static long stringRelativeIndex(long len, Object value) {
+			double d = (value == null || value == JSUndefined.INSTANCE) ? 0.0 : JSOps.toDouble(value);
+			if (Double.isNaN(d) || d == 0.0) return 0;
+			if (Double.isInfinite(d)) return d > 0 ? len : 0;
+			long rel = (long) d;
+			if (rel < 0) return Math.max(len + rel, 0);
+			return Math.min(rel, len);
+		}
+
+		/** ES2023 ToIntegerOrInfinity（饱和到 long，字符串长度上限内足够）。 */
+		private static long toIntegerOrInfinityLong(Object value) {
+			double d = (value == null || value == JSUndefined.INSTANCE) ? 0.0 : JSOps.toDouble(value);
+			if (Double.isNaN(d) || d == 0.0) return 0;
+			if (d == Double.POSITIVE_INFINITY) return Long.MAX_VALUE;
+			if (d == Double.NEGATIVE_INFINITY) return Long.MIN_VALUE;
+			if (d >= 9.223372036854775807E18) return Long.MAX_VALUE;
+			if (d <= -9.223372036854775808E18) return Long.MIN_VALUE;
+			return (long) d;
+		}
+
+		private static boolean isJsWhitespace(char c) {
+			if (c == '\t' || c == '\u000B' || c == '\f' || c == ' ' || c == '\u00A0' || c == '\uFEFF'
+			    || c == '\n' || c == '\r' || c == '\u2028' || c == '\u2029') {
+				return true;
+			}
+			return Character.getType(c) == Character.SPACE_SEPARATOR;
+		}
+
+		private static JSRegExp toRegExpForStringMethod(Object arg) {
+			if (arg instanceof JSRegExp r) return r;
+			// RegExpCreate(undefined) 等价空模式；null 走 ToString -> "null"（ES 22.1.3.12/22.1.3.20）
+			String pattern = (arg == JSUndefined.INSTANCE) ? "" : JSOps.toStr(arg);
+			return new JSRegExp(pattern, "");
+		}
+
+		private static boolean regexHasUnicodeMode(JSRegExp reg) {
+			String f = reg.getFlags();
+			return f != null && (f.indexOf('u') >= 0 || f.indexOf('v') >= 0);
+		}
+
+		/** 空匹配时按规范前进一个码点（unicode 模式下代理对前进 2）。 */
+		private static int advanceStringIndex(String s, int index, boolean unicode) {
+			if (!unicode) return index + 1;
+			if (index + 1 >= s.length()) return index + 1;
+			char c = s.charAt(index);
+			if (Character.isHighSurrogate(c) && Character.isLowSurrogate(s.charAt(index + 1))) return index + 2;
+			return index + 1;
+		}
+
+		/** GetSubstitution，仅用于字符串 searchValue（无捕获组）：$$ / $& / $` / $'。 */
+		private static String expandStringReplacement(String repl, String matched, int position, String whole) {
+			if (repl == null || repl.indexOf('$') < 0) return repl;
+			StringBuilder out = new StringBuilder(repl.length() + matched.length());
+			for (int i = 0; i < repl.length(); i++) {
+				char c = repl.charAt(i);
+				if (c == '$' && i + 1 < repl.length()) {
+					char n = repl.charAt(i + 1);
+					switch (n) {
+						case '&' -> { out.append(matched); i++; }
+						case '`' -> { out.append(whole, 0, position); i++; }
+						case '\'' -> { out.append(whole.substring(Math.min(whole.length(), position + matched.length()))); i++; }
+						case '$' -> { out.append('$'); i++; }
+						default -> out.append('$');
+					}
 				} else {
-					throw makeTypeError("String.prototype[Symbol.iterator] requires that 'this' be a String");
+					out.append(c);
 				}
-				return new LazyArray.JSStringIterator(str);
+			}
+			return out.toString();
+		}
+
+		static JSObject createStringPrototype() {
+			JSObject proto = new JSObject(STRING_PROTO_SHAPE, currentObjectPrototype());
+			proto.put("name", "String");
+
+			proto.put("valueOf", makeMethod("valueOf", 0, (cx, thisObj, args) -> thisStringValue(thisObj, "valueOf")));
+			proto.put("toString", makeMethod("toString", 0, (cx, thisObj, args) -> thisStringValue(thisObj, "toString")));
+
+			proto.put("charAt", makeMethod("charAt", 1, (cx, thisObj, args) -> {
+				String s = coerceString(thisObj);
+				long pos = toIntegerOrInfinityLong(args.length > 0 ? args[0] : JSUndefined.INSTANCE);
+				if (pos < 0 || pos >= s.length()) return "";
+				return String.valueOf(s.charAt((int) pos));
 			}));
+
+			proto.put("charCodeAt", makeMethod("charCodeAt", 1, (cx, thisObj, args) -> {
+				String s = coerceString(thisObj);
+				long pos = toIntegerOrInfinityLong(args.length > 0 ? args[0] : JSUndefined.INSTANCE);
+				if (pos < 0 || pos >= s.length()) return Double.NaN;
+				return (double) s.charAt((int) pos);
+			}));
+
+			proto.put("codePointAt", makeMethod("codePointAt", 1, (cx, thisObj, args) -> {
+				String s = coerceString(thisObj);
+				long pos = toIntegerOrInfinityLong(args.length > 0 ? args[0] : JSUndefined.INSTANCE);
+				if (pos < 0 || pos >= s.length()) return JSUndefined.INSTANCE;
+				return (double) s.codePointAt((int) pos);
+			}));
+
+			proto.put("at", makeMethod("at", 1, (cx, thisObj, args) -> {
+				String s = coerceString(thisObj);
+				long len = s.length();
+				long rel = toIntegerOrInfinityLong(args.length > 0 ? args[0] : JSUndefined.INSTANCE);
+				long k;
+				if (rel < 0) {
+					if (rel < -len) return JSUndefined.INSTANCE;
+					k = len + rel;
+				} else {
+					k = rel;
+				}
+				return k < len ? String.valueOf(s.charAt((int) k)) : JSUndefined.INSTANCE;
+			}));
+
+			proto.put("indexOf", makeMethod("indexOf", 1, (cx, thisObj, args) -> {
+				String s = coerceString(thisObj);
+				String search = JSOps.toStr(args.length > 0 ? args[0] : JSUndefined.INSTANCE);
+				long len = s.length();
+				long pos = toIntegerOrInfinityLong(args.length > 1 ? args[1] : JSUndefined.INSTANCE);
+				if (pos < 0) pos = 0;
+				if (pos > len) return search.isEmpty() ? (double) len : -1.0;
+				return (double) s.indexOf(search, (int) pos);
+			}));
+
+			proto.put("lastIndexOf", makeMethod("lastIndexOf", 1, (cx, thisObj, args) -> {
+				String s = coerceString(thisObj);
+				String search = JSOps.toStr(args.length > 0 ? args[0] : JSUndefined.INSTANCE);
+				long len = s.length();
+				long pos = Long.MAX_VALUE;
+				if (args.length > 1 && args[1] != JSUndefined.INSTANCE) {
+					pos = toIntegerOrInfinityLong(args[1]);
+				}
+				if (pos > len) pos = len;
+				if (pos < 0) pos = 0;
+				return (double) s.lastIndexOf(search, (int) pos);
+			}));
+
+			proto.put("includes", makeMethod("includes", 1, (cx, thisObj, args) -> {
+				String s = coerceString(thisObj);
+				Object searchObj = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				if (searchObj instanceof JSRegExp) throw makeTypeError("First argument must not be a regular expression");
+				String search = JSOps.toStr(searchObj);
+				long pos = toIntegerOrInfinityLong(args.length > 1 ? args[1] : JSUndefined.INSTANCE);
+				if (pos < 0) pos = 0;
+				if (pos > s.length()) return Boolean.FALSE;
+				return s.indexOf(search, (int) pos) >= 0;
+			}));
+
+			proto.put("startsWith", makeMethod("startsWith", 1, (cx, thisObj, args) -> {
+				String s = coerceString(thisObj);
+				Object searchObj = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				if (searchObj instanceof JSRegExp) throw makeTypeError("First argument must not be a regular expression");
+				String search = JSOps.toStr(searchObj);
+				long pos = stringRelativeIndex(s.length(), args.length > 1 ? args[1] : JSUndefined.INSTANCE);
+				return s.startsWith(search, (int) pos);
+			}));
+
+			proto.put("endsWith", makeMethod("endsWith", 1, (cx, thisObj, args) -> {
+				String s = coerceString(thisObj);
+				Object searchObj = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				if (searchObj instanceof JSRegExp) throw makeTypeError("First argument must not be a regular expression");
+				String search = JSOps.toStr(searchObj);
+				long end = s.length();
+				if (args.length > 1 && args[1] != JSUndefined.INSTANCE) {
+					long raw = toIntegerOrInfinityLong(args[1]);
+					end = raw < 0 ? 0 : Math.min(raw, s.length());
+				}
+				if ((long) search.length() > end) return Boolean.FALSE;
+				return s.regionMatches((int) (end - search.length()), search, 0, search.length());
+			}));
+
+			proto.put("slice", makeMethod("slice", 2, (cx, thisObj, args) -> {
+				String s = coerceString(thisObj);
+				long len = s.length();
+				long from = stringRelativeIndex(len, args.length > 0 ? args[0] : JSUndefined.INSTANCE);
+				long to = args.length > 1 && args[1] != JSUndefined.INSTANCE ? stringRelativeIndex(len, args[1]) : len;
+				if (from >= to) return "";
+				return s.substring((int) from, (int) to);
+			}));
+
+			proto.put("substring", makeMethod("substring", 2, (cx, thisObj, args) -> {
+				String s = coerceString(thisObj);
+				long len = s.length();
+				long start = toIntegerOrInfinityLong(args.length > 0 ? args[0] : JSUndefined.INSTANCE);
+				long end = args.length > 1 && args[1] != JSUndefined.INSTANCE ? toIntegerOrInfinityLong(args[1]) : len;
+				start = Math.max(0, Math.min(start, len));
+				end = Math.max(0, Math.min(end, len));
+				if (start > end) { long t = start; start = end; end = t; }
+				return s.substring((int) start, (int) end);
+			}));
+
+			proto.put("substr", makeMethod("substr", 2, (cx, thisObj, args) -> {
+				String s = coerceString(thisObj);
+				long len = s.length();
+				long start = toIntegerOrInfinityLong(args.length > 0 ? args[0] : JSUndefined.INSTANCE);
+				if (start < 0) start = Math.max(len + start, 0);
+				else start = Math.min(start, len);
+				long count = len - start;
+				if (args.length > 1 && args[1] != JSUndefined.INSTANCE) {
+					count = toIntegerOrInfinityLong(args[1]);
+					if (count < 0) count = 0;
+					count = Math.min(count, len - start);
+				}
+				if (count <= 0) return "";
+				return s.substring((int) start, (int) (start + count));
+			}));
+
+			proto.put("concat", makeMethod("concat", 1, (cx, thisObj, args) -> {
+				StringBuilder sb = new StringBuilder(coerceString(thisObj));
+				for (Object arg : args) sb.append(JSOps.toStr(arg));
+				return sb.toString();
+			}));
+
+			proto.put("repeat", makeMethod("repeat", 1, (cx, thisObj, args) -> {
+				String s = coerceString(thisObj);
+				long count = toIntegerOrInfinityLong(args.length > 0 ? args[0] : JSUndefined.INSTANCE);
+				if (count < 0 || count == Long.MAX_VALUE) throw makeRangeError("Invalid count value: " + count);
+				if (count == 0 || s.isEmpty()) return "";
+				if (count * (long) s.length() > Integer.MAX_VALUE - 8) throw makeRangeError("Invalid string length");
+				return s.repeat((int) count);
+			}));
+
+			proto.put("padStart", makeMethod("padStart", 2, (cx, thisObj, args) -> stringPad(cx, thisObj, args, true)));
+			proto.put("padEnd", makeMethod("padEnd", 2, (cx, thisObj, args) -> stringPad(cx, thisObj, args, false)));
+
+			proto.put("trim", makeMethod("trim", 0, (cx, thisObj, args) -> {
+				String s = coerceString(thisObj);
+				int start = 0;
+				int end = s.length();
+				while (start < end && isJsWhitespace(s.charAt(start))) start++;
+				while (end > start && isJsWhitespace(s.charAt(end - 1))) end--;
+				return s.substring(start, end);
+			}));
+
+			JSFunction trimStartFn = makeMethod("trimStart", 0, (cx, thisObj, args) -> {
+				String s = coerceString(thisObj);
+				int start = 0;
+				while (start < s.length() && isJsWhitespace(s.charAt(start))) start++;
+				return s.substring(start);
+			});
+			JSFunction trimEndFn = makeMethod("trimEnd", 0, (cx, thisObj, args) -> {
+				String s = coerceString(thisObj);
+				int end = s.length();
+				while (end > 0 && isJsWhitespace(s.charAt(end - 1))) end--;
+				return s.substring(0, end);
+			});
+			proto.put("trimStart", trimStartFn);
+			proto.put("trimEnd", trimEndFn);
+			// Annex B: trimLeft/trimRight 是 trimStart/trimEnd 的同一函数对象引用
+			proto.put("trimLeft", trimStartFn);
+			proto.put("trimRight", trimEndFn);
+
+			proto.put("toLowerCase", makeMethod("toLowerCase", 0, (cx, thisObj, args) -> coerceString(thisObj).toLowerCase(Locale.ROOT)));
+			proto.put("toUpperCase", makeMethod("toUpperCase", 0, (cx, thisObj, args) -> coerceString(thisObj).toUpperCase(Locale.ROOT)));
+			proto.put("toLocaleLowerCase", makeMethod("toLocaleLowerCase", 1, (cx, thisObj, args) -> coerceString(thisObj).toLowerCase(Locale.ROOT)));
+			proto.put("toLocaleUpperCase", makeMethod("toLocaleUpperCase", 1, (cx, thisObj, args) -> coerceString(thisObj).toUpperCase(Locale.ROOT)));
+
+			proto.put("localeCompare", makeMethod("localeCompare", 1, (cx, thisObj, args) -> {
+				String s = coerceString(thisObj);
+				String that = JSOps.toStr(args.length > 0 ? args[0] : JSUndefined.INSTANCE);
+				validateLocaleCompareArgs(args);
+				int cmp = s.compareTo(that);
+				return cmp < 0 ? -1.0 : (cmp > 0 ? 1.0 : 0.0);
+			}));
+
+			proto.put("normalize", makeMethod("normalize", 0, (cx, thisObj, args) -> {
+				String s = coerceString(thisObj);
+				String form = (args.length > 0 && args[0] != JSUndefined.INSTANCE) ? JSOps.toStr(args[0]) : "NFC";
+				java.text.Normalizer.Form shape = switch (form) {
+					case "NFC" -> java.text.Normalizer.Form.NFC;
+					case "NFD" -> java.text.Normalizer.Form.NFD;
+					case "NFKC" -> java.text.Normalizer.Form.NFKC;
+					case "NFKD" -> java.text.Normalizer.Form.NFKD;
+					default -> throw makeRangeError("The normalization form should be one of NFC, NFD, NFKC, NFKD.");
+				};
+				return java.text.Normalizer.normalize(s, shape);
+			}));
+
+			proto.put("replace", makeMethod("replace", 2, (cx, thisObj, args) -> {
+				String s = coerceString(thisObj);
+				Object search = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				Object replacement = args.length > 1 ? args[1] : JSUndefined.INSTANCE;
+				if (search instanceof JSRegExp reg) {
+					return replaceWithRegExpSafe(s, reg, replacement, false);
+				}
+				String searchStr = JSOps.toStr(search);
+				int pos = s.indexOf(searchStr);
+				if (pos < 0) return s;
+				String repl;
+				if (replacement instanceof JSFunction fn) {
+					try {
+						repl = JSOps.toStr(fn.call(null, JSUndefined.INSTANCE, new Object[]{searchStr, (double) pos, s}));
+					} catch (Throwable t) {
+						if (t instanceof RuntimeException re) throw re;
+						throw new RuntimeException(t);
+					}
+				} else {
+					repl = expandStringReplacement(JSOps.toStr(replacement), searchStr, pos, s);
+				}
+				return s.substring(0, pos) + repl + s.substring(pos + searchStr.length());
+			}));
+
+			proto.put("replaceAll", makeMethod("replaceAll", 2, (cx, thisObj, args) -> {
+				String s = coerceString(thisObj);
+				Object search = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				Object replacement = args.length > 1 ? args[1] : JSUndefined.INSTANCE;
+				if (search instanceof JSRegExp reg) {
+					if (!reg.isGlobal()) throw makeTypeError("String.prototype.replaceAll called with a non-global RegExp argument");
+					return replaceWithRegExpSafe(s, reg, replacement, true);
+				}
+				String searchStr = JSOps.toStr(search);
+				JSFunction replacerFn = replacement instanceof JSFunction fn ? fn : null;
+				// 非函数替换时 ToString(replaceValue) 只执行一次 (ES 22.1.3.17 step 6)
+				String replacementTemplate = replacerFn == null ? JSOps.toStr(replacement) : null;
+				if (searchStr.isEmpty()) {
+					StringBuilder out = new StringBuilder();
+					for (int i = 0; i <= s.length(); i++) {
+						out.append(replacerFn != null
+						 ? callStringReplacer(replacerFn, "", i, s)
+						 : expandStringReplacement(replacementTemplate, "", i, s));
+						if (i < s.length()) out.append(s.charAt(i));
+					}
+					return out.toString();
+				}
+				StringBuilder out = new StringBuilder();
+				int p = 0;
+				while (true) {
+					int q = s.indexOf(searchStr, p);
+					if (q < 0) { out.append(s, p, s.length()); break; }
+					out.append(s, p, q);
+					out.append(replacerFn != null
+					 ? callStringReplacer(replacerFn, searchStr, q, s)
+					 : expandStringReplacement(replacementTemplate, searchStr, q, s));
+					p = q + searchStr.length();
+				}
+				return out.toString();
+			}));
+
+			proto.put("split", makeMethod("split", 2, (cx, thisObj, args) -> {
+				String s = coerceString(thisObj);
+				Object separator = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				long limit = Long.MAX_VALUE;
+				if (args.length > 1 && args[1] != JSUndefined.INSTANCE) {
+					long raw = toIntegerOrInfinityLong(args[1]);
+					limit = raw <= 0 ? 0 : Math.min(raw, 4294967295L);
+				}
+				if (separator == null || separator == JSUndefined.INSTANCE) {
+					JSArray only = new JSArray();
+					if (limit != 0) only.push(s);
+					return only;
+				}
+				if (separator instanceof JSRegExp reg) return regexpSplit(s, reg, limit);
+				return stringSplit(s, JSOps.toStr(separator), limit);
+			}));
+
+			proto.put("match", makeMethod("match", 1, (cx, thisObj, args) -> {
+				String s = coerceString(thisObj);
+				JSRegExp reg = toRegExpForStringMethod(args.length > 0 ? args[0] : JSUndefined.INSTANCE);
+				if (!reg.isGlobal()) return reg.exec(s);
+				JSArray result = new JSArray();
+				boolean unicode = regexHasUnicodeMode(reg);
+				int from = 0;
+				while (from <= s.length()) {
+					java.util.regex.Matcher m = reg.getCompiledPattern().matcher(s);
+					if (!m.find(from)) break;
+					result.push(m.group(0));
+					int end = m.end();
+					from = (end == m.start()) ? advanceStringIndex(s, end, unicode) : end;
+				}
+				return result.length() > 0 ? result : null;
+			}));
+
+			proto.put("matchAll", makeMethod("matchAll", 1, (cx, thisObj, args) -> {
+				String s = coerceString(thisObj);
+				Object arg = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				JSRegExp reg;
+				if (arg instanceof JSRegExp r) {
+					// ES 22.1.3.14 step 2: Get(regexp, "flags") 必须可强制转换且包含 'g'
+					Object flagsValue = regExpFlagsForMatchAll(r);
+					if (flagsValue == null || flagsValue == JSUndefined.INSTANCE) {
+						throw makeTypeError("Cannot convert undefined or null to object");
+					}
+					if (JSOps.toStr(flagsValue).indexOf('g') < 0) {
+						throw makeTypeError("String.prototype.matchAll called with a non-global RegExp argument");
+					}
+					reg = r;
+				} else {
+					String pattern = (arg == JSUndefined.INSTANCE) ? "" : JSOps.toStr(arg);
+					reg = new JSRegExp(pattern, "g");
+				}
+				return new JSStringMatchAllIterator(s, reg);
+			}));
+
+			proto.put("search", makeMethod("search", 1, (cx, thisObj, args) -> {
+				String s = coerceString(thisObj);
+				JSRegExp reg = toRegExpForStringMethod(args.length > 0 ? args[0] : JSUndefined.INSTANCE);
+				java.util.regex.Matcher m = reg.getCompiledPattern().matcher(s);
+				return m.find() ? (double) m.start() : -1.0;
+			}));
+
+			proto.put(JSSymbol.ITERATOR, makeMethod("[Symbol.iterator]", 0, (cx, thisObj, args) -> new LazyArray.JSStringIterator(thisStringValue(thisObj, "[Symbol.iterator]"))));
 			return proto;
+		}
+
+		private static Object replaceWithRegExpSafe(String s, JSRegExp reg, Object replacement, boolean forceAll) {
+			try {
+				return JSJavaInterop.replaceWithRegExp(s, reg, replacement, forceAll);
+			} catch (RuntimeException | Error e) {
+				throw e;
+			} catch (Throwable t) {
+				throw new RuntimeException(t);
+			}
+		}
+
+		private static String callStringReplacer(JSFunction fn, String matched, int position, String whole) {
+			try {
+				Object res = fn.call(null, JSUndefined.INSTANCE, new Object[]{matched, (double) position, whole});
+				return JSOps.toStr(res);
+			} catch (Throwable t) {
+				if (t instanceof RuntimeException re) throw re;
+				throw new RuntimeException(t);
+			}
+		}
+
+		private static String stringPad(JSContext cx, Object thisObj, Object[] args, boolean start) {
+			String s = coerceString(thisObj);
+			long targetLength = toIntegerOrInfinityLong(args.length > 0 ? args[0] : JSUndefined.INSTANCE);
+			if (targetLength <= s.length()) return s;
+			if (targetLength > Integer.MAX_VALUE - 8) throw makeRangeError("Invalid string length");
+			String filler = (args.length > 1 && args[1] != JSUndefined.INSTANCE) ? JSOps.toStr(args[1]) : " ";
+			if (filler.isEmpty()) return s;
+			int fillLen = (int) (targetLength - s.length());
+			StringBuilder fill = new StringBuilder(fillLen);
+			while (fill.length() < fillLen) fill.append(filler);
+			fill.setLength(fillLen);
+			return start ? fill + s : s + fill;
+		}
+
+		/** 22.1.3.14 step 2.a.i: Get(regexp, "flags")，需尊重 own 属性与 RegExp.prototype 上的 getter 覆盖。 */
+		private static Object regExpFlagsForMatchAll(JSRegExp reg) {
+			if (reg.hasOwnProperty("flags")) return reg.get("flags");
+			JSObject proto = reg.getPrototype();
+			if (proto != null && proto.hasOwnProperty("flags")) return proto.get("flags", reg);
+			return reg.get("flags");
+		}
+
+		/** localeCompare 的 locales/options 校验：Intl 未实现阶段与 Intl.Collator 的错误类型保持一致（TypeError）。 */
+		private static void validateLocaleCompareArgs(Object[] args) {
+			if (args.length > 1 && args[1] != JSUndefined.INSTANCE) {
+				Object locales = args[1];
+				if (locales == null || !isValidLocaleList(locales)) {
+					throw makeTypeError("Invalid language tag");
+				}
+			}
+			if (args.length > 2 && args[2] != JSUndefined.INSTANCE) {
+				Object options = args[2];
+				if (options == null || !isValidCollatorOptions(options)) {
+					throw makeTypeError("Invalid Collator options");
+				}
+			}
+		}
+
+		private static boolean isValidLocaleList(Object locales) {
+			if (locales instanceof CharSequence) return isValidLocaleTag(locales.toString());
+			if (locales instanceof JSArray arr) {
+				for (long i = 0; i < arr.length(); i++) {
+					Object item = arr.getElement(i);
+					if (!(item instanceof CharSequence) || !isValidLocaleTag(item.toString())) return false;
+				}
+				return true;
+			}
+			return false;
+		}
+
+		private static boolean isValidLocaleTag(String tag) {
+			if (tag.isEmpty()) return false;
+			// 语言 2-3 个字母，后续子标签 2-8 位字母数字；拒绝下划线/单字母等非法形式。
+			if (!tag.matches("[A-Za-z]{2,3}(-[A-Za-z0-9]{2,8})*")) return false;
+			return true;
+		}
+
+		private static boolean isValidCollatorOptions(Object options) {
+			if (!(options instanceof JSObject obj)) return true;
+			return optionIn(obj, "localeMatcher", "lookup", "best fit")
+			    && optionIn(obj, "usage", "sort", "search")
+			    && optionIn(obj, "sensitivity", "base", "accent", "case", "variant");
+		}
+
+		/** GetOption：键存在且非 undefined 时 ToString(value) 必须命中允许集合（null 会 ToString 成 "null" -> 非法）。 */
+		private static boolean optionIn(JSObject obj, String key, String... allowed) {
+			if (!obj.has(key)) return true;
+			Object value = obj.get(key);
+			if (value == JSUndefined.INSTANCE) return true;
+			String str = JSOps.toStr(value);
+			for (String candidate : allowed) {
+				if (candidate.equals(str)) return true;
+			}
+			return false;
+		}
+
+		private static JSArray stringSplit(String s, String separator, long limit) {
+			JSArray result = new JSArray();
+			if (limit == 0) return result;
+			if (separator.isEmpty()) {
+				for (int i = 0; i < s.length() && result.length() < limit; i++) result.push(String.valueOf(s.charAt(i)));
+				return result;
+			}
+			int p = 0;
+			while (p < s.length()) {
+				int q = s.indexOf(separator, p);
+				if (q < 0) break;
+				result.push(s.substring(p, q));
+				if (result.length() >= limit) return result;
+				p = q + separator.length();
+			}
+			result.push(s.substring(p));
+			return result;
+		}
+
+		private static JSArray regexpSplit(String s, JSRegExp reg, long limit) {
+			JSArray result = new JSArray();
+			if (limit == 0) return result;
+			boolean unicode = regexHasUnicodeMode(reg);
+			java.util.regex.Matcher m = reg.getCompiledPattern().matcher(s);
+			int p = 0;
+			if (s.isEmpty()) {
+				if (m.find(0)) return result;
+				result.push("");
+				return result;
+			}
+			while (p < s.length()) {
+				if (!m.find(p)) break;
+				int matchStart = m.start();
+				int matchEnd   = m.end();
+				if (matchEnd == p) {
+					p = advanceStringIndex(s, p, unicode);
+					continue;
+				}
+				result.push(s.substring(p, matchStart));
+				if (result.length() >= limit) return result;
+				for (int g = 1; g <= m.groupCount(); g++) {
+					String groupVal = m.group(g);
+					result.push(groupVal != null ? groupVal : JSUndefined.INSTANCE);
+					if (result.length() >= limit) return result;
+				}
+				p = matchEnd;
+			}
+			result.push(s.substring(Math.min(p, s.length())));
+			return result;
+		}
+
+		/** String.prototype.matchAll 迭代器：惰性产出 RegExpExec 结果数组。 */
+		public static class JSStringMatchAllIterator extends JSObject {
+			private final String s;
+			private final JSRegExp reg;
+			private final boolean unicode;
+			private int from = 0;
+			private boolean done = false;
+
+			public JSStringMatchAllIterator(String s, JSRegExp reg) {
+				super(currentObjectPrototype());
+				this.s = s;
+				this.reg = reg;
+				this.unicode = regexHasUnicodeMode(reg);
+				put("next", makeMethod("next", 0, (cx, thisObj, args) -> {
+					JSObject res = new JSObject();
+					if (done) {
+						res.put("value", JSUndefined.INSTANCE);
+						res.put("done", Boolean.TRUE);
+						return res;
+					}
+					java.util.regex.Matcher m = reg.getCompiledPattern().matcher(s);
+					if (!m.find(from)) {
+						done = true;
+						res.put("value", JSUndefined.INSTANCE);
+						res.put("done", Boolean.TRUE);
+						return res;
+					}
+					int matchStart = m.start();
+					int matchEnd   = m.end();
+					JSArray match = new JSArray();
+					match.push(m.group(0));
+					for (int g = 1; g <= m.groupCount(); g++) {
+						String gv = m.group(g);
+						match.push(gv != null ? gv : JSUndefined.INSTANCE);
+					}
+					match.put("index", (double) matchStart);
+					match.put("input", s);
+					from = (matchEnd == matchStart) ? advanceStringIndex(s, matchEnd, unicode) : matchEnd;
+					res.put("value", match);
+					res.put("done", Boolean.FALSE);
+					return res;
+				}));
+				put(JSSymbol.ITERATOR, makeMethod("[Symbol.iterator]", 0, (cx, thisObj, args) -> this));
+			}
 		}
 
 		static JSObject createStringConstructor(JSObject proto) {

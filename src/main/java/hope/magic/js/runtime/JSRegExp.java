@@ -167,7 +167,11 @@ public class JSRegExp extends JSObject {
 	@Override
 	public Object get(String key) {
 		if ("source".equals(key)) return pattern;
-		if ("flags".equals(key)) return flags;
+		if ("flags".equals(key)) {
+			// 先尊重用户通过 defineProperty 覆盖的 own "flags"（Test262 matchAll/flags-undefined-throws）
+			if (hasOwnProperty("flags")) return super.get("flags");
+			return flags;
+		}
 		if ("global".equals(key)) return global;
 		if ("ignoreCase".equals(key)) return ignoreCase;
 		if ("multiline".equals(key)) return multiline;

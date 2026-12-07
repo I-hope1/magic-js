@@ -730,6 +730,14 @@ public class JSJavaInterop {
 	}
 
 	public static Object invokeStringMethod(String str, String methodName, Object[] args) throws Throwable {
+		// String.prototype 自有方法优先：原型实现遵循 ES 语义（Java 反射路径只作为 Java 互操作兜底）。
+		JSObject stringProto = JSContext.currentStringPrototype();
+		if (stringProto != null && stringProto.hasOwnProperty(methodName)) {
+			Object member = stringProto.get(methodName);
+			if (member instanceof JSFunction func) {
+				return func.call(null, str, args);
+			}
+		}
 		if ("match".equals(methodName)) {
 			Object   regArg = args.length > 0 ? args[0] : "";
 			JSRegExp reg    = regArg instanceof JSRegExp r ? r : new JSRegExp(JSOps.toStr(regArg), "");
