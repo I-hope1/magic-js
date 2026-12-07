@@ -126,3 +126,15 @@ Warm-JVM breakdown (`n=20`, median total `82.52 ms`):
 - `normalize` uses `java.text.Normalizer`; `localeCompare` validates `locales`/`options` like `Intl.Collator` would (BCP-47 shape, `localeMatcher`/`usage`/`sensitivity` value sets) and throws `TypeError` while `Intl` is unimplemented, so `intl402/String/prototype/localeCompare/throws-same-exceptions-as-Collator.js` observes the same exception type as the unimplemented `Intl.Collator`.
 - Two related fixes: `RegExp(undefined)` now uses the **empty pattern** (ES 22.2.3.1, previously `ToString(undefined)` → `/undefined/`), and `JSRegExp.get("flags")` honours an own `flags` data property so user overrides are observable.
 - Regression-gate iteration: the first full 4d run (`9887440` + String work) gained **+1,849 PASS** but flagged 20 hard-regressed cases in 10 files; all were addressed (Annex B trim aliases, `setPrototypeOf` primitive return, `match`/`search(null)`, `matchAll` flags validation, `replaceAll` single ToString, `localeCompare` validation, `RegExp(undefined)`) and re-verified individually before the final full run.
+
+#### Phase 4d performance guardrails (same-session interleaved A/B, 4c jar vs 4d-final jar)
+| benchmark | 4c | 4d | delta |
+|---|---|---|---|
+| `st01_proto_churn_steady_magic` (avgt) | 50.539 ± 4.977 ms/op | 49.942 ± 4.782 ms/op | -1.2% (overlapping CI) |
+| `ss01_r10_deltablue_cold_magic` (ss) | 168.630 ± 18.793 ms | 165.477 ± 26.447 ms | -1.9% (overlapping CI) |
+| `ss02_r05_poly_cold_magic` (ss) | 10.910 ± 3.331 ms | 10.933 ± 3.002 ms | +0.2% (overlapping CI) |
+| `ss03_proto_churn_cold_magic` (ss) | 136.030 ± 14.301 ms | 137.351 ± 16.162 ms | +1.0% (overlapping CI) |
+
+- Run via `java -cp <4c|4d classpath> org.openjdk.jmh.Main 'hope.magic.example.GuardrailBaselineJmhBench.*magic' -f 3 -wi 2 -i 3 -w 200ms -r 200ms`; both versions used the same frozen jar on the same classpath, with the two runs executed back-to-back in one session (loadavg < 1).
+- The JavaInterop `ctx_new_i01` / `ctx_new_r10` and the Graal baselines could **not** run in this sandbox: Truffle's polyglot cache directory `~/.cache/org.graalvm.polyglot` is outside the writable area (`AccessDeniedException`). The four magic-only cold-start/steady guardrails above are unaffected because they never touch the interop cache. Re-running the full interleaved `r10`/`i01` harness on an unrestricted host remains a TODO.
+- No statistically meaningful regression from the prototype-first string dispatch: the new lookup happens on the already-slow `invokeFallbackSlow`/`invokeStringMethod` path, and only for names the Java mapping cannot serve.
