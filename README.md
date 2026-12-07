@@ -91,7 +91,7 @@
 要求 JDK 21+（CI 覆盖 21 / 25），使用仓库自带的 Gradle Wrapper（9.7.1）。
 
 ```bash
-./gradlew test                              # 单元测试（508 个）
+./gradlew test                              # 单元测试（513 个）
 ./gradlew cliJar                            # 生成 CLI fat jar
 java -jar build/libs/magic-js-1.0.0-all.jar -e "console.log(1 + 2)"
 ./gradlew magicjs -Pargs='["-e", "console.log(1+2)"]'   # 等价的 Gradle 入口
@@ -137,7 +137,7 @@ src/main/java/hope/magic/js/
   runtime/    运行时：JSObject、Shape、JSLinker、MagicJIT、dtoa 等
   module/     ES Module / CommonJS 模块系统
   cli/        命令行入口
-src/test/java/  508 个单元测试 + test262 迷你夹具
+src/test/java/  513 个单元测试 + test262 迷你夹具
 benchmarks/     JMH 与多引擎对比基准
 ```
 

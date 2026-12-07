@@ -21,6 +21,27 @@ public class JSRegExp extends JSObject {
 			}
 			throw JSContext.makeTypeError("Method RegExp.prototype.exec called on incompatible receiver");
 		}));
+		proto.put("compile", JSContext.makeMethod("compile", 2, (cx, thisObj, args) -> {
+			if (!(thisObj instanceof JSRegExp regex)) {
+				throw JSContext.makeTypeError("RegExp.prototype.compile called on incompatible receiver");
+			}
+			Object patternArg = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+			Object flagsArg = args.length > 1 ? args[1] : JSUndefined.INSTANCE;
+			if (patternArg instanceof JSRegExp source) {
+				if (flagsArg != JSUndefined.INSTANCE) {
+					throw JSContext.makeTypeError("Cannot supply flags when constructing one RegExp from another");
+				}
+				if (!source.isGlobal() && regex.isGlobal()) {
+					throw JSContext.makeTypeError("Cannot supply flags when constructing one RegExp from another");
+				}
+				regex.recompile(source.getPattern(), source.getFlags());
+				return regex;
+			}
+			String pattern = patternArg == JSUndefined.INSTANCE ? "" : JSOps.toStr(patternArg);
+			String flags = flagsArg == JSUndefined.INSTANCE ? "" : JSOps.toStr(flagsArg);
+			regex.recompile(pattern, flags);
+			return regex;
+		}));
 		proto.put("toString", JSContext.makeMethod("toString", 0, (cx, thisObj, args) -> {
 			if (!(thisObj instanceof JSObject r)) {
 				throw JSContext.makeTypeError("Method RegExp.prototype.toString called on incompatible receiver");
@@ -34,14 +55,14 @@ public class JSRegExp extends JSObject {
 
 	public static final JSObject REGEXP_PROTOTYPE = createRegExpPrototype(null);
 
-	private final String pattern;
-	private final String flags;
-	private final Pattern compiledPattern;
-	private final boolean global;
-	private final boolean ignoreCase;
-	private final boolean multiline;
-	private final boolean dotAll;
-	private final boolean unicode;
+	private String pattern;
+	private String flags;
+	private Pattern compiledPattern;
+	private boolean global;
+	private boolean ignoreCase;
+	private boolean multiline;
+	private boolean dotAll;
+	private boolean unicode;
 	private int lastIndex = 0;
 	private boolean lastIndexWritable = true;
 
@@ -49,9 +70,21 @@ public class JSRegExp extends JSObject {
 		super(JSContext.currentRegExpPrototype());
 		this.pattern = pattern == null ? "" : pattern;
 		this.flags = flags == null ? "" : flags;
+		compileInternal();
+	}
 
+	/** Annex B B.2.4 RegExp.prototype.compile：原地重新编译（保留对象身份）。 */
+	public void recompile(String newPattern, String newFlags) {
+		this.pattern = newPattern == null ? "" : newPattern;
+		this.flags = newFlags == null ? "" : newFlags;
+		this.lastIndex = 0;
+		compileInternal();
+	}
+
+	private void compileInternal() {
 		boolean g = false, i = false, m = false, s = false, u = false, y = false, d = false, v = false;
 		int javaFlags = 0;
+
 		for (int k = 0; k < this.flags.length(); k++) {
 			char ch = this.flags.charAt(k);
 			switch (ch) {

@@ -302,6 +302,14 @@ public class JSContext {
 	}
 
 	public static class JSMathFunction extends JSCallableObject {
+		private static final List<String> MATH_FN_PROPS = List.of("name", "length");
+		private static final JSShape MATH_FN_SHAPE = JSShape.createStaticPrototypeShape(
+		 MATH_FN_PROPS,
+		 new byte[]{
+			(byte) (JSShape.TYPE_OBJECT | JSShape.FLAG_NOT_WRITABLE | JSShape.FLAG_NOT_ENUMERABLE),
+			(byte) (JSShape.TYPE_DOUBLE | JSShape.FLAG_NOT_WRITABLE | JSShape.FLAG_NOT_ENUMERABLE)
+		 }
+		);
 		public static final int OP_ABS    = 0;
 		public static final int OP_SQRT   = 1;
 		public static final int OP_FLOOR  = 2;
@@ -333,9 +341,12 @@ public class JSContext {
 		private static final double LN2 = 0.6931471805599453; // Math.log(2)
 
 		private final int op;
-		public JSMathFunction(int op) {
-			super((JSObject) null);
+		public JSMathFunction(int op, String name, int length) {
+			super(MATH_FN_SHAPE, null);
 			this.op = op;
+			this.obj0 = name;
+			this.prim1 = Double.doubleToRawLongBits((double) length);
+			this.doubleFieldMask = (1L << 1);
 		}
 
 		@Override
@@ -1370,33 +1381,74 @@ public class JSContext {
 			JSObject math = new JSObject(MATH_SHAPE, null);
 			math.put("PI", Math.PI);
 			math.put("E", Math.E);
-			math.put("abs", new JSMathFunction(JSMathFunction.OP_ABS));
-			math.put("sqrt", new JSMathFunction(JSMathFunction.OP_SQRT));
-			math.put("floor", new JSMathFunction(JSMathFunction.OP_FLOOR));
-			math.put("ceil", new JSMathFunction(JSMathFunction.OP_CEIL));
-			math.put("round", new JSMathFunction(JSMathFunction.OP_ROUND));
-			math.put("sin", new JSMathFunction(JSMathFunction.OP_SIN));
-			math.put("cos", new JSMathFunction(JSMathFunction.OP_COS));
-			math.put("tan", new JSMathFunction(JSMathFunction.OP_TAN));
-			math.put("asin", new JSMathFunction(JSMathFunction.OP_ASIN));
-			math.put("acos", new JSMathFunction(JSMathFunction.OP_ACOS));
-			math.put("atan", new JSMathFunction(JSMathFunction.OP_ATAN));
-			math.put("exp", new JSMathFunction(JSMathFunction.OP_EXP));
-			math.put("log", new JSMathFunction(JSMathFunction.OP_LOG));
-			math.put("log10", new JSMathFunction(JSMathFunction.OP_LOG10));
-			math.put("log2", new JSMathFunction(JSMathFunction.OP_LOG2));
-			math.put("cbrt", new JSMathFunction(JSMathFunction.OP_CBRT));
-			math.put("sign", new JSMathFunction(JSMathFunction.OP_SIGN));
-			math.put("trunc", new JSMathFunction(JSMathFunction.OP_TRUNC));
-			math.put("random", new JSMathFunction(JSMathFunction.OP_RANDOM));
-			math.put("max", new JSMathFunction(JSMathFunction.OP_MAX));
-			math.put("min", new JSMathFunction(JSMathFunction.OP_MIN));
-			math.put("pow", new JSMathFunction(JSMathFunction.OP_POW));
-			math.put("atan2", new JSMathFunction(JSMathFunction.OP_ATAN2));
-			math.put("hypot", new JSMathFunction(JSMathFunction.OP_HYPOT));
-			math.put("imul", new JSMathFunction(JSMathFunction.OP_IMUL));
-			math.put("clz32", new JSMathFunction(JSMathFunction.OP_CLZ32));
-			math.put("fround", new JSMathFunction(JSMathFunction.OP_FROUND));
+			math.put("abs", new JSMathFunction(JSMathFunction.OP_ABS, "abs", 1));
+			math.put("sqrt", new JSMathFunction(JSMathFunction.OP_SQRT, "sqrt", 1));
+			math.put("floor", new JSMathFunction(JSMathFunction.OP_FLOOR, "floor", 1));
+			math.put("ceil", new JSMathFunction(JSMathFunction.OP_CEIL, "ceil", 1));
+			math.put("round", new JSMathFunction(JSMathFunction.OP_ROUND, "round", 1));
+			math.put("sin", new JSMathFunction(JSMathFunction.OP_SIN, "sin", 1));
+			math.put("cos", new JSMathFunction(JSMathFunction.OP_COS, "cos", 1));
+			math.put("tan", new JSMathFunction(JSMathFunction.OP_TAN, "tan", 1));
+			math.put("asin", new JSMathFunction(JSMathFunction.OP_ASIN, "asin", 1));
+			math.put("acos", new JSMathFunction(JSMathFunction.OP_ACOS, "acos", 1));
+			math.put("atan", new JSMathFunction(JSMathFunction.OP_ATAN, "atan", 1));
+			math.put("exp", new JSMathFunction(JSMathFunction.OP_EXP, "exp", 1));
+			math.put("log", new JSMathFunction(JSMathFunction.OP_LOG, "log", 1));
+			math.put("log10", new JSMathFunction(JSMathFunction.OP_LOG10, "log10", 1));
+			math.put("log2", new JSMathFunction(JSMathFunction.OP_LOG2, "log2", 1));
+			math.put("cbrt", new JSMathFunction(JSMathFunction.OP_CBRT, "cbrt", 1));
+			math.put("sign", new JSMathFunction(JSMathFunction.OP_SIGN, "sign", 1));
+			math.put("trunc", new JSMathFunction(JSMathFunction.OP_TRUNC, "trunc", 1));
+			math.put("random", new JSMathFunction(JSMathFunction.OP_RANDOM, "random", 0));
+			math.put("max", new JSMathFunction(JSMathFunction.OP_MAX, "max", 2));
+			math.put("min", new JSMathFunction(JSMathFunction.OP_MIN, "min", 2));
+			math.put("pow", new JSMathFunction(JSMathFunction.OP_POW, "pow", 2));
+			math.put("atan2", new JSMathFunction(JSMathFunction.OP_ATAN2, "atan2", 2));
+			math.put("hypot", new JSMathFunction(JSMathFunction.OP_HYPOT, "hypot", 2));
+			math.put("imul", new JSMathFunction(JSMathFunction.OP_IMUL, "imul", 2));
+			math.put("expm1", makeMethod("expm1", 1, (cx, thisObj, args) ->
+			 Math.expm1(JSOps.toDouble(args.length > 0 ? args[0] : JSUndefined.INSTANCE))));
+			math.put("log1p", makeMethod("log1p", 1, (cx, thisObj, args) ->
+			 Math.log1p(JSOps.toDouble(args.length > 0 ? args[0] : JSUndefined.INSTANCE))));
+			math.put("sinh", makeMethod("sinh", 1, (cx, thisObj, args) ->
+			 Math.sinh(JSOps.toDouble(args.length > 0 ? args[0] : JSUndefined.INSTANCE))));
+			math.put("cosh", makeMethod("cosh", 1, (cx, thisObj, args) ->
+			 Math.cosh(JSOps.toDouble(args.length > 0 ? args[0] : JSUndefined.INSTANCE))));
+			math.put("tanh", makeMethod("tanh", 1, (cx, thisObj, args) ->
+			 Math.tanh(JSOps.toDouble(args.length > 0 ? args[0] : JSUndefined.INSTANCE))));
+			math.put("asinh", makeMethod("asinh", 1, (cx, thisObj, args) ->
+			 Math.log(JSOps.toDouble(args.length > 0 ? args[0] : JSUndefined.INSTANCE)
+			  + Math.sqrt(Math.pow(JSOps.toDouble(args.length > 0 ? args[0] : JSUndefined.INSTANCE), 2) + 1))));
+			math.put("acosh", makeMethod("acosh", 1, (cx, thisObj, args) -> {
+				double x = JSOps.toDouble(args.length > 0 ? args[0] : JSUndefined.INSTANCE);
+				return Math.log(x + Math.sqrt(x * x - 1));
+			}));
+			math.put("atanh", makeMethod("atanh", 1, (cx, thisObj, args) -> {
+				double x = JSOps.toDouble(args.length > 0 ? args[0] : JSUndefined.INSTANCE);
+				return 0.5 * Math.log((1 + x) / (1 - x));
+			}));
+			math.put("sumPrecise", makeMethod("sumPrecise", 1, (cx, thisObj, args) -> {
+				if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
+					throw makeTypeError("Math.sumPrecise requires an iterable argument");
+				}
+				Iterator<?> it = JSOps.toIterator(cx != null ? cx : JSContext.current(), args[0]);
+				java.math.BigDecimal sum = java.math.BigDecimal.ZERO;
+				boolean sawNaN = false, sawPosInf = false, sawNegInf = false;
+				while (it.hasNext()) {
+					double d = JSOps.toDouble(it.next());
+					if (Double.isNaN(d)) { sawNaN = true; continue; }
+					if (d == Double.POSITIVE_INFINITY) { sawPosInf = true; continue; }
+					if (d == Double.NEGATIVE_INFINITY) { sawNegInf = true; continue; }
+					if (sawNaN || sawPosInf || sawNegInf) continue;
+					sum = sum.add(new java.math.BigDecimal(d));
+				}
+				if (sawNaN || (sawPosInf && sawNegInf)) return Double.NaN;
+				if (sawPosInf) return Double.POSITIVE_INFINITY;
+				if (sawNegInf) return Double.NEGATIVE_INFINITY;
+				return sum.doubleValue();
+			}));
+			math.put("clz32", new JSMathFunction(JSMathFunction.OP_CLZ32, "clz32", 1));
+			math.put("fround", new JSMathFunction(JSMathFunction.OP_FROUND, "fround", 1));
 			math.isProtectedMathObject = true;
 			return math;
 		}
@@ -1404,12 +1456,14 @@ public class JSContext {
 
 	static class LazyObject {
 		private static final List<String> OBJECT_PROTO_PROPS = List.of(
-		 "hasOwnProperty", "toString", "valueOf", "constructor", "propertyIsEnumerable", "isPrototypeOf"
+		 "hasOwnProperty", "toString", "valueOf", "constructor", "propertyIsEnumerable", "isPrototypeOf",
+		 "__lookupGetter__", "__lookupSetter__"
 		);
 		private static final List<String> OBJECT_CTOR_PROPS  = List.of(
 		 "name", "length", "prototype", "is", "getPrototypeOf", "setPrototypeOf", "create", "getOwnPropertyNames",
 		 "defineProperty", "defineProperties", "getOwnPropertyDescriptor", "getOwnPropertyDescriptors", "keys",
-		 "preventExtensions", "isExtensible", "seal", "freeze", "isSealed", "isFrozen"
+		 "preventExtensions", "isExtensible", "seal", "freeze", "isSealed", "isFrozen",
+		 "hasOwn", "assign", "entries", "values", "fromEntries"
 		);
 
 		private static final JSShape OBJECT_PROTO_SHAPE = JSShape.createStaticPrototypeShape(OBJECT_PROTO_PROPS);
@@ -1521,6 +1575,10 @@ public class JSContext {
 			 }),
 			 false
 			);
+			proto.put("__lookupGetter__", makeMethod("__lookupGetter__", 1, (cx, thisObj, args) ->
+			 lookupAccessorProperty(thisObj, args.length > 0 ? args[0] : JSUndefined.INSTANCE, true)));
+			proto.put("__lookupSetter__", makeMethod("__lookupSetter__", 1, (cx, thisObj, args) ->
+			 lookupAccessorProperty(thisObj, args.length > 0 ? args[0] : JSUndefined.INSTANCE, false)));
 			return proto;
 		}
 
@@ -1767,10 +1825,186 @@ public class JSContext {
 				return Boolean.TRUE;
 			}));
 
+			ctor.put("hasOwn", makeMethod("hasOwn", 2, (cx, thisObj, args) ->
+			 objectHasOwn(args.length > 0 ? args[0] : JSUndefined.INSTANCE, args.length > 1 ? args[1] : JSUndefined.INSTANCE)));
+			ctor.put("assign", makeMethod("assign", 2, (cx, thisObj, args) -> {
+				if (args.length == 0) throw makeTypeError("Cannot convert undefined or null to object");
+				Object[] sources = args.length > 1 ? java.util.Arrays.copyOfRange(args, 1, args.length) : new Object[0];
+				return objectAssign(cx, args[0], sources);
+			}));
+			ctor.put("entries", makeMethod("entries", 1, (cx, thisObj, args) ->
+			 objectEntries(args.length > 0 ? args[0] : JSUndefined.INSTANCE)));
+			ctor.put("values", makeMethod("values", 1, (cx, thisObj, args) ->
+			 objectValues(args.length > 0 ? args[0] : JSUndefined.INSTANCE)));
+			ctor.put("fromEntries", makeMethod("fromEntries", 1, (cx, thisObj, args) ->
+			 objectFromEntries(cx, args.length > 0 ? args[0] : JSUndefined.INSTANCE)));
+
 			return ctor;
 		}
 
-		private static Object definePropertyCore(JSContext cx, Object target, Object propKey, Object descObj) {
+		// ---- ES2023 Object static methods (Phase 4f) ----
+
+		/** 22.1.3.5 Object.hasOwn(O, P) */
+		private static Object objectHasOwn(Object target, Object propKey) {
+			JSObject jsObj = requireObject(target, "Object.hasOwn");
+			if (propKey instanceof JSSymbol sym) return jsObj.hasOwnProperty(sym.getKey());
+			return jsObj.hasOwnProperty(JSOps.toPropertyKey(propKey));
+		}
+
+		/** OrdinaryOwnPropertyKeys 排序：整数索引升序在前，其余按创建顺序（ES 10.1.11.1）。 */
+		static List<String> orderedPropertyKeys(JSObject obj, boolean enumerableOnly) {
+			Collection<String> names = enumerableOnly ? obj.keys() : obj.getOwnPropertyNames();
+			List<Long>   indices = new ArrayList<>();
+			List<String> others  = new ArrayList<>();
+			for (String key : names) {
+				Long index = JSArray.parseIndex(key);
+				if (index != null) indices.add(index);
+				else others.add(key);
+			}
+			Collections.sort(indices);
+			List<String> ordered = new ArrayList<>(names.size());
+			for (Long index : indices) ordered.add(Long.toString(index));
+			ordered.addAll(others);
+			return ordered;
+		}
+
+		/** 20.1.2.1 Object.assign(target, ...sources) */
+		private static Object objectAssign(JSContext cx, Object target, Object[] sources) {
+			JSObject to = requireObject(target, "Object.assign");
+			for (Object source : sources) {
+				if (source == null || source == JSUndefined.INSTANCE) continue;
+				if (source instanceof JSObject from) {
+					for (String key : orderedPropertyKeys(from, true)) {
+						setWithThrow(to, key, from.get(key));
+					}
+					for (JSSymbol sym : from.getOwnPropertySymbols()) {
+						int symOffset = from.shape.getOffset(sym.getSymbolId());
+						if (symOffset >= 0 && from.shape.isEnumerable(symOffset)) {
+							setWithThrow(to, sym.getKey(), from.get(sym.getKey()));
+						}
+					}
+				}
+			}
+			return to;
+		}
+
+		/** 20.1.2.5 Object.entries(O) */
+		private static Object objectEntries(Object target) {
+			JSObject  to     = requireObject(target, "Object.entries");
+			JSArray   result = new JSArray();
+			for (String key : orderedPropertyKeys(to, true)) {
+				JSArray pair = new JSArray();
+				pair.push(key);
+				pair.push(to.get(key));
+				result.push(pair);
+			}
+			return result;
+		}
+
+		/** 20.1.2.23 Object.values(O) */
+		private static Object objectValues(Object target) {
+			JSObject to     = requireObject(target, "Object.values");
+			JSArray  result = new JSArray();
+			for (String key : orderedPropertyKeys(to, true)) result.push(to.get(key));
+			return result;
+		}
+
+		/** 20.1.2.2 Object.fromEntries(iterable) */
+		private static Object objectFromEntries(JSContext cx, Object iterable) {
+			if (iterable == null || iterable == JSUndefined.INSTANCE) {
+				throw makeTypeError("Cannot convert undefined or null to object");
+			}
+			JSObject result = new JSObject(currentObjectPrototype());
+			Iterator<?> it = JSOps.toIterator(cx != null ? cx : JSContext.current(), iterable);
+			while (it.hasNext()) {
+				Object entry = it.next();
+				if (!(entry instanceof JSObject entryObj)) {
+					throw makeTypeError("Iterator value " + entry + " is not an entry object");
+				}
+				Object key   = entryObj.get("0");
+				Object value = entryObj.get("1");
+				if (key instanceof JSSymbol sym) {
+					result.put(sym.getKey(), value);
+				} else {
+					result.put(JSOps.toPropertyKey(key), value);
+				}
+			}
+			return result;
+		}
+
+		/** 22.1.2.1 / 7.3.4 Set(O, P, V, true)：非可写/不可扩展目标必须抛 TypeError。 */
+		private static void setWithThrow(JSObject target, String key, Object value) {
+			int propId  = SymbolTable.id(key);
+			int offset  = target.shape.getOffset(propId);
+			boolean exists = offset >= 0 && (target.isDoubleSlot(offset) || target.getRawObjectSlot(offset) != JSObject.NOT_FOUND);
+			if (!exists) {
+				if (!target.isExtensible()) {
+					throw makeTypeError("Cannot add property " + key + ", object is not extensible");
+				}
+				target.put(key, value);
+				return;
+			}
+			if (target.shape.isAccessor(offset)) {
+				Object raw = target.getRawObjectSlot(offset);
+				if (raw instanceof PropertyAccessor accessor && accessor.setter != null) {
+					try {
+						accessor.setter.call(null, target, new Object[]{ value });
+					} catch (RuntimeException | Error e) {
+						throw e;
+					} catch (Throwable t) {
+						throw new RuntimeException(t);
+					}
+					return;
+				}
+				throw makeTypeError("Cannot set property " + key + " of object which has only a getter");
+			}
+			if (!target.shape.isWritable(offset)) {
+				throw makeTypeError("Cannot assign to read only property '" + key + "' of object");
+			}
+			target.put(key, value);
+		}
+
+		/** 普通对象/桥接对象 -> JSObject；原语按 ToObject 语义返回包装原型无关的空壳（仅用于属性读取路径以外的调用）。 */
+		private static JSObject requireObject(Object value, String method) {
+			if (value == null || value == JSUndefined.INSTANCE) {
+				throw makeTypeError(method + " called on null or undefined");
+			}
+			if (value instanceof JSBridgedObject bridged && bridged.getJSObject() != null) {
+				return bridged.getJSObject();
+			}
+			if (value instanceof JSObject jsObj) return jsObj;
+			throw makeTypeError(method + " called on non-object");
+		}
+
+		/** Annex B B.2.2.1/B.2.2.2 Object.prototype.__lookupGetter__/__lookupSetter__ */
+		private static Object lookupAccessorProperty(Object thisObj, Object propKey, boolean getter) {
+			if (thisObj == null || thisObj == JSUndefined.INSTANCE) {
+				throw makeTypeError("Cannot convert undefined or null to object");
+			}
+			String name;
+			int    propId;
+			if (propKey instanceof JSSymbol sym) {
+				name = sym.getKey();
+				propId = sym.getSymbolId();
+			} else {
+				name = JSOps.toPropertyKey(propKey);
+				propId = SymbolTable.id(name);
+			}
+			for (JSObject current = (thisObj instanceof JSObject o ? o : null); current != null; current = current.getPrototype()) {
+				int offset = current.shape.getOffset(propId);
+				if (offset < 0) continue;
+				Object raw = current.getRawObjectSlot(offset);
+				if (raw == JSObject.NOT_FOUND) continue;
+				if (current.shape.isAccessor(offset) && raw instanceof PropertyAccessor accessor) {
+					JSFunction fn = getter ? accessor.getter : accessor.setter;
+					return fn != null ? fn : JSUndefined.INSTANCE;
+				}
+				return JSUndefined.INSTANCE;
+			}
+			return JSUndefined.INSTANCE;
+		}
+
+		static Object definePropertyCore(JSContext cx, Object target, Object propKey, Object descObj) {
 			if (!(target instanceof JSObject || target instanceof JSBridgedObject)) {
 				throw makeTypeError("Object.defineProperty called on non-object");
 			}
@@ -2027,7 +2261,7 @@ public class JSContext {
 			return target;
 		}
 
-		private static Object getOwnPropertyDescriptorCore(JSContext cx, Object target, Object propKey) {
+		static Object getOwnPropertyDescriptorCore(JSContext cx, Object target, Object propKey) {
 			if (target == null || target == JSUndefined.INSTANCE) {
 				throw makeTypeError("Cannot convert undefined or null to object");
 			}
@@ -2109,7 +2343,7 @@ public class JSContext {
 		 "map", "forEach", "find", "findIndex", "some", "every",
 		 "includes", "indexOf", "lastIndexOf", "slice", "splice",
 		 "concat", "push", "pop", "shift", "unshift", "reverse",
-		 "fill", "flat", "toString", "join",
+		 "fill", "flat", "toString", "join", "toLocaleString",
 		 "at", "copyWithin", "findLast", "findLastIndex", "flatMap",
 		 "toReversed", "toSorted", "toSpliced", "with", "keys", "entries"
 		);
@@ -2685,6 +2919,28 @@ public class JSContext {
 				return Boolean.FALSE;
 			}));
 
+			proto.put("toLocaleString", makeMethod("toLocaleString", 0, (cx, thisObj, args) -> {
+				Object O = toObject(thisObj);
+				long len = toLength(O);
+				StringBuilder sb = new StringBuilder();
+				for (long i = 0; i < len; i++) {
+					if (i > 0) sb.append(',');
+					Object el = getProperty(O, i);
+					if (el == null || el == JSUndefined.INSTANCE) continue;
+					Object fn = el instanceof JSObject eo ? eo.get("toLocaleString") : JSUndefined.INSTANCE;
+					if (fn instanceof JSFunction f) {
+						try {
+							el = f.call(cx, el, new Object[0]);
+						} catch (RuntimeException | Error ex) {
+							throw ex;
+						} catch (Throwable t) {
+							throw new RuntimeException(t);
+						}
+					}
+					sb.append(JSOps.toStr(el));
+				}
+				return sb.toString();
+			}));
 			proto.put("join", makeMethod("join", 1, (cx, thisObj, args) -> {
 				Object O   = toObject(thisObj);
 				long   len = toLength(O);
@@ -3885,7 +4141,29 @@ public class JSContext {
 		 * Must be installed on every per-realm Error constructor after context isolation; the
 		 * static {@link #ERROR} instance is only the fallback used when no context is current.
 		 */
+		/** 判断对象原型链上是否存在 name/message/toString 形态的 Error 原型（Error.isError 兜底）。 */
+		private static boolean isErrorPrototypeChain(JSObject obj) {
+			for (JSObject current = obj.getPrototype(); current != null; current = current.getPrototype()) {
+				Object name = current.get("name");
+				if (name != JSUndefined.INSTANCE && name != null && current.hasOwnProperty("message")
+				 && current.hasOwnProperty("toString")) {
+					return true;
+				}
+			}
+			return false;
+		}
+
 		static void installErrorStatics(JSObject ctor) {
+			// ES2025 Error.isError(arg)（含跨 realm 的 Error 实例判定）
+			ctor.put("isError", makeMethod("isError", 1, (cx, thisObj, args) -> {
+				Object value = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				if (!(value instanceof JSObject obj)) return Boolean.FALSE;
+				String tag = JSOps.toStr(obj.get(JSSymbol.TO_STRING_TAG.getKey()));
+				if ("Error".equals(tag)) return Boolean.TRUE;
+				return obj.hasOwnProperty("message") && obj.getPrototype() != null
+				 && obj.getPrototype().hasOwnProperty("toString")
+				 && isErrorPrototypeChain(obj);
+			}));
 			ctor.put("captureStackTrace", makeMethod("captureStackTrace", 2, (cx, thisObj, args) -> {
 				if (args.length > 0 && args[0] instanceof JSObject target) {
 					Object ctorOpt = args.length > 1 ? args[1] : null;
@@ -4150,6 +4428,121 @@ public class JSContext {
 					throw new RuntimeException(t);
 				}
 			}));
+
+			reflect.put("apply", makeMethod("apply", 3, (cx, thisObj, args) -> {
+				if (args.length < 3) throw makeTypeError("Reflect.apply requires 3 arguments");
+				Object target = args[0];
+				if (!(target instanceof JSFunction fn) || target instanceof JSBuiltinConstructor) {
+					throw makeTypeError("Reflect.apply target must be a function");
+				}
+				Object[] callArgs = createListFromArrayLike(args[2], false);
+				try {
+					return fn.call(cx, args[1], callArgs);
+				} catch (Throwable t) {
+					if (t instanceof RuntimeException re) throw re;
+					throw new RuntimeException(t);
+				}
+			}));
+
+			reflect.put("defineProperty", makeMethod("defineProperty", 3, (cx, thisObj, args) -> {
+				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				if (!(target instanceof JSObject)) throw makeTypeError("Reflect.defineProperty called on non-object");
+				try {
+					LazyObject.definePropertyCore(cx, target, args.length > 1 ? args[1] : JSUndefined.INSTANCE,
+					 args.length > 2 ? args[2] : JSUndefined.INSTANCE);
+					return Boolean.TRUE;
+				} catch (JSOps.JSException e) {
+					Object name = e.value instanceof JSObject err ? err.get("name") : null;
+					if (name != null && name != JSUndefined.INSTANCE && "TypeError".equals(JSOps.toStr(name))) {
+						return Boolean.FALSE;
+					}
+					throw e;
+				}
+			}));
+
+			reflect.put("deleteProperty", makeMethod("deleteProperty", 2, (cx, thisObj, args) -> {
+				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				if (!(target instanceof JSObject jsObj)) throw makeTypeError("Reflect.deleteProperty called on non-object");
+				Object key = args.length > 1 ? args[1] : JSUndefined.INSTANCE;
+				if (key instanceof JSSymbol sym) {
+					jsObj.delete(sym.getKey());
+				} else {
+					jsObj.delete(JSOps.toPropertyKey(key));
+				}
+				return Boolean.TRUE;
+			}));
+
+			reflect.put("get", makeMethod("get", 2, (cx, thisObj, args) -> {
+				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				if (!(target instanceof JSObject jsObj)) throw makeTypeError("Reflect.get called on non-object");
+				Object key = args.length > 1 ? args[1] : JSUndefined.INSTANCE;
+				String name = key instanceof JSSymbol sym ? sym.getKey() : JSOps.toPropertyKey(key);
+				Object receiver = args.length > 2 ? args[2] : jsObj;
+				return jsObj.get(name, receiver);
+			}));
+
+			reflect.put("getOwnPropertyDescriptor", makeMethod("getOwnPropertyDescriptor", 2, (cx, thisObj, args) -> {
+				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				if (!(target instanceof JSObject)) throw makeTypeError("Reflect.getOwnPropertyDescriptor called on non-object");
+				return LazyObject.getOwnPropertyDescriptorCore(cx, target, args.length > 1 ? args[1] : JSUndefined.INSTANCE);
+			}));
+
+			reflect.put("getPrototypeOf", makeMethod("getPrototypeOf", 1, (cx, thisObj, args) -> {
+				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				if (!(target instanceof JSObject jsObj)) throw makeTypeError("Reflect.getPrototypeOf called on non-object");
+				return jsObj.getPrototype();
+			}));
+
+			reflect.put("has", makeMethod("has", 2, (cx, thisObj, args) -> {
+				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				if (!(target instanceof JSObject jsObj)) throw makeTypeError("Reflect.has called on non-object");
+				Object key = args.length > 1 ? args[1] : JSUndefined.INSTANCE;
+				return jsObj.has(key instanceof JSSymbol sym ? sym.getKey() : JSOps.toPropertyKey(key));
+			}));
+
+			reflect.put("isExtensible", makeMethod("isExtensible", 1, (cx, thisObj, args) -> {
+				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				if (!(target instanceof JSObject jsObj)) throw makeTypeError("Reflect.isExtensible called on non-object");
+				return jsObj.isExtensible();
+			}));
+
+			reflect.put("ownKeys", makeMethod("ownKeys", 1, (cx, thisObj, args) -> {
+				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				if (!(target instanceof JSObject jsObj)) throw makeTypeError("Reflect.ownKeys called on non-object");
+				JSArray keys = new JSArray();
+				for (String name : LazyObject.orderedPropertyKeys(jsObj, false)) keys.push(name);
+				for (JSSymbol sym : jsObj.getOwnPropertySymbols()) keys.push(sym);
+				return keys;
+			}));
+
+			reflect.put("preventExtensions", makeMethod("preventExtensions", 1, (cx, thisObj, args) -> {
+				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				if (!(target instanceof JSObject jsObj)) throw makeTypeError("Reflect.preventExtensions called on non-object");
+				jsObj.preventExtensions();
+				return Boolean.TRUE;
+			}));
+
+			reflect.put("set", makeMethod("set", 3, (cx, thisObj, args) -> {
+				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				if (!(target instanceof JSObject jsObj)) throw makeTypeError("Reflect.set called on non-object");
+				Object key = args.length > 1 ? args[1] : JSUndefined.INSTANCE;
+				Object value = args.length > 2 ? args[2] : JSUndefined.INSTANCE;
+				String name = key instanceof JSSymbol sym ? sym.getKey() : JSOps.toPropertyKey(key);
+				jsObj.put(name, value);
+				return Boolean.TRUE;
+			}));
+
+			reflect.put("setPrototypeOf", makeMethod("setPrototypeOf", 2, (cx, thisObj, args) -> {
+				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+				if (!(target instanceof JSObject jsObj)) throw makeTypeError("Reflect.setPrototypeOf called on non-object");
+				Object proto = args.length > 1 ? args[1] : JSUndefined.INSTANCE;
+				if (proto != null && !(proto instanceof JSObject)) {
+					throw makeTypeError("Object prototype may only be an Object or null");
+				}
+				jsObj.setPrototype(proto == null ? null : (JSObject) proto);
+				return Boolean.TRUE;
+			}));
+
 			return reflect;
 		}
 	}
@@ -5088,11 +5481,11 @@ public class JSContext {
 		 "constructor", "getTime", "valueOf", "toString", "toUTCString", "toGMTString",
 		 "toISOString", "toJSON", "toDateString", "toTimeString",
 		 "getFullYear", "getUTCFullYear", "getMonth", "getUTCMonth", "getDate", "getUTCDate",
-		 "getDay", "getUTCDay", "getHours", "getUTCHours", "getMinutes", "getUTCMinutes",
+		 "getDay", "getUTCDay", "getYear", "getHours", "getUTCHours", "getMinutes", "getUTCMinutes",
 		 "getSeconds", "getUTCSeconds", "getMilliseconds", "getUTCMilliseconds", "getTimezoneOffset",
 		 "setTime", "setMilliseconds", "setUTCMilliseconds", "setSeconds", "setUTCSeconds",
 		 "setMinutes", "setUTCMinutes", "setHours", "setUTCHours", "setDate", "setUTCDate",
-		 "setMonth", "setUTCMonth", "setFullYear", "setUTCFullYear"
+		 "setMonth", "setUTCMonth", "setFullYear", "setUTCFullYear", "setYear"
 		);
 
 		private static final DateTimeFormatter UTC_FORMATTER = DateTimeFormatter.ofPattern("EEE, dd MMM yyyy HH:mm:ss 'GMT'", Locale.US).withZone(ZoneOffset.UTC);
@@ -5445,6 +5838,29 @@ public class JSContext {
 				cal.setTimeInMillis((long) t);
 				if (args.length > 0) cal.set(Calendar.MONTH, JSOps.toInt(args[0]));
 				if (args.length > 1) cal.set(Calendar.DAY_OF_MONTH, JSOps.toInt(args[1]));
+				double newT = (double) cal.getTimeInMillis();
+				d.setTime(newT);
+				return newT;
+			}));
+			proto.put("getYear", makeMethod("getYear", 0, (cx, thisObj, args) -> {
+				if (!(thisObj instanceof JSDate d)) throw makeTypeError("this is not a Date object");
+				double t = d.getTime();
+				if (Double.isNaN(t)) return Double.NaN;
+				Calendar cal = Calendar.getInstance();
+				cal.setTimeInMillis((long) t);
+				return (double) (cal.get(Calendar.YEAR) - 1900);
+			}));
+			proto.put("setYear", makeMethod("setYear", 1, (cx, thisObj, args) -> {
+				if (!(thisObj instanceof JSDate d)) throw makeTypeError("this is not a Date object");
+				double t = d.getTime();
+				if (Double.isNaN(t)) { d.setTime(Double.NaN); return Double.NaN; }
+				double y = JSOps.toDouble(args.length > 0 ? args[0] : JSUndefined.INSTANCE);
+				if (Double.isNaN(y)) { d.setTime(Double.NaN); return Double.NaN; }
+				long year = (long) y;
+				if (year >= 0 && year <= 99) year += 1900;
+				Calendar cal = Calendar.getInstance();
+				cal.setTimeInMillis((long) t);
+				cal.set(Calendar.YEAR, (int) year);
 				double newT = (double) cal.getTimeInMillis();
 				d.setTime(newT);
 				return newT;

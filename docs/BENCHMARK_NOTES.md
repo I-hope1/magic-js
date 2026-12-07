@@ -148,3 +148,14 @@ Warm-JVM breakdown (`n=20`, median total `82.52 ms`):
   - Non-unicode patterns keep ES Annex B semantics: `\p`/`\P` are identity escapes (match literal `p`/`P`) and the braces stay literal — previously Java would have silently applied Unicode property semantics without the `u` flag.
 - **Parse-time early errors**: `JSParser` now validates regex-literal property escapes while parsing, so `/\p{ASCII=F}/u` throws a parse-phase `SyntaxError` as required by `negative: phase: parse` Test262 tests (runtime `new RegExp(...)` validation is unchanged in `JSRegExp`).
 - Measured on the isolated 1,226-case `built-ins/RegExp/property-escapes` subset (dev jar): **296 → 774 PASS (+478), 0 lost**. Remaining failures are Script_Extensions exact-set mismatches (approx) and Unicode-17-vs-Java-15.1 data differences plus ES2024 string properties (need `v` flag support).
+
+### Phase 4f: missing built-ins batch (Object statics, Reflect, Date/regexp annexes, Math)
+- **Object**: `hasOwn`, `assign`, `entries`, `values`, `fromEntries` with `OrdinaryOwnPropertyKeys` ordering (integer indices ascending, then insertion order), symbol-keyed own enumerable properties in `assign`, and `Set(..., Throw=true)` semantics (`assign` now throws `TypeError` when the target property is non-writable/non-extensible, matching `built-ins/Object/assign/target-*` tests).
+- **Reflect**: full `apply`/`construct`/`defineProperty`/`deleteProperty`/`get`/`getOwnPropertyDescriptor`/`getPrototypeOf`/`has`/`isExtensible`/`ownKeys`/`preventExtensions`/`set`/`setPrototypeOf` surface (only `construct` existed before), with object checks, `defineProperty` returning `false` on `TypeError`, and own-key ordering.
+- **Object.prototype annex B**: `__lookupGetter__` / `__lookupSetter__` walk the prototype chain and inspect `PropertyAccessor` slots.
+- **Error.isError** (ES2025): prototype-chain/`Symbol.toStringTag` based recognition.
+- **Date annex B**: `getYear`/`setYear` (2-digit windowing).
+- **RegExp annex B**: `RegExp.prototype.compile` recompiles in place (`JSRegExp` pattern/flags fields became mutable via a shared `compileInternal`).
+- **Array.prototype.toLocaleString**: element-wise `toLocaleString` with `,` separator and `null`/`undefined` empty.
+- **Math**: added `expm1`, `log1p`, `sinh`, `cosh`, `tanh`, `asinh`, `acosh`, `atanh`, `sumPrecise` (BigDecimal exact accumulation for finite inputs, NaN/±Infinity rules); `JSMathFunction` now carries own non-writable/non-enumerable `name`/`length` (previously every `Math.x` failed descriptor checks).
+- Measured on the isolated 2,450-case subset (`Object/hasOwn|assign|entries|values|fromEntries|prototype/__lookup*`, `Reflect/**`, `Date/prototype`, `annexB/Date/setYear`, `RegExp/prototype/compile`, `Array/prototype/toLocaleString`, `Math/**`, `Error/isError`) with the dev jar: **1,220 -> 1,892 PASS (+672), 0 lost**.
