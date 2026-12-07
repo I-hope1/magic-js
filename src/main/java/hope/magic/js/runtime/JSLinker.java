@@ -1451,6 +1451,12 @@ public class JSLinker {
 		if (target == null || target == JSUndefined.INSTANCE) return;
 
 		if (target instanceof JSObject jsObj) {
+			if (jsObj instanceof JSContext.JSProxy proxy) {
+				if (!proxy.setChecked(propName, value, proxy) && site.isStrict()) {
+					throw JSContext.makeTypeError("Cannot assign to read only property '" + propName + "' of proxy");
+				}
+				return;
+			}
 			boolean isPrototype = jsObj.getProtoSwitchPoint() != null || jsObj.isArrayPrototype() || jsObj.isProtectedMathObject;
 			if (isPrototype) {
 				if (site.isStrict()) jsObj.putStrict(propName, value); else jsObj.put(propName, value);
@@ -1738,6 +1744,12 @@ public class JSLinker {
 	}
 
 	public static void setPropDoubleFallback(ChainedCallSite site, Object target, double value, String propName) {
+		if (target instanceof JSContext.JSProxy proxy) {
+			if (!proxy.setChecked(propName, value, proxy) && site.isStrict()) {
+				throw JSContext.makeTypeError("Cannot assign to read only property '" + propName + "' of proxy");
+			}
+			return;
+		}
 		if (site.getPropId() < 0) site.setPropId(SymbolTable.id(propName));
 		if (target == null || target == JSUndefined.INSTANCE) return;
 
@@ -3179,6 +3191,10 @@ public class JSLinker {
 
 		if (ctor instanceof JSContext.JSBuiltinMethod bm) {
 			throw JSContext.makeTypeError(bm.getMethodName() + " is not a constructor");
+		}
+
+		if (ctor instanceof JSContext.JSProxy proxy) {
+			return proxy.constructTrap(args, ctor);
 		}
 
 		// 防止提前加载

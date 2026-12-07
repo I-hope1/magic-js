@@ -175,10 +175,13 @@ public class Phase3SealFreezeTest {
 			var rSloppyIgnored = (r.lastIndex === 0);
 			var rStrictThrew = throwsTE(function() { 'use strict'; r.lastIndex = 5; });
 
-			// 2. Proxy must NOT silently freeze wrapper shape
-			var p = new Proxy({}, {});
-			var pFreezeThrew = throwsTE(function() { Object.freeze(p); });
-			var pSealThrew = throwsTE(function() { Object.seal(p); });
+			// 2. Proxy [[PreventExtensions]]/[[OwnPropertyKeys]] 完整实现：freeze/seal 按规范生效
+			var p = new Proxy({ x: 1 }, {});
+			Object.freeze(p);
+			var pFreezeOk = Object.isFrozen(p) === true;
+			var p2 = new Proxy({ y: 1 }, {});
+			Object.seal(p2);
+			var pSealOk = Object.isSealed(p2) === true && Object.isFrozen(p2) === false;
 
 			// 3. Array: isSealed(preventExtensions([])) === true, isFrozen === false, freeze/seal implemented
 			var emptyArr = Object.preventExtensions([]);
@@ -189,7 +192,7 @@ public class Phase3SealFreezeTest {
 			var aFreezeOk = Object.isFrozen(aFrozen) === true && Object.isSealed(aFrozen) === true;
 			var aSealOk = Object.isSealed(aSealed) === true && Object.isFrozen(aSealed) === false;
 
-			[rPeNotFrozen, rNowFrozen, rSloppyIgnored, rStrictThrew, pFreezeThrew, pSealThrew,
+			[rPeNotFrozen, rNowFrozen, rSloppyIgnored, rStrictThrew, pFreezeOk, pSealOk,
 			 aEmptySealed, aEmptyNotFrozen, aFreezeOk, aSealOk].join(',');
 		""");
 		assertEquals("true,true,true,true,true,true,true,true,true,true", res);

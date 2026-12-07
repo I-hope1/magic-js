@@ -284,6 +284,12 @@ public class JSObject {
 		return this.shape.extensible;
 	}
 
+	/** [[PreventExtensions]] 布尔结果版本（Reflect.preventExtensions 需要）。 */
+	public boolean preventExtensionsChecked() {
+		preventExtensions();
+		return true;
+	}
+
 	public void preventExtensions() {
 		if (this.shape.extensible) {
 			this.shape = this.shape.preventExtensions();
@@ -315,11 +321,28 @@ public class JSObject {
 		return this.shape.isFrozenShape();
 	}
 
+	/** [[Set]] 的布尔结果版本（Reflect.set / Proxy set trap 需要）：默认走 put 并返回 true。 */
+	public boolean setChecked(String key, Object value, Object receiver) {
+		put(key, value);
+		return true;
+	}
+
+	/** [[Delete]] 的布尔结果版本：默认删除成功返回 true。 */
+	public boolean deleteChecked(String key) {
+		delete(key);
+		return true;
+	}
+
 	/** OrdinarySetPrototypeOf：返回 false 表示不可扩展且原型不同（供 Reflect/Object.setPrototypeOf 使用）。 */
 	public boolean setPrototypeOfChecked(JSObject prototype) {
 		if (!isExtensible() && getPrototype() != prototype) return false;
 		setPrototype(prototype);
 		return true;
+	}
+
+	/** 内部原型槽（不触发 Proxy [[GetPrototypeOf]] trap；仅用于宿主内部成环/身份检查）。 */
+	public JSObject internalGetPrototype() {
+		return this.prototype;
 	}
 
 	public void setPrototype(JSObject prototype) {
@@ -343,7 +366,8 @@ public class JSObject {
 				if (cur == this) {
 					throw JSContext.makeTypeError("Cyclic __proto__ value");
 				}
-				cur = cur.getPrototype();
+				// 使用内部原型槽：成环检查不应触发 Proxy 的 [[GetPrototypeOf]] trap
+				cur = cur.internalGetPrototype();
 			}
 		}
 		if (this.shape != null && this.shape.rootShape != JSShape.ROOT) {

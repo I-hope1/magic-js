@@ -1383,8 +1383,7 @@ public class JSOps {
 			return true;
 		}
 		if (target instanceof JSObject obj) {
-			obj.delete(toPropertyKey(key));
-			return true;
+			return obj.deleteChecked(toPropertyKey(key));
 		}
 		if (target instanceof Map<?, ?> map) {
 			map.remove(key);

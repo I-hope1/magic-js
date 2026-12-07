@@ -546,6 +546,9 @@ public class JSJavaInterop {
 	}
 
 	public static Object newGeneric(Object ctor, Object[] args, Object newTarget) throws Throwable {
+		if (ctor instanceof JSContext.JSProxy proxy) {
+			return proxy.constructTrap(args, newTarget);
+		}
 		if (ctor instanceof Class<?> clazz) {
 			if (clazz.isArray()) {
 				int      arity         = args.length;
@@ -625,6 +628,7 @@ public class JSJavaInterop {
 
 	public static boolean isConstructor(Object ctor) {
 		if (ctor == null || ctor == JSUndefined.INSTANCE) return false;
+		if (ctor instanceof JSContext.JSProxy proxy) return isConstructor(proxy.target);
 		if (ctor instanceof Class<?>) return true;
 		if (ctor instanceof JSContext.JSBuiltinMethod) return false;
 		if (JSContext.isBuiltinSymbolCtor(ctor)) return false;

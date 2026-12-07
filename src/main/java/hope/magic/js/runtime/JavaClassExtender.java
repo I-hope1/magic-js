@@ -82,6 +82,11 @@ public final class JavaClassExtender {
 			this.fn = fn;
 		}
 
+		public JSFunctionObject(hope.magic.js.runtime.JSShape shape, JSObject prototype, JSFunction fn) {
+			super(shape, prototype);
+			this.fn = fn;
+		}
+
 		@Override
 		public Object call(JSContext cx, Object thisObj, Object[] args) throws Throwable {
 			return fn.call(cx, thisObj, args);
