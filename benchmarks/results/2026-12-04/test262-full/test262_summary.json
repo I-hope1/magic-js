@@ -1,7 +1,7 @@
 {
   "date": "2026-12-07",
   "mode": "FULL",
-  "magic_js_commit": "6d7ef996b9a886ec5a2d299db8b752d25438f3fc",
+  "magic_js_commit": "4de1feb031eba6a1f0797c0ef7fcc9435b176ec7",
   "test262_commit": "b0f0d0972a66d8d35665c16edba725889faef15b",
   "max_per_subdir": 0,
   "chunk_size": 500,
@@ -12,21 +12,21 @@
   "magic": {
     "engine": "magic",
     "total_cases": 103180,
-    "passed": 34074,
-    "target_scope_passed": 32130,
+    "passed": 34590,
+    "target_scope_passed": 32566,
     "static_intentionally_unsupported_total": 26546,
-    "intentionally_unsupported_failed": 24570,
+    "intentionally_unsupported_failed": 24490,
     "not_yet_implemented": 15974,
-    "real_defect": 28407,
-    "timeout_or_crash": 155,
-    "timeout_count": 130,
-    "neg_passed": 5928,
-    "neg_failed": 2871,
-    "neg_in_scope_passed": 4012,
-    "neg_in_scope_failed": 2203,
-    "overall_pass_rate_pct": 33.02,
+    "real_defect": 27969,
+    "timeout_or_crash": 157,
+    "timeout_count": 132,
+    "neg_passed": 6218,
+    "neg_failed": 2581,
+    "neg_in_scope_passed": 4260,
+    "neg_in_scope_failed": 1955,
+    "overall_pass_rate_pct": 33.52,
     "target_scope_cases": 76634,
-    "target_scope_pass_rate_pct": 41.93,
+    "target_scope_pass_rate_pct": 42.5,
     "by_top_dir": {
       "annexB": {
         "INTENTIONALLY_UNSUPPORTED": 58,
@@ -35,9 +35,9 @@
         "NOT_YET_IMPLEMENTED": 4
       },
       "built-ins": {
-        "INTENTIONALLY_UNSUPPORTED": 14573,
-        "REAL_DEFECT": 8572,
-        "PASS": 18189,
+        "INTENTIONALLY_UNSUPPORTED": 14493,
+        "REAL_DEFECT": 8136,
+        "PASS": 18705,
         "NOT_YET_IMPLEMENTED": 6101,
         "TIMEOUT_OR_CRASH": 50
       },
@@ -46,10 +46,10 @@
         "PASS": 82
       },
       "language": {
-        "REAL_DEFECT": 18894,
+        "REAL_DEFECT": 18892,
         "PASS": 14720,
         "NOT_YET_IMPLEMENTED": 9869,
-        "TIMEOUT_OR_CRASH": 98,
+        "TIMEOUT_OR_CRASH": 100,
         "INTENTIONALLY_UNSUPPORTED": 1128
       },
       "staging": {
@@ -233,9 +233,9 @@
         "PASS": 72
       },
       "built-ins/RegExp": {
-        "PASS": 1552,
-        "REAL_DEFECT": 1774,
-        "INTENTIONALLY_UNSUPPORTED": 430
+        "PASS": 2068,
+        "REAL_DEFECT": 1338,
+        "INTENTIONALLY_UNSUPPORTED": 350
       },
       "built-ins/RegExpStringIteratorPrototype": {
         "REAL_DEFECT": 34
@@ -551,8 +551,8 @@
       },
       "language/identifiers": {
         "PASS": 168,
-        "REAL_DEFECT": 359,
-        "TIMEOUT_OR_CRASH": 8
+        "REAL_DEFECT": 357,
+        "TIMEOUT_OR_CRASH": 10
       },
       "language/import": {
         "NOT_YET_IMPLEMENTED": 4,
@@ -668,20 +668,20 @@
       },
       "ES2016+": {
         "PASS": 7675,
-        "REAL_DEFECT": 3267,
-        "TIMEOUT_OR_CRASH": 28,
+        "REAL_DEFECT": 3265,
+        "TIMEOUT_OR_CRASH": 30,
         "NOT_YET_IMPLEMENTED": 1119
       },
       "ES2016-2020": {
-        "PASS": 2308,
-        "REAL_DEFECT": 2294,
+        "PASS": 2744,
+        "REAL_DEFECT": 1858,
         "NOT_YET_IMPLEMENTED": 8505,
         "TIMEOUT_OR_CRASH": 6
       },
       "ES2021+": {
-        "INTENTIONALLY_UNSUPPORTED": 15691,
+        "INTENTIONALLY_UNSUPPORTED": 15611,
         "REAL_DEFECT": 7999,
-        "PASS": 3958,
+        "PASS": 4038,
         "NOT_YET_IMPLEMENTED": 3734,
         "TIMEOUT_OR_CRASH": 36
       },
@@ -706,13 +706,12 @@
         "PASS": 709,
         "TIMEOUT_OR_CRASH": 7
       }
-    },
-    "magic_js_commit": "6d7ef996b9a886ec5a2d299db8b752d25438f3fc"
+    }
   },
   "notes": [
-    "Phase 4d full run: jar built from working tree equivalent to commit 6d7ef99 (runner records HEAD 9887440 because the run started before the commit); magic-js code under test = Phase 4d String.prototype.",
-    "PASS 32205 -> 34074 (+1869 vs Phase 4c archived baseline), 0 hard regressions, 0 timeout flips. ES5 12006/15221 = 78.9%; target scope 32130/76634 = 41.9%; peak metaspace 89.9 MB.",
-    "Earlier 4d pre-fix full run (String work without the 10-file regression fixes) already showed +1849 but flagged 20 hard regressions; those were fixed and individually re-verified PASS before this final run.",
-    "staging/sm/Math/exp-exact.js strict/non-strict remain FAIL in this JDK21 environment (reproduced at Phase 3b baseline 664b68b: Math.exp(1) != Math.E); environment delta, not a code regression."
+    "Phase 4e full run (commit 4de1feb): PASS 34074 -> 34590 (+516 vs Phase 4d baseline), 0 hard regressions, 0 timeout flips; ES2016-2020 2308 -> 2744 due to Unicode property escapes.",
+    "ES5 12006/15221 = 78.9%; target scope 32566/76634 = 42.5%; peak metaspace 89.9 MB.",
+    "Remaining property-escape failures: Script_Extensions exact-set mismatches (approximated by Script; Java Pattern has no scx) and Unicode-17-vs-JDK21(15.1) data differences, plus ES2024 v-flag string properties.",
+    "staging/sm/Math/exp-exact.js strict/non-strict still fail in this JDK21 environment (reproduced at Phase 3b baseline 664b68b); environment delta, not a code regression."
   ]
 }
