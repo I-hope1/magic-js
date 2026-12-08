@@ -243,6 +243,31 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   `thisObj` 而不是函数，改造后运行时抛 `TypeError: Cannot cast JSObject to MagicJSFunction_N`；
   现有设计中函数实例只能动态绑定，此方向不可行（除非改调用站点的参数布局）。
 
+### P11 分配字节路线平台期评估 + Node 对比基准入库（本轮无引擎改动）
+
+P8→P10 三轮把 splay 的分配字节从 1438MB 降到 1031MB（-28.3%），splay 从 4.5x 降到 3.7x。本轮先评估
+"继续瘦身"还剩多少空间，再决定是否值得动对象数量这一项；结论是**分配字节路线已进入平台期**：
+
+- 现在每 payload（5 层二叉树）约 63 个对象、约 17KB：32 个叶子 JSObject（112B）+ 31 个内部节点
+  JSObject（112B）+ 32 个 JSArray（152B）+ 32 个 `double[10]`（96B）+ 32 个字符串（String+byte[]）。
+- JSObject 从 160→112B 已削减 30%，但**字段银行**（4 个 double 槽 32B + 8 个引用槽 32B）已接近
+  下限：引用槽 8 个是 IC 快速路径的前提（`FastAccessor.getSlotNObject` 与 P4 的融合相等 IC 都绑定
+  offset < 8），double 槽 4 个覆盖了实测全部对象；再砍要么破坏 IC 布局，要么让常见对象走 overflow。
+- JSArray 剩余可减字段只有 `frozenDoubleElems`/`frozenElems`/`sparse` 三个冷字段（约 12B，合并可再省
+  8B ≈ -5% 数组体积），但涉及 ~40 处读写点，收益（splay 约 -1.5%）与回归风险不成正比。
+- 因此**下一个数量级杠杆是对象数量而不是体积**：数组字面量（`[0..9]`，每 payload 32 个）如果支持
+  "常量模板 + 写时复制"（COW），可一次省掉 32 个 `double[10]` 与 32 次 DASTORE —— 单 payload 分配
+  字节约 -15%。但这需要覆盖全部数组写路径（setIndex/push/pop/shift/unshift/splice/sort/reverse/fill/
+  copyWithin + arraycopy 型写入），必须配合完整 Test262 数组用例回归，故列为下一轮的主攻项。
+- DB/richards 的瓶颈仍在调用分派（invokeBasic 边界占 25-30%），P6 已证伪"单态桥接"与"字节码内联
+  IC"两条路；新的可行方向是把 `getProp + invoke` 融合成单个 indy 站点（每次方法调用少一次
+  MutableCallSite 边界），留待后续评估。
+
+本轮同时把 Node 对比基准脚本入库（`benchmarks/run_nodejs_compare.py`，与之前各轮使用的
+`/tmp/perf/suite.py` 相同：MagicJS CLI vs Node v26 交错 3 次取中位数），使"magic/node 倍数"可复现。
+当前快照（P10）：splay 3.71x、deltablue 17.13x、richards 11.71x、intCrypto 2.44x、polyDeltaBlue 3.75x、
+rayTrace 0.69x、navierDense 1.91x。
+
 ### P10 JSObject/JSArray 冷字段合并（JSObject 128B→112B，splay -7.8%，DB -3.8%）
 
 延续 P9 的"少分配字节"路线。P9 把 prim 银行收到 4 个后，JSObject 仍有 128B，其中一大块是**极少使用的
