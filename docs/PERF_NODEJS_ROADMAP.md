@@ -243,6 +243,53 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   `thisObj` 而不是函数，改造后运行时抛 `TypeError: Cannot cast JSObject to MagicJSFunction_N`；
   现有设计中函数实例只能动态绑定，此方向不可行（除非改调用站点的参数布局）。
 
+### P12 全常量 double 数组字面量的站点模板共享（写时复制）：分配字节再 -15.9%，splay -4.7%
+
+P11 的结论是"下一个杠杆是对象**数量**而不是体积"，最大单项就是数组字面量：splay 每 payload 有 32 个
+`[0..9]`，这些字面量的元素是**编译期常量**，所以同一站点每次执行都在构造完全相同的 `double[10]` 并写入
+10 个元素——既分配又填充，纯属重复劳动。
+
+改动：
+
+1. **编译期**（`JSCompiler.compileArrayLiteral`）：当数组字面量的所有元素都是**数值常量字面量**时，
+   不再每次 `new double[n]` + 填充，而是
+   ```java
+   double[] tmpl = JSArray.sharedDoubleTemplateOrNull(siteId);
+   if (tmpl == null) { tmpl = new double[n]{...}; JSArray.registerSharedDoubleTemplate(siteId, tmpl); }
+   JSArray.fromSharedDoubleElements(tmpl, cx.getArrayPrototypeInstance());
+   ```
+   站点 id 由编译期全局 `AtomicInteger` 生成，模板存放在 `JSArray` 的静态 `double[][]` 缓存中
+   （等价于"每个字面量站点一份"）。非常量数值字面量（如 `[x, y]`、`[i, i+1]`）仍走原来的分配路径。
+2. **写时复制**（`JSArray`）：新增 `FLAG_DOUBLE_SHARED`；`fromSharedDoubleElements` 置位。所有会写元素
+   存储的入口（`setLengthInternal`、`setElement(int,Object)`、`setElementDouble(int,double)`、
+   `setElementDoubleSlow`、`setElementDouble(long,double)`、`pushDouble`、`pop`、`deleteElement`）在入口处
+   调用 `unshareDoubleElementsIfShared()`，首次写入时克隆出私有 `double[]` 并清除标记。
+3. **IC 快路径**（关键修复）：`JSIndexOps.setIndexIntWithDoubleValue` / `setIndexDoubleKeyDoubleVal`
+   原先直接 `dElems[idx] = value` 绕过 COW，会把共享模板写脏（自测发现两个字面量实例互相污染）；现改为
+   通过 `JSArray.writableDoubleElements()` 写入，必要时先克隆。
+
+语义：共享模板的数组对所有**读**路径（join/JSON/迭代/slice/concat/freeze 拷贝）与普通稠密 double 数组
+不可区分；同一站点的两个实例在任一方首次写入后即完全隔离。
+
+测量（同会话交错 A/B，P11 jar vs P12 jar，6 reps 中位数）：
+
+| workload | P11 (ms) | P12 (ms) | 变化 |
+|---|---|---|---|
+| `oct_splay_long` | 4832 | **4605** | **-4.7%** |
+| `oct_deltablue` | 8269 | 8251 | -0.2%（中性） |
+| `oct_richards_long` | 3265 | 3307 | +1.3%（噪声） |
+
+分配量（`AllocProbe`，600 轮 splay）：P10 1031MB → **P12 867MB（-15.9%，累计比 P5 -39.7%）**。
+
+验证：543 单元测试全绿（新增 `ArrayLiteralCowTest` 10 项：只读、下标写隔离、同站点双实例、方法写入、
+长度截断/删除、splice/sort/fill/copyWithin、循环内实例独立性、double 类型、freeze、slice/concat 隔离）；
+JMH guardrail：`ss01 -3.7%`、`ss02 -2.7%`、`ss03 +4.4%`、`st01 -1.0%`；Test262 全量门禁见
+`benchmarks/results/2026-12-08/p12/test262-gate.txt`。Node.js 对比快照（门禁结束后无干扰重测，3 reps 中位数）：
+splay **708/196 = 3.61x**（P10 为 3.71x）、deltablue 8369/493 = 16.98x（P10 17.13x）、
+richards 978/91 = 10.75x（P10 11.71x）、intCrypto 2.44x、polyDeltaBlue 3.75x、rayTrace 0.69x、
+navierDense 1.91x（产物 `after-p12-final.json`）。Test262 门禁：**PASS 35,951、Gained +64 保持、
+Hard Regressed 0、Flips 0**。
+
 ### P11 分配字节路线平台期评估 + Node 对比基准入库（本轮无引擎改动）
 
 P8→P10 三轮把 splay 的分配字节从 1438MB 降到 1031MB（-28.3%），splay 从 4.5x 降到 3.7x。本轮先评估

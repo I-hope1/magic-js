@@ -72,6 +72,8 @@ public class JSCompiler {
 	public static volatile boolean                    ENABLE_INTEGER_MOD_SPECIALIZATION = false;
 	public static volatile boolean                    ENABLE_CONST_FAST_VARIANTS        = !Boolean.getBoolean("magic.js.disable.const.fast");
 	public static volatile boolean                    ENABLE_NUMERIC_SPECIALIZATION     = !Boolean.getBoolean("magic.js.disable.numeric.spec");
+	/** P12: 全常量 double 数组字面量模板（写时复制）的站点 id 生成器。 */
+	private static final java.util.concurrent.atomic.AtomicInteger LITERAL_TEMPLATE_SITE_ID = new java.util.concurrent.atomic.AtomicInteger(1);
 	public static volatile boolean                    SLOPPY_GLOBAL_THIS                = Boolean.getBoolean("magic.js.sloppy.global.this");
 	public static volatile BiConsumer<String, byte[]> CLASS_DUMP_HOOK                   = null;
 
@@ -5192,6 +5194,58 @@ public class JSCompiler {
 					break;
 				}
 			}
+		}
+
+		// P12: 全常量 double 字面量（[0,1,2,...]）按站点缓存一份不可变模板，所有执行共享同一 double[]
+		// （首次写入时克隆 = COW），省掉每轮的元素填充与数组分配。
+		boolean allConstNumeric = allNumeric && size > 0;
+		if (allConstNumeric) {
+			for (Node elem : arrLit.elements) {
+				if (!(elem instanceof Node.LiteralExpr lit) || !(lit.value instanceof Number)) {
+					allConstNumeric = false;
+					break;
+				}
+			}
+		}
+
+		if (allConstNumeric) {
+			int siteId = LITERAL_TEMPLATE_SITE_ID.getAndIncrement();
+			int mark   = ctx.markTempSlots();
+			try {
+				int tmplSlot = ctx.allocTempSlot();
+				pushInt(mv, siteId);
+				mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSArray, "sharedDoubleTemplateOrNull",
+				 "(I)[D", false);
+				mv.visitVarInsn(Opcodes.ASTORE, tmplSlot);
+				mv.visitVarInsn(Opcodes.ALOAD, tmplSlot);
+				Label haveTemplate = new Label();
+				mv.visitJumpInsn(Opcodes.IFNONNULL, haveTemplate);
+				pushInt(mv, size);
+				mv.visitIntInsn(Opcodes.NEWARRAY, Opcodes.T_DOUBLE);
+				for (int i = 0; i < size; i++) {
+					mv.visitInsn(Opcodes.DUP);
+					pushInt(mv, i);
+					compileNodeAsDouble(arrLit.elements.get(i), ctx);
+					mv.visitInsn(Opcodes.DASTORE);
+				}
+				mv.visitVarInsn(Opcodes.ASTORE, tmplSlot);
+				pushInt(mv, siteId);
+				mv.visitVarInsn(Opcodes.ALOAD, tmplSlot);
+				mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSArray, "registerSharedDoubleTemplate",
+				 "(I[D)[D", false);
+				mv.visitInsn(Opcodes.POP);
+				mv.visitLabel(haveTemplate);
+				mv.visitVarInsn(Opcodes.ALOAD, tmplSlot);
+				mv.visitVarInsn(Opcodes.ALOAD, 1); // cx
+				mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSContext, "getArrayPrototypeInstance",
+				 "()Lhope/magic/js/runtime/JSArray;", false);
+				mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSArray, "fromSharedDoubleElements",
+				 "([DLhope/magic/js/runtime/JSObject;)L" + IN_JSArray + ";", false);
+			} finally {
+				ctx.resetTempSlots(mark);
+			}
+			if (!needResult) mv.visitInsn(Opcodes.POP);
+			return;
 		}
 
 		if (allNumeric) {

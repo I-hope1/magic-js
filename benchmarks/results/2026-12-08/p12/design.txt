@@ -1,0 +1,25 @@
+=== P12: constant double array literals share a per-site template (copy-on-write) ===
+Motivation: splay allocates 32 arrays per payload, each an array literal [0..9]. Element values
+are compile-time constants, so every execution of the same literal site builds an identical
+double[10] and fills 10 elements. Sharing one immutable template per literal site removes both
+the array allocation and the fill work.
+
+Implementation:
+- JSCompiler.compileArrayLiteral: when all elements are numeric *literals*, emit
+    template = JSArray.sharedDoubleTemplateOrNull(siteId)
+    if (template == null) { template = new double[n]{...}; JSArray.registerSharedDoubleTemplate(siteId, template); }
+    JSArray.fromSharedDoubleElements(template, cx.getArrayPrototypeInstance())
+  Site ids come from a global AtomicInteger at compile time; templates live in a static
+  double[][] cache in JSArray (per compiled script/class, effectively per literal site).
+- JSArray gains FLAG_DOUBLE_SHARED; fromSharedDoubleElements sets it. Any mutation calls
+  unshareDoubleElementsIfShared() which clones the backing double[] before the first write.
+  Unshare points: setLengthInternal, setElement(int,Object), setElementDouble(int,double),
+  setElementDoubleSlow, setElementDouble(long,double), pushDouble, pop, deleteElement.
+- The index-write IC fast paths (JSIndexOps.setIndexIntWithDoubleValue /
+  setIndexDoubleKeyDoubleVal) previously wrote straight into arr.doubleElements; they now write
+  through JSArray.writableDoubleElements(), which performs the COW clone when needed.
+
+Correctness notes: arrays sharing a template are indistinguishable from ordinary dense double
+arrays for all read paths (join/JSON/iteration/slice/concat/freeze copy). Two independent
+literal instances from the same site are isolated because the first write clones. Non-constant
+numeric literals ([x, y], [i, i+1]) keep the old allocation path.

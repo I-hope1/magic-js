@@ -483,7 +483,7 @@ public class JSIndexOps {
 		if (target instanceof JSArray arr) {
 			double[] dElems = arr.doubleElements;
 			if (dElems != null && idx >= 0 && idx < arr.denseSize && idx < dElems.length) {
-				dElems[idx] = value;
+				arr.writableDoubleElements()[idx] = value; // COW: 共享常量模板先克隆
 				return;
 			}
 			arr.setElementDouble(idx, value);
@@ -505,7 +505,7 @@ public class JSIndexOps {
 			if (key == (double) idx) {
 				double[] dElems = arr.doubleElements;
 				if (dElems != null && idx >= 0 && idx < arr.denseSize && idx < dElems.length) {
-					dElems[idx] = value;
+					arr.writableDoubleElements()[idx] = value; // COW: 共享常量模板先克隆
 					return;
 				}
 			}

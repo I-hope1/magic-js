@@ -165,6 +165,60 @@ public class JSArray extends JSObject implements Iterable<Object> {
 		return arr;
 	}
 
+	//region 常量 double 数组字面量的模板共享（写时复制）
+
+	/**
+	 * 全常量 double 数组字面量（如 [0,1,2,...]）在同一个字面量站点上每次执行都产生完全相同的元素。
+	 * 这里按站点 id 缓存一份不可变模板，所有执行共享同一个 double[]，首次写入时再克隆（COW），
+	 * 从而省掉每轮的字面量元素填充与 double[] 分配。
+	 */
+	private static final byte FLAG_DOUBLE_SHARED = 1 << 3;
+
+	private static double[][] SHARED_DOUBLE_TEMPLATES = new double[64][];
+
+	public static double[] sharedDoubleTemplateOrNull(int siteId) {
+		double[][] t = SHARED_DOUBLE_TEMPLATES;
+		return (siteId >= 0 && siteId < t.length) ? t[siteId] : null;
+	}
+
+	public static synchronized double[] registerSharedDoubleTemplate(int siteId, double[] values) {
+		if (siteId >= SHARED_DOUBLE_TEMPLATES.length) {
+			SHARED_DOUBLE_TEMPLATES = Arrays.copyOf(SHARED_DOUBLE_TEMPLATES,
+			 Math.max(siteId + 16, SHARED_DOUBLE_TEMPLATES.length * 2));
+		}
+		double[] existing = SHARED_DOUBLE_TEMPLATES[siteId];
+		if (existing != null) return existing;
+		SHARED_DOUBLE_TEMPLATES[siteId] = values;
+		return values;
+	}
+
+	/** 写时复制：若元素存储是与其它数组共享的模板，先克隆出私有副本再允许写入。 */
+	private void unshareDoubleElementsIfShared() {
+		if ((elementFlags & FLAG_DOUBLE_SHARED) == 0) return;
+		if (doubleElements != null) doubleElements = doubleElements.clone();
+		elementFlags &= ~FLAG_DOUBLE_SHARED;
+	}
+
+	/** 供 IC 快速写路径使用：返回可写的元素存储（共享模板会先克隆）。 */
+	double[] writableDoubleElements() {
+		unshareDoubleElementsIfShared();
+		return doubleElements;
+	}
+
+	public static JSArray fromSharedDoubleElements(double[] shared, JSObject prototype) {
+		JSArray arr = new JSArray(prototype);
+		if (shared != null && shared.length > 0) {
+			arr.doubleElements = shared;
+			arr.elements = null;
+			arr.denseSize = shared.length;
+			arr.length = shared.length;
+			arr.elementFlags |= FLAG_DOUBLE_SHARED;
+		}
+		return arr;
+	}
+
+	//endregion
+
 	//endregion
 	//region 长度属性操作
 
@@ -344,6 +398,7 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	}
 
 	private void setLengthInternal(double d, boolean strict) {
+		unshareDoubleElementsIfShared();
 		if (Double.isFinite(d) && d >= 0 && d <= 4294967295L && d == Math.floor(d)) {
 			long newLen = (long) d;
 			if (isLengthReadOnly()) {
@@ -601,10 +656,12 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	}
 
 	public void setElement(int index, Object value) {
+		unshareDoubleElementsIfShared();
 		setElement((long) index, value);
 	}
 
 	public void setElementDouble(int index, double value) {
+		unshareDoubleElementsIfShared();
 		double[] dElems = this.doubleElements;
 		if (dElems != null && index >= 0 && index < this.denseSize && index < dElems.length) {
 			dElems[index] = value;
@@ -614,6 +671,7 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	}
 
 	private void setElementDoubleSlow(int index, double value) {
+		unshareDoubleElementsIfShared();
 		if (this.isArrayPrototype()) PROTO_NUMERIC_KEY_DIRTY = true;
 		if (index < 0) {
 			super.putDouble(String.valueOf(index), value);
@@ -671,6 +729,7 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	}
 
 	public void setElementDouble(long index, double value) {
+		unshareDoubleElementsIfShared();
 		if (index >= 0 && index <= Integer.MAX_VALUE && index < MAX_DENSE_CAPACITY && index <= denseSize + 1024) {
 			setElementDouble((int) index, value);
 			return;
@@ -785,6 +844,7 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	}
 
 	public void pushDouble(double value) {
+		unshareDoubleElementsIfShared();
 		if (doubleElements != null) {
 			if (length == denseSize && denseSize < MAX_DENSE_CAPACITY) {
 				if (denseSize == doubleElements.length) {
@@ -802,6 +862,7 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	}
 
 	public Object pop() {
+		unshareDoubleElementsIfShared();
 		if (length == 0) {
 			if (isLengthReadOnly()) {
 				throw JSContext.makeTypeError("Cannot assign to read only property 'length' of object '[object Array]'");
@@ -853,6 +914,7 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	}
 
 	public void deleteElement(long index) {
+		unshareDoubleElementsIfShared();
 		if (isElementsSealed()) {
 			return;
 		}

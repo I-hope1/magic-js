@@ -1,0 +1,5 @@
+=== P12 Test262 full gate (2026-12-08T10:29:55Z)
+test262@b0f0d0972a66, 103180 expanded cases
+MagicJS     : PASS=35951 (34.84% overall | 44.11% target-scope [33806/76634])
+=== REGRESSION GATE vs benchmarks/results/2026-12-04/test262-full/magic_passed.txt ===
+  Baseline passed: 35887 | Current passed: 35951 | Gained: +64 | Hard Regressed: -0 | Accidental Flips (review): 0 | Timeout Flips (PASS->TIMEOUT): 0

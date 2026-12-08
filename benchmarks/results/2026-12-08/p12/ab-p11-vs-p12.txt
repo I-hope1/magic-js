@@ -1,0 +1,8 @@
+=== P12 A/B: P11 jar vs P12 jar, same-session interleaved, 6 reps, medians ===
+workload              P11 (ms)  P12 (ms)  delta
+oct_splay_long         4832      4605      -4.7%
+oct_deltablue          8269      8251      -0.2%   (neutral)
+oct_richards_long      3265      3307      +1.3%   (noise, within run-to-run spread)
+NOTE: the nodejs-compare suite snapshot taken during this round was contaminated by a
+concurrently running Test262 gate (4-core host), so the after-p12.json numbers were
+re-measured after the gate finished; see after-p12-final.json.
