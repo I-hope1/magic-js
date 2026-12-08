@@ -1,0 +1,5 @@
+=== P9 JSObject in-object slot layout (SizeProbe: max Unsafe field offset, compressed oops) ===
+                    before (P8)   after (P9)
+JSObject             160 B         128 B      (-32 B, -20%)
+JSArray              192 B         160 B      (-32 B, -20%, inherits JSObject)
+JSShape              104 B         104 B

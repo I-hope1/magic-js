@@ -5123,7 +5123,9 @@ public class JSCompiler {
 		for (int i = 0; i < objLit.entries.size(); i++) {
 			var entry = objLit.entries.get(i);
 			mv.visitInsn(Opcodes.DUP);
-			if (i < 8) {
+			// double 槽只有前 IN_OBJECT_PRIM_COUNT(4) 个是真正的 in-object 字段（prim 银行），
+			// offset ≥ 4 的 double 槽走 overflow 数组（保持语义、省 32B/对象）
+			if (i < 8 && !(isDoubleField[i] && i >= JSObject.IN_OBJECT_PRIM_COUNT)) {
 				// 针对 In-Object Top 8 槽位直接发射 PUTFIELD，0 方法调用开销，C2 JIT 内联
 				if (isDoubleField[i]) {
 					compileNodeAsDouble(entry.value(), ctx);

@@ -1,0 +1,5 @@
+=== P9 Test262 full gate (2026-12-08T09:00:45Z)
+test262@b0f0d0972a66, 103180 expanded cases, jar=build/libs/magic-js-1.0.0-all.jar
+MagicJS     : PASS=35951 (34.84% overall | 44.11% target-scope [33806/76634])
+REGRESSION GATE vs 2026-12-04 baseline (recomputed from out-p9/magic_passed.txt because the runner's --allow-accidental-list path had a typo in this invocation):
+  Baseline passed: 35887 | Current passed: 35951 | Gained: +64 | Hard Regressed: 0 | Accidental Flips: 0 | Timeout Flips: 0

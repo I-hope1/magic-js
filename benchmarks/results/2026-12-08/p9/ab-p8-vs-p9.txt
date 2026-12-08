@@ -1,0 +1,8 @@
+=== P9 A/B: P8 jar vs P9 jar, same-session interleaved, medians ===
+workload              P8 (ms)   P9 (ms)   delta
+oct_splay_long         5824      5043     -13.4%   (6 reps)
+oct_deltablue          8582      8389      -2.2%   (6 reps)
+oct_richards_long      4976      5248      +5.5%   (6 reps, noisy)
+   -> richards re-measured with 8 more reps: P8 median 5042.5, P9 median 4177 (-17.1%)
+      but P9 was bimodal (runs cluster at ~3.1s and ~5.2s), so treat richards as
+      "no clear regression, likely improved, measurement unstable".

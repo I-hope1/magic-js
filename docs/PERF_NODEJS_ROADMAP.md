@@ -243,6 +243,54 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   `thisObj` 而不是函数，改造后运行时抛 `TypeError: Cannot cast JSObject to MagicJSFunction_N`；
   现有设计中函数实例只能动态绑定，此方向不可行（除非改调用站点的参数布局）。
 
+### P9 JSObject 瘦身：prim 银行 8→4（对象 160B→128B，splay -13.4%，分配字节 -23%）
+
+P8 的 GC 分析结论是"少分配字节/对象"才是 splay 的主杠杆，而对象体积的大头是**内联槽位银行**：
+原布局每个对象固定留 8 个 double 槽（64B）+ 8 个引用槽（32B）= 96B 槽位，但实测 splay / deltablue /
+richards 的对象几乎全部只用到 0～2 个槽（instrument 统计：splay 2066 万个对象里 2066 万个是 2 槽、
+194 万个是 0 槽；deltablue 913 万个 0 槽；richards 18 万个 0 槽），**double 属性槽在三个 benchmark
+里出现次数为 0**。也就是说每对象 64B 的 prim 银行基本是纯浪费（Node 的普通对象约 56B 都是内联字
+段，我们 160B）。
+
+改动（`JSObject`）：prim 银行 8 → **4**（新常量 `IN_OBJECT_PRIM_COUNT = 4`），删除 `prim4..7` 字段：
+
+- `getDoubleSlot/setDoubleSlot` 的边界从 `(offset & -8) == 0` 改为 `(offset & -4) == 0`；offset ≥ 4
+  的 double 槽改存既有的 `overflowPrim` 数组（下标基数 4），引用槽仍是 8 个 in-object 槽（下标基数 8）。
+- `setSlot/setDoubleSlot/clearSlot/clearPrimSlot` 处理 prim/obj 两个银行的不同下标基数：写入 double 时
+  按 offset 的实际归位清除旧引用（offset < 8 清 `objN` 字段，offset ≥ 8 清 `overflowObj[offset-8]`），
+  反之写入引用时按 offset 清 prim（`< 4` 清字段，否则清 `overflowPrim[offset-4]`）。
+- `FastAccessor` 里 offset 4..7 的 double 读写/比较（getSlotNDouble/AsInt/AsObject、setSlotNDouble、
+  eqSlotNDouble*）改为走 `getDoubleSlot/setDoubleSlot`（overflow 语义，槽位访问语义不变）。
+- 编译器对象字面量：double 字段只有 offset < 4 才发 `PUTFIELD primN`，offset ≥ 4 回退到
+  `setDoubleSlot(offset, value)`；引用字段仍直写 `PUTFIELD objN`（0 调用开销）。
+- 顺手修复了一处布局切换才会暴露的**跨界清除 bug**：`setOverflowDouble` 原先用 prim 下标去清
+  `overflowObj[idx]`（引用银行下标基数是 8），当 double 落在 offset 4..7 时会误清 offset 8..11 的引用
+  槽；现改为按实际 offset 归位清除（这是把 box2d / navier-stokes 跑绿的关键修复）。
+
+效果：**JSObject 160B → 128B（-20%），JSArray 192B → 160B（-20%，继承 JSObject）**。
+
+测量（同会话交错 A/B，P8 jar vs P9 jar，中位数）：
+
+| workload | P8 (ms) | P9 (ms) | 变化 |
+|---|---|---|---|
+| `oct_splay_long`（4000 轮，6 reps） | 5824 | **5043** | **-13.4%** |
+| `oct_deltablue`（6 reps） | 8582 | 8389 | -2.2% |
+| `oct_richards_long`（6 reps / 8 reps 复测） | 4976 / 5043 | 5248 / 4177 | 6 reps 时 +5.5%（噪声）；8 reps 复测 -17%，但 P9 呈双峰（3.1s / 5.2s），故记为"无明显回归、可能改善" |
+
+分配量（`AllocProbe`，600 轮 splay）：P5 1438MB → P8 1275MB → **P9 1103MB（比 P8 -13.5%，
+比 P5 -23.3%）**——对象变小直接减少晋升字节，正好命中 P8 定位的 GC 主因。
+
+验证：525 单元测试全绿 + 新增 `PrimBankLayoutTest`（8 项：8 个 double 属性读写、JSON、overflow
+槽位读写、double↔引用类型迁移、混合类型、delete 高槽位、数组元素、循环内反复创建）。
+JMH guardrail（P8 vs P9）：`ss01 -3.2%`、`ss02 +4.4%`、`ss03 +5.9%`、`st01 +0.3%`，均在
+99.9% CI（±8%～±22%）内。Node.js 对比套件快照：splay **775/197 = 3.93x**（P8 为 4.05x）、
+deltablue 8381/465 = 18.02x、richards 984/91 = 10.81x、intCrypto 2.56x、polyDeltaBlue 4.00x、
+rayTrace 1.23x、navierDense 1.91x。Test262 全量门禁：**PASS 35,951（Gained +64 保持）、Hard Regressed 0、Accidental Flips 0、
+Timeout Flips 0**（产物 `benchmarks/results/2026-12-08/p9/test262-gate.txt`）。
+
+后续可做：`JSArray` 仍有独立字段可再瘦（frozenElems/frozenDoubleElems/sparse 可惰性化，约 -12B），
+以及对象数本身——splay 每 payload 仍有 63 个对象，比 Node 多约 30%。
+
 ### P8 融合三段字符串拼接（单次分配）——splay 总时间 -10.9%，分配字节 -11.3%
 
 P7 收尾测 GC 时发现一个**结构性瓶颈**：`oct_splay` 的 GC 停顿占墙钟 70% 以上

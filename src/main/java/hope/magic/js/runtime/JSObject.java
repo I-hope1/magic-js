@@ -13,6 +13,14 @@ import java.util.*;
 @SuppressWarnings("removal")
 public class JSObject {
 	public static final int IN_OBJECT_FIELD_COUNT     = 8;
+	/**
+	 * In-Object 双精度槽位（prim 银行）数量：4。
+	 * <p>
+	 * 与 obj 银行（8 个引用槽，各 4B）不同，double 槽每个占 8B；实测（splay/deltablue/richards）
+	 * 绝大多数对象根本没有 double 属性槽，offset ≥ 4 的 double 属性极罕见，因此把 prim 银行从 8 收到 4
+	 * 可让每个 JSObject 少 32B（约 -20%），offset ≥ 4 的 double 槽改走既有的 overflow 数组（语义不变）。
+	 */
+	public static final int IN_OBJECT_PRIM_COUNT      = 4;
 	public static final int IN_OBJECT_SLOTS           = IN_OBJECT_FIELD_COUNT;
 	public static final int OVERFLOW_INITIAL_CAPACITY = 4;
 
@@ -22,10 +30,15 @@ public class JSObject {
 		if (IN_OBJECT_FIELD_COUNT <= 0 || (IN_OBJECT_FIELD_COUNT & (IN_OBJECT_FIELD_COUNT - 1)) != 0) {
 			throw new AssertionError("IN_OBJECT_FIELD_COUNT must be a positive power of 2: " + IN_OBJECT_FIELD_COUNT);
 		}
+		if (IN_OBJECT_PRIM_COUNT <= 0 || (IN_OBJECT_PRIM_COUNT & (IN_OBJECT_PRIM_COUNT - 1)) != 0 || IN_OBJECT_PRIM_COUNT > IN_OBJECT_FIELD_COUNT) {
+			throw new AssertionError("IN_OBJECT_PRIM_COUNT must be a positive power of 2 <= IN_OBJECT_FIELD_COUNT: " + IN_OBJECT_PRIM_COUNT);
+		}
 		try {
 			if (!Magic.isInstalled()) Magic.install();
-			for (int i = 0; i < IN_OBJECT_FIELD_COUNT; i++) {
+			for (int i = 0; i < IN_OBJECT_PRIM_COUNT; i++) {
 				BootStableHolder.JS_PRIM_OFFSETS[i] = LinkerHelper.getFieldOffset(JSObject.class, "prim" + i);
+			}
+			for (int i = 0; i < IN_OBJECT_FIELD_COUNT; i++) {
 				BootStableHolder.JS_OBJ_OFFSETS[i] = LinkerHelper.getFieldOffset(JSObject.class, "obj" + i);
 			}
 		} catch (Throwable t) {
@@ -82,7 +95,7 @@ public class JSObject {
 		}
 	}
 
-	public long prim0, prim1, prim2, prim3, prim4, prim5, prim6, prim7;
+	public long prim0, prim1, prim2, prim3;
 	public long[] overflowPrim/*  = null */;
 
 	public Object obj0, obj1, obj2, obj3, obj4, obj5, obj6, obj7;
@@ -437,17 +450,21 @@ public class JSObject {
 	 * </ul>
 	 */
 	public double getDoubleSlot(int offset) {
-		if ((offset & -IN_OBJECT_FIELD_COUNT) == 0) {
+		if ((offset & -IN_OBJECT_PRIM_COUNT) == 0) {
 			return UNSAFE.getDouble(this, BootStableHolder.JS_PRIM_OFFSETS[offset]);
 		}
-		return getOverflowDouble(offset - IN_OBJECT_FIELD_COUNT);
+		return getOverflowDouble(offset - IN_OBJECT_PRIM_COUNT);
 	}
 
 	/**
 	 * 无装箱直拷前 8 个 In-Object 槽位的 64-bit 原始双精度位模式（要求两端均为 TYPE_DOUBLE 槽位）。
 	 */
 	public static void copyDoubleInObjectSlot(JSObject dst, int dstOff, JSObject src, int srcOff) {
-		UNSAFE.putLong(dst, BootStableHolder.JS_PRIM_OFFSETS[dstOff], UNSAFE.getLong(src, BootStableHolder.JS_PRIM_OFFSETS[srcOff]));
+		if ((dstOff & -IN_OBJECT_PRIM_COUNT) == 0 && (srcOff & -IN_OBJECT_PRIM_COUNT) == 0) {
+			UNSAFE.putLong(dst, BootStableHolder.JS_PRIM_OFFSETS[dstOff], UNSAFE.getLong(src, BootStableHolder.JS_PRIM_OFFSETS[srcOff]));
+			return;
+		}
+		dst.setDoubleSlot(dstOff, src.getDoubleSlot(srcOff));
 	}
 
 	private double getOverflowDouble(int idx) {
@@ -457,7 +474,7 @@ public class JSObject {
 	}
 
 	public void setDoubleSlot(int offset, double value) {
-		if ((offset & -IN_OBJECT_FIELD_COUNT) == 0) {
+		if ((offset & -IN_OBJECT_PRIM_COUNT) == 0) {
 			setDoubleMask64Bit(offset);
 			UNSAFE.putDouble(this, BootStableHolder.JS_PRIM_OFFSETS[offset], value);
 			UNSAFE.putReference(this, BootStableHolder.JS_OBJ_OFFSETS[offset], null);
@@ -469,7 +486,15 @@ public class JSObject {
 	private void setDoubleSlotSlow(int offset, double value) {
 		if (offset < 0) return;
 		setDoubleMask(offset);
-		setOverflowDouble(offset - IN_OBJECT_FIELD_COUNT, value);
+		// prim overflow 的下标基数是 IN_OBJECT_PRIM_COUNT(4)，obj overflow 是 IN_OBJECT_FIELD_COUNT(8)；
+		// 注意：清除旧引用必须按 offset 的实际归位进行（引用槽在 <8 时在 obj 银行，>=8 时在 overflowObj）
+		setOverflowDouble(offset - IN_OBJECT_PRIM_COUNT, value);
+		if ((offset & -IN_OBJECT_FIELD_COUNT) == 0) {
+			UNSAFE.putReference(this, BootStableHolder.JS_OBJ_OFFSETS[offset], null);
+		} else if (overflowObj != null) {
+			int oidx = offset - IN_OBJECT_FIELD_COUNT;
+			if (oidx >= 0 && oidx < overflowObj.length) overflowObj[oidx] = null;
+		}
 	}
 
 	private void setOverflowDouble(int idx, double value) {
@@ -480,9 +505,6 @@ public class JSObject {
 			overflowPrim = Arrays.copyOf(overflowPrim, Math.max(overflowPrim.length * 2, idx + 1));
 		}
 		overflowPrim[idx] = raw;
-		if (overflowObj != null && idx < overflowObj.length) {
-			overflowObj[idx] = null;
-		}
 	}
 
 	public Object getRawObjectSlot(int offset) {
@@ -513,7 +535,7 @@ public class JSObject {
 		if ((offset & -IN_OBJECT_FIELD_COUNT) == 0) {
 			if (isDoubleSlot64Bit(offset)) {
 				clearDoubleMask64Bit(offset);
-				UNSAFE.putLong(this, BootStableHolder.JS_PRIM_OFFSETS[offset], 0L);
+				clearPrimSlot(offset);
 			}
 			UNSAFE.putReference(this, BootStableHolder.JS_OBJ_OFFSETS[offset], value);
 		} else {
@@ -547,10 +569,11 @@ public class JSObject {
 	}
 
 	private void clearPrimSlot(int offset) {
-		if ((offset & -IN_OBJECT_FIELD_COUNT) == 0) {
+		if ((offset & -IN_OBJECT_PRIM_COUNT) == 0) {
 			UNSAFE.putLong(this, BootStableHolder.JS_PRIM_OFFSETS[offset], 0L);
-		} else if (overflowPrim != null && offset - IN_OBJECT_FIELD_COUNT < overflowPrim.length) {
-			overflowPrim[offset - IN_OBJECT_FIELD_COUNT] = 0L;
+		} else if (overflowPrim != null) {
+			int idx = offset - IN_OBJECT_PRIM_COUNT;
+			if (idx >= 0 && idx < overflowPrim.length) overflowPrim[idx] = 0L;
 		}
 	}
 
@@ -1097,8 +1120,10 @@ public class JSObject {
 
 	private void clearSlot(int idx) {
 		if ((idx & -IN_OBJECT_FIELD_COUNT) == 0) {
-			clearDoubleMask64Bit(idx);
-			UNSAFE.putLong(this, BootStableHolder.JS_PRIM_OFFSETS[idx], 0L);
+			if (isDoubleSlot64Bit(idx)) {
+				clearDoubleMask64Bit(idx);
+				clearPrimSlot(idx);
+			}
 			UNSAFE.putReference(this, BootStableHolder.JS_OBJ_OFFSETS[idx], null);
 		} else {
 			clearSlotSlow(idx);

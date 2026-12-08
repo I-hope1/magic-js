@@ -1,0 +1,4 @@
+=== AllocProbe (main-thread ThreadMXBean.getThreadAllocatedBytes), oct_splay_600.js (600 iterations) ===
+P5 jar : ALLOC_MB 1438  WALL_MS 1839
+P8 jar : ALLOC_MB 1275  WALL_MS 1674   (P8 string-concat fusion)
+P9 jar : ALLOC_MB 1103  WALL_MS 1674   (P9 prim bank shrink; -23.3% vs P5, -13.5% vs P8)

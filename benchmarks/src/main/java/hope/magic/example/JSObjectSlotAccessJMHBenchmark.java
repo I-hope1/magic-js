@@ -74,10 +74,10 @@ public class JSObjectSlotAccessJMHBenchmark {
 			case 1 -> Double.longBitsToDouble(obj.prim1);
 			case 2 -> Double.longBitsToDouble(obj.prim2);
 			case 3 -> Double.longBitsToDouble(obj.prim3);
-			case 4 -> Double.longBitsToDouble(obj.prim4);
-			case 5 -> Double.longBitsToDouble(obj.prim5);
-			case 6 -> Double.longBitsToDouble(obj.prim6);
-			case 7 -> Double.longBitsToDouble(obj.prim7);
+			case 4 -> obj.getDoubleSlot(4); // prim 银行只有 4 个，offset≥4 走 overflow
+			case 5 -> obj.getDoubleSlot(5); // prim 银行只有 4 个，offset≥4 走 overflow
+			case 6 -> obj.getDoubleSlot(6); // prim 银行只有 4 个，offset≥4 走 overflow
+			case 7 -> obj.getDoubleSlot(7); // prim 银行只有 4 个，offset≥4 走 overflow
 			default -> obj.getDoubleSlot(offset);
 		};
 	}
@@ -96,14 +96,14 @@ public class JSObjectSlotAccessJMHBenchmark {
 	}
 
 	private static double getDouble_JSShape_Rest2(JSObject obj, int offset) {
-		if (offset == 4) return Double.longBitsToDouble(obj.prim4);
-		if (offset == 5) return Double.longBitsToDouble(obj.prim5);
+		if (offset == 4) return obj.getDoubleSlot(4); // prim 银行只有 4 个
+		if (offset == 5) return obj.getDoubleSlot(5); // prim 银行只有 4 个
 		return getDouble_JSShape_Rest3(obj, offset);
 	}
 
 	private static double getDouble_JSShape_Rest3(JSObject obj, int offset) {
-		if (offset == 6) return Double.longBitsToDouble(obj.prim6);
-		if (offset == 7) return Double.longBitsToDouble(obj.prim7);
+		if (offset == 6) return obj.getDoubleSlot(6); // prim 银行只有 4 个
+		if (offset == 7) return obj.getDoubleSlot(7); // prim 银行只有 4 个
 		return obj.getDoubleSlot(offset);
 	}
 
