@@ -1,0 +1,5 @@
+=== AllocProbe on oct_splay_600.js (600 iterations), default JVM flags
+format: ALLOC_MB / WALL_MS printed by the probe (thread allocated bytes on main thread)
+before (P5 jar): ALLOC_MB 1437 WALL_MS 1795
+after  (P8 jar): ALLOC_MB 1275 WALL_MS 1659
+=> allocated bytes -11.3%, wall -7.6%

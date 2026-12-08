@@ -4242,6 +4242,20 @@ public class JSCompiler {
 			return;
 		}
 
+		// 融合 "<字面量> + x + <字面量>" 三段字符串拼接：一次 StringConcatFactory 单次分配，
+		// 省掉中间 String（典型：'String for key ' + tag + ' in leaf node'）
+		if (bin.op == TokenType.PLUS && isLiteralString(bin.right)
+		    && bin.left instanceof Node.BinaryExpr inner && inner.op == TokenType.PLUS
+		    && isLiteralString(inner.left) && !isLiteralString(inner.right)) {
+			mv.visitLdcInsn((String) ((Node.LiteralExpr) inner.left).value);
+			compileNode(inner.right, ctx, true);
+			mv.visitLdcInsn((String) ((Node.LiteralExpr) bin.right).value);
+			mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSOps, "concat3",
+			 "(Ljava/lang/String;Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/Object;", false);
+			if (!needResult) mv.visitInsn(Opcodes.POP);
+			return;
+		}
+
 		compileNode(bin.left, ctx, true);
 		compileNode(bin.right, ctx, true);
 

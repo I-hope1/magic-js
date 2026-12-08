@@ -1,0 +1,7 @@
+=== P8 splay_long GC summary (2026-12-08T07:57:39Z)
+before = P5 jar (perf5), after = P8 jar, same 4000-iteration oct_splay_long.js, default JVM flags, 3 interleaved pairs
+gc_total_ms per run (sum of pause times):
+  before: 4599 / 5449 / 5086  (median 5086)
+  after : 4945 / 5129 / 5911  (median 5129)
+=> GC pause time is within run-to-run variance (+-15%); the P8 win is fewer allocated bytes per payload
+   (see alloc-probe.txt: allocated bytes -11.3%), not a GC-time reduction.

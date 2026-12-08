@@ -243,6 +243,55 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   `thisObj` 而不是函数，改造后运行时抛 `TypeError: Cannot cast JSObject to MagicJSFunction_N`；
   现有设计中函数实例只能动态绑定，此方向不可行（除非改调用站点的参数布局）。
 
+### P8 融合三段字符串拼接（单次分配）——splay 总时间 -10.9%，分配字节 -11.3%
+
+P7 收尾测 GC 时发现一个**结构性瓶颈**：`oct_splay` 的 GC 停顿占墙钟 70% 以上
+（`oct_splay_long`：6.4s 中约 4.6–4.9s 是 G1 停顿，37 次 Young GC）。深入看 GC 日志（`-Xlog:gc`）
+发现这不是存活集大小问题，而是**晋升（promotion）**：splay 每轮插入/删除 80 个 payload，每个
+payload 是 5 层二叉树 ≈ 63 个对象 + 32 个 `[0..9]` 数组 + 32 个
+`'String for key <k> in leaf node'` 字符串 ≈ 16KB；payload 存活时间跨过 Young GC 间隔 →
+被晋升到老年代 → 随后变垃圾 → 老年代堆积 3GB 死对象（日志里 `3113M->3075M`），年轻代停顿高达
+165ms。**结论先行**：splay 的主要优化方向是"减少分配字节数/对象数"，而不是算法本身。
+
+其中字符串部分最"冤"：`'String for key ' + tag + ' in leaf node'` 走 `JSOps.add` 时先分配中间
+String `'String for key <k>'`（String + byte[]），再分配最终 String（String + byte[]）——
+**每片叶子 4 个对象**；而 Java 的 `StringConcatFactory`（`a + b + c` 的默认编译结果）只分配
+**1 个精确容量 byte[] + 1 个 String**，即 2 个对象。
+
+修复：编译器识别 `(<字符串字面量> + x) + <字符串字面量>` 形态（固定前缀/后缀模板），发射一次
+`JSOps.concat3(String, Object, String)` 静态调用；helper 内部对 `String`/`Integer`/`Double`
+中间值用 Java 的 `a + b + c`（单次分配），其余类型回落到 `add(add(a,b),c)`，语义完全一致：
+`Symbol` 抛 TypeError、对象走 `toPrimitive(default)`、求值顺序不变、`-0`/`1e21` 等数字格式化
+沿用同一套 `numberToString`。新增 8 个单测 `StringConcatFusionTest` 锁定语义。
+
+测量（同一会话 6 次交错 A/B 中位数；旧 = P5 jar，新 = P8 jar；另有 4 次版本得到 splay -16.5%，
+说明该 workload 的 GC 随机性带来 ±5% 波动）：
+
+| workload | 旧 (ms) | 新 (ms) | 变化 |
+|---|---|---|---|
+| `oct_splay_long`（4000 轮） | 6429 | **5730** | **-10.9%** |
+| `oct_deltablue` | 8555 | 8427 | -1.5%（噪声内） |
+| `oct_richards_long` | 4973 | 4958 | -0.3%（噪声内） |
+
+分配量直接证据（`AllocProbe`：主线程 `ThreadMXBean.getThreadAllocatedBytes`，600 轮 splay）：
+**1437 MB → 1275 MB（-11.3%）**，同口径墙钟 1795ms → 1659ms。GC 停顿总时间在多次运行间波动
+±15%，3 组交错测量的中位数没有可分辨变化（5086ms → 5129ms）——本轮收益来自"少分配"，不是
+"GC 变快"（这些中间 String 本来就是年轻代垃圾，回收便宜；但少一次 String+byte[] 的分配与拷贝
+本身是省下的工作时间）。
+
+验证：Test262 全量门禁 **Current passed 35,951，Gained +64（P7 的收益保持），Hard Regressed 0，
+Flips 0**；518 单测 + 8 个新增单测全绿；JMH guardrail 4 项 `+0.6% / +0.9% / +2.4% / +3.0%`
+全部落在各自 99.9% CI（±3.4% ~ ±25%）内，无显著变化。Node.js 对比套件快照（3 reps 中位数）：
+splay **777/192 = 4.05x**（P7 为 4.52x）、deltablue 8348/477 = 17.50x、richards 1045/91 = 11.48x、
+intCrypto 2.88x、polyDeltaBlue 4.00x、rayTrace 1.23x、navierDense 1.91x。
+产物：`benchmarks/results/2026-12-08/p8/{splay-long-gc-before,after}.log`、
+`splay-long-gc-summary.txt`、`alloc-probe.txt`、`benchmarks/results/2026-12-08/nodejs-compare/after-p8.json`、
+`jmh_p8_{base,new}.txt`、`benchmarks/micro/micro_concat.js`。
+
+后续（本轮的 GC 分析指向的更大杠杆，未做）：splay 每 payload 仍有 63 个对象（JSObject 约 160B、
+`double[10]` 96B、JSArray、String），对象体积/数量远高于 Node（约 56B/对象）；把 `JSObject` 的
+8+8 内联槽位按需瘦身（如 ≤4 个 double 槽的对象用窄布局）可再砍 20–30% 分配字节。
+
 ### P7 字符串基本类型 `length` 读取：语义修复 + 消除 Java 互操作慢路径（875x）
 
 在 P6 收尾用微基准复测字符串拼接时发现一个**语义缺陷被性能问题放大**的现象：

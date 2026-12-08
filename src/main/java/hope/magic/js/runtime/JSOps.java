@@ -10,6 +10,21 @@ public class JSOps {
 	public static final int  SHIFT_MASK_32 = 0x1F;
 	public static final long UINT32_MASK   = 0xFFFFFFFFL;
 
+	/**
+	 * 融合三段字符串拼接：等价于 {@code (a + b) + c}，其中 a、c 为编译期字符串字面量。
+	 * <p>
+	 * Java 的 `a + x + c` 由 JVM 用 {@code StringConcatFactory} 编译为**单次**容量精确的
+	 * byte[] + String 分配；普通 `(a + b) + c` 走 JSOps.add 会先分配一个中间 String，
+	 * 在 "固定前缀 + 数值 + 固定后缀" 这种高频模板下等于每次多分配 1 个 String + 1 个 byte[]。
+	 * 这里对最常见的 String / Integer / Double 中间值给出常量目标，其他类型回落到通用 add。
+	 */
+	public static Object concat3(String a, Object b, String c) {
+		if (b instanceof String s) return a + s + c;
+		if (b instanceof Integer i) return a + i + c;
+		if (b instanceof Double d) return a + numberToString(d) + c;
+		return add(add(a, b), c);
+	}
+
 	public static Object add(Object a, Object b) {
 		if (a instanceof JSSymbol || b instanceof JSSymbol) {
 			throw JSContext.makeTypeError("Cannot convert a Symbol value to a string / number");
