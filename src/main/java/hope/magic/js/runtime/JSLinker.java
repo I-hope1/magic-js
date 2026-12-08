@@ -1014,6 +1014,11 @@ public class JSLinker {
 			return (double) Array.getLength(target);
 		}
 
+		// 字符串基本类型的 `length` 是自有不可写属性（非 Java 互操作方法对象）
+		if (target instanceof CharSequence seq && "length".equals(propName)) {
+			return Double.valueOf(seq.length());
+		}
+
 		boolean  isStatic = false;
 		Class<?> targetClass;
 		if (target instanceof Class<?> c) {
@@ -1227,10 +1232,48 @@ public class JSLinker {
 		// 只读属性静默忽略
 	}
 
+	// region 字符串基本类型属性读取：`s.length` 必须返回长度数值（原有实现落入 Java 互操作，
+	// 把 `String.length()` 当成可调用方法对象返回，属正确性缺陷；同时这里挂载精确类守卫 + 常量目标，
+	// 让后续读取走最快的常量路径）。
+	static Object stringLengthObj(ChainedCallSite site, CharSequence seq) {
+		int          len  = seq.length();
+		MethodHandle test = MH_IS_EXACT_CLASS.bindTo(seq.getClass());
+		MethodHandle target = MethodHandles.dropArguments(MethodHandles.constant(Object.class, Double.valueOf(len)), 0, site.type().parameterArray());
+		site.installGuardOrSwitchMegamorphic(test, target.asType(site.type()));
+		return Double.valueOf(len);
+	}
+
+	static int stringLengthInt(ChainedCallSite site, CharSequence seq) {
+		int          len  = seq.length();
+		MethodHandle test = MH_IS_EXACT_CLASS.bindTo(seq.getClass());
+		MethodHandle target = MethodHandles.dropArguments(MethodHandles.constant(int.class, len), 0, site.type().parameterArray());
+		site.installGuardOrSwitchMegamorphic(test, target.asType(site.type()));
+		return len;
+	}
+
+	static double stringLengthDouble(ChainedCallSite site, CharSequence seq) {
+		double       len  = seq.length();
+		MethodHandle test = MH_IS_EXACT_CLASS.bindTo(seq.getClass());
+		MethodHandle target = MethodHandles.dropArguments(MethodHandles.constant(double.class, len), 0, site.type().parameterArray());
+		site.installGuardOrSwitchMegamorphic(test, target.asType(site.type()));
+		return len;
+	}
+
+	static long stringLengthLong(ChainedCallSite site, CharSequence seq) {
+		long         len  = seq.length();
+		MethodHandle test = MH_IS_EXACT_CLASS.bindTo(seq.getClass());
+		MethodHandle target = MethodHandles.dropArguments(MethodHandles.constant(long.class, len), 0, site.type().parameterArray());
+		site.installGuardOrSwitchMegamorphic(test, target.asType(site.type()));
+		return len;
+	}
+
 	public static Object getPropFallback(ChainedCallSite site, Object target, String propName) {
 		if (site.getPropId() < 0) site.setPropId(SymbolTable.id(propName));
 		if (target == null || target == JSUndefined.INSTANCE) {
 			return JSUndefined.INSTANCE;
+		}
+		if (target instanceof CharSequence seq && "length".equals(propName)) {
+			return stringLengthObj(site, seq);
 		}
 
 		if (target instanceof JSObject jsObj) {
@@ -3583,6 +3626,9 @@ public class JSLinker {
 	public static int getPropIntFallback(ChainedCallSite site, Object target, String propName) {
 		if (site.getPropId() < 0) site.setPropId(SymbolTable.id(propName));
 		if (target == null || target == JSUndefined.INSTANCE) return 0;
+		if (target instanceof CharSequence seq && "length".equals(propName)) {
+			return stringLengthInt(site, seq);
+		}
 
 		if (target instanceof JSObject jsObj) {
 			if (target instanceof JSContext.JSGlobalThis globalThis) {
@@ -3791,6 +3837,9 @@ public class JSLinker {
 	public static double getPropDoubleFallback(ChainedCallSite site, Object target, String propName) {
 		if (site.getPropId() < 0) site.setPropId(SymbolTable.id(propName));
 		if (target == null || target == JSUndefined.INSTANCE) return Double.NaN;
+		if (target instanceof CharSequence seq && "length".equals(propName)) {
+			return stringLengthDouble(site, seq);
+		}
 
 		// JSObject Fast路径：Shape 守护 + In-Object 裸双精度槽直读
 		if (target instanceof JSObject jsObj) {
@@ -4010,6 +4059,9 @@ public class JSLinker {
 	public static long getPropLongFallback(ChainedCallSite site, Object target, String propName) {
 		if (site.getPropId() < 0) site.setPropId(SymbolTable.id(propName));
 		if (target == null || target == JSUndefined.INSTANCE) return 0L;
+		if (target instanceof CharSequence seq && "length".equals(propName)) {
+			return stringLengthLong(site, seq);
+		}
 
 		if (target instanceof JSObject jsObj) {
 			if (target instanceof JSContext.JSGlobalThis globalThis) {

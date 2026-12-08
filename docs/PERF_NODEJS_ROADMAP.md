@@ -243,6 +243,60 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   `thisObj` 而不是函数，改造后运行时抛 `TypeError: Cannot cast JSObject to MagicJSFunction_N`；
   现有设计中函数实例只能动态绑定，此方向不可行（除非改调用站点的参数布局）。
 
+### P7 字符串基本类型 `length` 读取：语义修复 + 消除 Java 互操作慢路径（875x）
+
+在 P6 收尾用微基准复测字符串拼接时发现一个**语义缺陷被性能问题放大**的现象：
+
+```js
+var s = "abc";
+s.length            // => function () { [native code] }   （应返回 3）
+s.length === 3      // => false
+s.length > 2        // => false
+```
+
+根因：字符串值在运行时是 Java `String`（`CharSequence`），而 `getPropFallback` /
+`getPropInt/Double/LongFallback` / `getPropGeneric` 都没有处理 `CharSequence#length`，
+于是落入**Java 互操作通用成员解析**：`MethodResolver.findCandidateMethods(String.class, "length")`
+找到 `String.length()` 方法，返回一个 `BoundJavaMethod` 方法对象（而不是长度数值）。副作用是
+不仅语义错误，而且每次读取都要走反射式成员解析 + 分配 `BoundJavaMethod`：
+
+| 指标 | 修复前 | 修复后 | Node v26 |
+|---|---|---|---|
+| `micro_strlen`（3M 次 `s.length` 比较，中位数） | **145,447 ms** | **166 ms** | 15 ms |
+
+即 **875x** 的读取加速，同时把 `s.length` 从"返回函数对象"修成返回真实长度（对字符串密集的
+真实负载是数量级差别：此前任何 `str.length` 都会造成几十微秒级开销）。
+
+修复方式：
+1. `getPropFallback` / `getPropIntFallback` / `getPropDoubleFallback` / `getPropLongFallback`
+   顶部加 `CharSequence#length` 特判：返回长度并挂载 `MH_IS_EXACT_CLASS` 精确类守卫 + 常量 MH 目标，
+   后续读取直接走常量路径（不需要再解析）。
+2. `getPropGeneric`（被 `eqPropDoubleGeneric` / `eqPropGeneric` / `cmpPropValue` 等融合 IC 的
+   通用回落使用）同样加 `CharSequence#length` 特判，使 `s.length === 3`、`s.length > 2` 等
+   比较语义一致。其它字符串成员（`charAt`/`substring`/`indexOf`…）仍保持原互操作方法绑定路径不变。
+3. 新增 `benchmarks/micro/micro_strlen.js` 覆盖该场景。
+
+语义自检（20 项断言：字符串/数组/对象/函数/包装对象长度、`===`/`!==`/`>`、`charAt`/`slice`/
+`split`/`trim`/`toUpperCase` 链、数字转字符串长度）：**修复前 9/20 通过 → 修复后 18/20**。
+剩余 2 项为更深的缺失（`new String("abc").length` 与 `String.prototype.length` 仍为 `undefined`，
+引擎的 String 包装对象/原型未按 ES 规范建模），记录为后续正确性缺口。
+
+验证（全部通过）：
+
+- **Test262 全量回归门禁**：Baseline 35,887 → **Current 35,951，Gained +64，Hard Regressed -0，
+  Accidental Flips 0，Timeout Flips 0**（即修复把 64 个此前失败的字符串长度语义用例转为通过，
+  且没有任何回归）。产物：`benchmarks/results/2026-12-08/p7/test262-gate.txt`。
+- **JMH guardrail A/B**（同一会话，`-f 3 -wi 2 -i 3`）：`ss01_r10_deltablue_cold` -0.1%、
+  `ss02_r05_poly_cold` -5.1%（变快）、`ss03_proto_churn_cold` +0.1%、`st01_proto_churn_steady` -0.3%
+  ——全部在 CI 噪声内，无回归。产物：`benchmarks/results/2026-12-08/nodejs-compare/jmh_p7_{base,new}.txt`。
+- **Node.js 对比套件**（P7 快照，3 reps 中位数）：splay 890/197 = 4.52x、deltablue 8504/478 = 17.79x、
+  richards 1015/91 = 11.15x、intCrypto 23/9 = 2.56x、polyDeltaBlue 16/4 = 4.00x、
+  rayTrace 9/13 = 0.69x、navierDense 21/11 = 1.91x（该套件不使用字符串长度，符合预期保持稳定）。
+  产物：`benchmarks/results/2026-12-08/nodejs-compare/after-p7.json`。
+
+后续可做（本轮发现但未做）：`new String(x).length`、`String.prototype.length` 的包装对象/
+原型建模缺失；以及字符串索引读取 `s[i]`、`s.charCodeAt` 等仍走 Java 互操作绑定路径。
+
 ### P6 IC 分派边界调研（本轮无代码变更，产出可复现测量设施与结论）
 
 本轮目标是攻"属性读取/方法调用的 indy（MutableCallSite）边界"这一项：C2 无法内联

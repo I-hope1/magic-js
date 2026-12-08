@@ -1,0 +1,4 @@
+=== P7 Test262 gate (2026-12-08T06:58:11Z) jar=build/libs/magic-js-1.0.0-all.jar
+Collected 103180 expanded test cases [FULL] from test262@b0f0d0972a66
+=== REGRESSION GATE vs benchmarks/results/2026-12-04/test262-full/magic_passed.txt ===
+  Baseline passed: 35887 | Current passed: 35951 | Gained: +64 | Hard Regressed: -0 | Accidental Flips (review): 0 | Timeout Flips (PASS->TIMEOUT): 0
