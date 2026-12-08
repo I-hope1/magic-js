@@ -115,12 +115,47 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
 原始数据：`benchmarks/results/2026-12-08/nodejs-compare/`
 （`baseline-4g.json`、`after-p1.json`、`jmh_p1_base.txt`、`jmh_p1_new.txt`）。
 
+### P2 megamorphic 调用分派接入 shape→callee 缓存（`ChainedCallSite`）
+
+- 现状（剖析）：`oct_deltablue` 中 `MethodHandle.invokeBasic` 占 23.5% 叶子，`JSJavaInterop.invokeGeneric`
+  在多态调用微基准里每 call 都出现：poly 原型调用站点到达 cap（`polyInvokeCount >= FLAT_INVOKE_CAP`）
+  且 `effectiveCap == MAX_CHAIN_DEPTH` 时，代码直接退回 `megamorphicTarget`（`InvokeMH.INVOKE_GENERIC`），
+  即**每次调用都按 methodName 做一次通用属性解析**（`SymbolTable.lookupId` → `ConcurrentHashMap` →
+  `String.equals` → 原型链查找）。只有当 cap 被强制设成小于 `MAX_CHAIN_DEPTH` 时才会走
+  `downgradePolyInvokeToMega()` 的 shape→callee 直映射缓存。
+- 修复：`commitPolyProtoInvokeDirectLocked` 的 cap 分支统一改为 `downgradePolyInvokeToMega()`，
+  让所有超限调用站点都走 32 槽直接映射的 `MegaEntry`（shape + expectedProto + callee）快速分派；
+  `downgradePolyInvokeToMega` 对 `$invoke$`（直接函数调用）保持原有 JSFuncMH 守卫路径不变。
+- 效果（同一会话 A/B，中位数，`perf1` = P1 归档 jar）：
+
+| workload | P1 (ms) | P2 (ms) | 变化 |
+| --- | ---: | ---: | ---: |
+| `oct_deltablue` | 8996 | 9017 | +0.2%（噪声内） |
+| `oct_splay` | 929 | 913 | **-1.7%** |
+| `oct_richards` | 1035 | 962 | **-7.1%** |
+| `extra_intCrypto` / `polyDeltaBlue` / `rayTrace` / `navierDense` | 22 / 15 / 16 / 21 | 23 / 15 / 16 / 21 | 0%（1ms 量化噪声内） |
+
+> 说明：P2 的收益集中在“多态调用密集”的场景。单次 3 轮套件里 `extra_rayTrace` 曾出现 9ms 与 16ms
+> 两档波动（该 kernel 不含多态调用，属主机噪声）；以严格逐 workload 交错的 5 轮 A/B 与 JMH 门禁为准。
+
+- JMH 门禁（同会话 A/B）：`st01_proto_churn_steady` **50.068 → 25.126 ms/op（-49.8%）**，
+  `ss02` -3.2%、`ss01` -0.6%、`ss03` +2.1%（CI 重叠）——`st01` 正是原型链方法分派的 churn 场景，
+  与本次修复方向一致。
+
+- 专项微基准（8 种接收者形态的 megamorphic 方法调用，5M 次计时）：**324ms → 128ms（-60%）**；
+  诊断计数显示 20M 次调用中 `invokeGeneric` 从 19,999,994 次降到 0，mega 缓存命中 19,999,986 次，
+  只有 8 次走慢路径。
+- 过程记录：期间试过“把 megaInvokeN 拆成 megaTry+包装器”“mega 缓存 32→256 槽”“命中路径内联
+  expectedProto 检查”等变体，均在 A/B 中表现为噪声或回退（DB +2.7%~+9.8%），已回退；最终只保留
+  上述 4 行语义补丁（最小 diff），该结论也写进本文档以避免下一轮重复踩坑。
+
 ## 5. 后续路线（按证据排序）
 
-1. **P2 indy/MH 调用分派**（deltablue 23.5% 叶子）：megamorphic invoke 站点目前 target 是
-   `MethodHandle`（`asType` 动态适配 + guard 链），C2 无法常量折叠 → 每次 `invokeBasic`。方向：
-   - megamorphic 缓存命中路径改成普通 Java 静态分派（按 `JSCallableObject`/`JSFunction` 的
-     `call0..4` 直接调用 + shape 检查），让 C2 内联；
+1. ~~**P2 indy/MH 调用分派**~~（**已完成**，见 §4 P2）：超限调用站点不再退化为按 methodName 的
+   通用属性解析，统一走 shape→callee 的 mega 缓存；`st01_proto_churn_steady` -49.8%。
+   仍待深入：`MethodHandle.invokeBasic` 在 `deltablue` 上仍是最大叶子（~23%），后续方向：
+   - 让 mega 缓存命中路径本身可被 C2 完全内联（当前 `megaInvokeN` 经 `MH` 适配层，冷编译下
+     `callee is too large`）；
    - 评估把 `ChainedCallSite.target` 暴露为 `@Stable`/ConstantCallSite 风格，减少 `linkToCallSite` 层数；
    - 复核 `NESTED_FANOUT_LIMIT`：实测 6 最好（2/3/4/5/10/15/20/30 均更差），保持默认。
 2. **P2b 对象分配与对象头**：`JSObject` 39.7% 分配占比。方向：缩小 `JSObject` 实例

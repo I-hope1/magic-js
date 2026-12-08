@@ -344,7 +344,7 @@ public class ChainedCallSite extends MutableCallSite {
 
 	private boolean downgradePolyInvokeToMega() {
 		megamorphic = true;
-		if (invokeMethodName != null) {
+		if (invokeMethodName != null && !"$invoke$".equals(invokeMethodName)) {
 			MethodHandle mega = JSPolyGuards.buildPolyInvokeMega(this, invokeMethodName, type());
 			if (mega != null) {
 				setTarget(mega);
@@ -953,13 +953,9 @@ public class ChainedCallSite extends MutableCallSite {
 		}
 		int effectiveCap = (forcedInvokeCap >= 0) ? forcedInvokeCap : FLAT_INVOKE_CAP;
 		if (polyInvokeCount >= effectiveCap) {
-			if (effectiveCap < MAX_CHAIN_DEPTH) {
-				return downgradePolyInvokeToMega();
-			}
-			megamorphic = true;
-			getOrCreateDirectCache();
-			if (megamorphicTarget != null) setTarget(megamorphicTarget.asType(type()));
-			return false;
+			// cap 已到（默认 5）时同样切到 shape->callee 的 mega 缓存分派，避免退化为
+			// 每次调用都按 methodName 做通用属性解析（SymbolTable/CHM 哈希 + String.equals）。
+			return downgradePolyInvokeToMega();
 		}
 		if (NESTED_FANOUT_LIMIT > 0 && polyInvokeCount >= 1 && forcedInvokeCap < 0) {
 			int projected = computeProjectedSiteFanout(polyInvokeTargetClasses, polyInvokeCount, targetFuncClass);
