@@ -181,6 +181,39 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   数组 length 返回 Integer、`getSlotNDoubleAsObject`/length 的小整数 Double 缓存（在 splay/richards
   上回退——C2 逃逸分析本就能消除可标量替换的装箱，缓存查表反而阻止优化）。
 
+### P4 属性-属性相等比较融合 IC（消除两侧 double 槽装箱）
+
+- 剖析（P3 归档 jar，`oct_deltablue` 分配采样）：**67.8% 的分配样本是 `java.lang.Double`**，其中 72%
+  来自 `FastAccessor.getSlot1DoubleAsObject`。逐层回溯到热函数 `BinaryConstraint.prototype.output`
+  （`(this.direction == Direction.FORWARD) ? this.v2 : this.v1`）：`Direction` 是
+  `{NONE:-1, FORWARD:1, BACKWARD:2}` 字面量对象（三个字段都是 double 槽），因此每次
+  `this.direction == Direction.FORWARD` 都要把 `Direction.FORWARD` 的 double 槽装箱成 `Double` 再比较。
+  这类“成员 == 成员”比较在 DB 里每帧执行数百万次。
+- 修复：新增 `bootstrapEqProps` 融合 IC（`BSM_EQ_PROPS`，编译期识别两侧都是 `MemberAccessExpr`）：
+  - 快路径：两侧 shape 精确匹配且槽位都是 double → 用**预构建常量 getter**
+    `FastAccessor.getSlotN{Double,PureObject}` 经 `MethodHandles.filterArguments` 组合成
+    `(Object,Object)boolean`，直接 `a == b`，全程无装箱、可被 C2 完整内联；
+  - 两侧都是对象槽 → 同样组合 `JSOps.isEq/isStrictEq`，走原始槽位对象；
+  - 其它混合类型/getter/动态槽位 → `eqPropsGeneric`（保持 getter 求值顺序：先左后右）。
+  - `==` 与 `===` 对两个 Number 语义相同（NaN、±0 均一致），因此 double-double 快路径共用。
+- 效果（同会话 A/B，`perf3` = P3 归档 jar）：
+
+| workload | P3 (ms) | P4 (ms) | 变化 |
+| --- | ---: | ---: | ---: |
+| `oct_deltablue`（8 轮中位数） | 9308 | 8784 | **-5.6%** |
+| `oct_splay` | 884 | 866 | -2.0% |
+| `oct_richards` | 1045 | 1053 | +0.8%（噪声内） |
+| 相等比较微基准（40M 次 `this.direction != Direction.NONE`） | 27.0 | 27.5 | 噪声内 |
+
+- DB 分配采样总量 **11239 → 6275（-44%）**，`Double` 占比 67.8% → 43.1%——机制确认生效。
+- 语义自检（CLI）：`==`/`===` 对 NaN、±0、null/undefined、对象槽、字符串、getter 求值顺序（先左后右）
+  全部符合规范。
+- JMH 门禁（P3↔P4 A/B）：`st01` 25.57 → 25.38、`ss02` 11.34 → 10.83、`ss03` 133.60 → 135.29、
+  `ss01` 180.91 → 186.88（CI ±50 完全重叠）——无回退。
+- 全量 Test262 回归门禁：PASS=35,887，0 hard regressions、0 flips、0 timeout flips。
+- 过程记录：最初版本用 `JSObject.getDoubleSlot(int)`（经 `Unsafe` + 偏移表）做快路径，微基准
+  27→69ms（回退），改为“常量 getter + filterArguments 组合”后 26ms（优于基线），才保留。
+
 ## 5. 后续路线（按证据排序）
 
 1. ~~**P2 indy/MH 调用分派**~~（**已完成**，见 §4 P2）：超限调用站点不再退化为按 methodName 的

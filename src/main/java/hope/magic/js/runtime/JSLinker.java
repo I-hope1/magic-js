@@ -4728,12 +4728,130 @@ public class JSLinker {
 		return cmpPropsGeneric(leftProp, rightProp, opCode, left, right);
 	}
 
+	// region 属性-属性相等比较 IC（避免两侧 double 槽都装箱）
+
+	public static CallSite bootstrapEqProps(
+	 MethodHandles.Lookup caller,
+	 String name,
+	 MethodType type,
+	 String leftPropSym,
+	 String rightPropSym,
+	 int strictFlag
+	) {
+		String          leftSym  = SymbolTable.symbol(leftPropSym);
+		String          rightSym = SymbolTable.symbol(rightPropSym);
+		int             leftId   = SymbolTable.id(leftSym);
+		int             rightId  = SymbolTable.id(rightSym);
+		boolean         strict   = strictFlag != 0;
+		ChainedCallSite site     = new ChainedCallSite(type, null);
+		MethodHandle    mega     = MethodHandles.insertArguments(UnboxedICMH.EQ_PROPS_GENERIC, 0, leftSym, rightSym, strict).asType(type);
+		site.setMegamorphicTarget(mega);
+		MethodHandle fallback = MethodHandles.insertArguments(UnboxedICMH.EQ_PROPS_FALLBACK, 1, leftId, rightId, leftSym, rightSym, strict)
+		                                   .bindTo(site).asType(type);
+		site.setInitialFallback(fallback);
+		site.setTarget(fallback);
+		return site;
+	}
+
+	public static boolean eqDoublesRaw(double a, double b) {
+		return a == b;
+	}
+
+	/** 预构建 0..7 In-Object 槽位的 (Object)double 常量 getter，供 filterArguments 组合出无装箱比较。 */
+	static final MethodHandle[] MH_GET_SLOT_DOUBLE_FAST = new MethodHandle[8];
+	static final MethodHandle[] MH_GET_SLOT_OBJECT_FAST = new MethodHandle[8];
+	static {
+		try {
+			for (int i = 0; i < 8; i++) {
+				MH_GET_SLOT_DOUBLE_FAST[i] = LOOKUP.findStatic(FastAccessor.class, "getSlot" + i + "Double",
+				 MethodType.methodType(double.class, Object.class));
+				MH_GET_SLOT_OBJECT_FAST[i] = LOOKUP.findStatic(FastAccessor.class, "getSlot" + i + "PureObject",
+				 MethodType.methodType(Object.class, Object.class));
+			}
+		} catch (Throwable e) {
+			throw new ExceptionInInitializerError(e);
+		}
+	}
+
+	/** 用常量 getter 组合出 (Object,Object)boolean 的无装箱 double 槽比较。 */
+	static MethodHandle buildEqPropsDoublePairMH(int leftOff, int rightOff) {
+		return MethodHandles.filterArguments(UnboxedICMH.EQ_DOUBLES_RAW, 0,
+		 MH_GET_SLOT_DOUBLE_FAST[leftOff], MH_GET_SLOT_DOUBLE_FAST[rightOff]);
+	}
+
+	static MethodHandle buildEqPropsObjectPairMH(int leftOff, int rightOff, boolean strict) {
+		MethodHandle eq = strict ? UnboxedICMH.IS_STRICT_EQ_OBJ : UnboxedICMH.IS_EQ_OBJ;
+		return MethodHandles.filterArguments(eq, 0,
+		 MH_GET_SLOT_OBJECT_FAST[leftOff], MH_GET_SLOT_OBJECT_FAST[rightOff]);
+	}
+
+	/** 两侧都是 double 槽：直接按原始 double 比较（== 与 === 对两个 Number 语义相同，NaN 亦一致）。 */
+	public static boolean eqPropsDoubleFast(int leftOff, int rightOff, Object left, Object right) {
+		return ((JSObject) left).getDoubleSlot(leftOff) == ((JSObject) right).getDoubleSlot(rightOff);
+	}
+
+	/** 两侧都是对象槽：取原始槽位对象后走通用相等（不装箱）。 */
+	public static boolean eqPropsObjObjFast(int leftOff, int rightOff, boolean strict, Object left, Object right) {
+		Object la = ((JSObject) left).getRawObjectSlot(leftOff);
+		if (la == JSObject.NOT_FOUND) la = JSUndefined.INSTANCE;
+		Object rb = ((JSObject) right).getRawObjectSlot(rightOff);
+		if (rb == JSObject.NOT_FOUND) rb = JSUndefined.INSTANCE;
+		return strict ? JSOps.isStrictEq(la, rb) : JSOps.isEq(la, rb);
+	}
+
+	public static boolean eqPropsGeneric(String leftProp, String rightProp, boolean strict, Object left, Object right) {
+		Object la = getPropGeneric(left, leftProp);
+		Object rb = getPropGeneric(right, rightProp);
+		return strict ? JSOps.isStrictEq(la, rb) : JSOps.isEq(la, rb);
+	}
+
+	public static boolean eqPropsFallback(ChainedCallSite site, int leftId, int rightId,
+	                                      String leftProp, String rightProp, boolean strict,
+	                                      Object left, Object right) {
+		if (isPlainOwnJSObj(left) && isPlainOwnJSObj(right)) {
+			JSObject leftObj    = (JSObject) left;
+			JSObject rightObj   = (JSObject) right;
+			JSShape  leftShape  = leftObj.shape;
+			JSShape  rightShape = rightObj.shape;
+			int      leftOff    = leftShape.getOffset(leftId);
+			int      rightOff   = rightShape.getOffset(rightId);
+			if (leftOff >= 0 && rightOff >= 0
+			    && (leftShape.getSlotType(leftOff) & JSShape.FLAG_ACCESSOR) == 0
+			    && (rightShape.getSlotType(rightOff) & JSShape.FLAG_ACCESSOR) == 0) {
+				boolean      leftIsDouble  = (leftShape.getSlotType(leftOff) & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
+				boolean      rightIsDouble = (rightShape.getSlotType(rightOff) & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
+				MethodHandle test          = UnboxedICMH.IS_EXACT_SHAPE_PAIR.bindTo(leftShape).bindTo(rightShape);
+				if (leftIsDouble && rightIsDouble) {
+					MethodHandle fastMH = (leftOff < 8 && rightOff < 8)
+					 ? buildEqPropsDoublePairMH(leftOff, rightOff).asType(site.type())
+					 : MethodHandles.insertArguments(UnboxedICMH.EQ_PROPS_DOUBLE_FAST, 0, leftOff, rightOff).asType(site.type());
+					site.installGuardOrSwitchMegamorphic(test, fastMH);
+					return eqPropsDoubleFast(leftOff, rightOff, left, right);
+				} else if (!leftIsDouble && !rightIsDouble) {
+					MethodHandle fastMH = (leftOff < 8 && rightOff < 8)
+					 ? buildEqPropsObjectPairMH(leftOff, rightOff, strict).asType(site.type())
+					 : MethodHandles.insertArguments(UnboxedICMH.EQ_PROPS_OBJ_OBJ_FAST, 0, leftOff, rightOff, strict).asType(site.type());
+					site.installGuardOrSwitchMegamorphic(test, fastMH);
+					return eqPropsObjObjFast(leftOff, rightOff, strict, left, right);
+				}
+			}
+		}
+		return eqPropsGeneric(leftProp, rightProp, strict, left, right);
+	}
+
 	private static final class UnboxedICMH {
 		static final MethodHandle
 		 IS_EXACT_SHAPE_ARG1               = findStaticMH(JSLinker.class, "isExactShapeArg1", MethodType.methodType(boolean.class, JSShape.class, Object.class, Object.class)),
 		 IS_EXACT_SHAPE_ARG2               = findStaticMH(JSLinker.class, "isExactShapeArg2", MethodType.methodType(boolean.class, JSShape.class, Object.class, Object.class, Object.class)),
 		 IS_EXACT_SHAPE_INT_ARG2           = findStaticMH(JSLinker.class, "isExactShapeIntArg2", MethodType.methodType(boolean.class, JSShape.class, Object.class, int.class, Object.class)),
 		 IS_EXACT_SHAPE_PAIR               = findStaticMH(JSLinker.class, "isExactShapePair", MethodType.methodType(boolean.class, JSShape.class, JSShape.class, Object.class, Object.class)),
+		 EQ_DOUBLES_RAW                    = findStaticMH(JSLinker.class, "eqDoublesRaw", MethodType.methodType(boolean.class, double.class, double.class)),
+		 IS_EQ_OBJ                         = findStaticMH(JSOps.class, "isEq", MethodType.methodType(boolean.class, Object.class, Object.class)),
+		 IS_STRICT_EQ_OBJ                  = findStaticMH(JSOps.class, "isStrictEq", MethodType.methodType(boolean.class, Object.class, Object.class)),
+		 EQ_PROPS_DOUBLE_FAST              = findStaticMH(JSLinker.class, "eqPropsDoubleFast", MethodType.methodType(boolean.class, int.class, int.class, Object.class, Object.class)),
+		 EQ_PROPS_OBJ_OBJ_FAST             = findStaticMH(JSLinker.class, "eqPropsObjObjFast", MethodType.methodType(boolean.class, int.class, int.class, boolean.class, Object.class, Object.class)),
+		 EQ_PROPS_GENERIC                  = findStaticMH(JSLinker.class, "eqPropsGeneric", MethodType.methodType(boolean.class, String.class, String.class, boolean.class, Object.class, Object.class)),
+		 EQ_PROPS_FALLBACK                 = findStaticMH(JSLinker.class, "eqPropsFallback", MethodType.methodType(boolean.class, ChainedCallSite.class, int.class, int.class, String.class, String.class, boolean.class, Object.class, Object.class)),
 		 EQ_PROP_DOUBLE_FAST               = findStaticMH(JSLinker.class, "eqPropDoubleFast", MethodType.methodType(boolean.class, int.class, boolean.class, Object.class, Object.class)),
 		 EQ_PROP_OBJECT_FAST               = findStaticMH(JSLinker.class, "eqPropObjectFast", MethodType.methodType(boolean.class, int.class, boolean.class, Object.class, Object.class)),
 		 EQ_PROP_GENERIC                   = findStaticMH(JSLinker.class, "eqPropGeneric", MethodType.methodType(boolean.class, String.class, boolean.class, Object.class, Object.class)),

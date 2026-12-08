@@ -61,6 +61,7 @@ public class JSCompiler {
 	 BSM_COPY_PROP       = createBSM("bootstrapCopyProp", BSM_TYPE_TWO_PROPS),
 	 BSM_CMP_PROPS       = createBSM("bootstrapCmpProps", BSM_TYPE_TWO_PROPS_INT),
 	 BSM_CMP_PROP_VALUE  = createBSM("bootstrapCmpPropValue", BSM_TYPE_PROP_INT_INT),
+	 BSM_EQ_PROPS        = createBSM("bootstrapEqProps", BSM_TYPE_TWO_PROPS_INT),
 	 BSM_GET_INDEX_PROP      = createBSM("bootstrapGetIndexProp"),
 	 BSM_SET_INDEX_FROM_PROP = createBSM("bootstrapSetIndexFromProp"),
 	 BSM_GET_SCOPE_OR_GLOBAL = createBSM("bootstrapGetScopeOrGlobal", BSM_TYPE_PROP_BOOL),
@@ -7434,6 +7435,19 @@ public class JSCompiler {
 					} finally {
 						ctx.resetTempSlots(mark);
 					}
+					return;
+				}
+
+				// 特化 8.6: 两侧均为属性访问的融合相等比较。两侧槽位都是 double 时直接按 double 比较，
+				// 完全避免两侧的 Double 装箱（典型：this.direction == Direction.FORWARD）。
+				if (ENABLE_NUMERIC_SPECIALIZATION
+				    && bin.left instanceof Node.MemberAccessExpr eqL && bin.right instanceof Node.MemberAccessExpr eqR
+				    && !(eqL.target instanceof Node.SuperExpr) && !(eqR.target instanceof Node.SuperExpr)) {
+					compileNode(eqL.target, ctx, true);
+					compileNode(eqR.target, ctx, true);
+					mv.visitInvokeDynamicInsn("eqProps", "(Ljava/lang/Object;Ljava/lang/Object;)Z", BSM_EQ_PROPS,
+					 SymbolTable.symbol(eqL.property), SymbolTable.symbol(eqR.property), strict ? 1 : 0);
+					jumpOnEqualityResult(mv, op, jumpOnTrue, targetLabel);
 					return;
 				}
 
