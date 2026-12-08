@@ -40,6 +40,7 @@ public class JSCompiler {
 	 BSM_TYPE_PROP_BOOL     = MethodType.methodType(CallSite.class, MethodHandles.Lookup.class, String.class, MethodType.class, String.class, int.class),
 	 BSM_TYPE_TWO_PROPS     = MethodType.methodType(CallSite.class, MethodHandles.Lookup.class, String.class, MethodType.class, String.class, String.class),
 	 BSM_TYPE_TWO_PROPS_INT = MethodType.methodType(CallSite.class, MethodHandles.Lookup.class, String.class, MethodType.class, String.class, String.class, int.class),
+	 BSM_TYPE_PROP_INT_INT  = MethodType.methodType(CallSite.class, MethodHandles.Lookup.class, String.class, MethodType.class, String.class, int.class, int.class),
 	 BSM_TYPE_BASE          = MethodType.methodType(CallSite.class, MethodHandles.Lookup.class, String.class, MethodType.class);
 
 	private static final Handle
@@ -59,6 +60,7 @@ public class JSCompiler {
 	 BSM_PROP_EQ_DOUBLE  = createBSM("bootstrapPropEqDouble", BSM_TYPE_PROP_BOOL),
 	 BSM_COPY_PROP       = createBSM("bootstrapCopyProp", BSM_TYPE_TWO_PROPS),
 	 BSM_CMP_PROPS       = createBSM("bootstrapCmpProps", BSM_TYPE_TWO_PROPS_INT),
+	 BSM_CMP_PROP_VALUE  = createBSM("bootstrapCmpPropValue", BSM_TYPE_PROP_INT_INT),
 	 BSM_GET_INDEX_PROP      = createBSM("bootstrapGetIndexProp"),
 	 BSM_SET_INDEX_FROM_PROP = createBSM("bootstrapSetIndexFromProp"),
 	 BSM_GET_SCOPE_OR_GLOBAL = createBSM("bootstrapGetScopeOrGlobal", BSM_TYPE_PROP_BOOL),
@@ -7234,6 +7236,37 @@ public class JSCompiler {
 						 SymbolTable.symbol(leftMem.property),
 						 SymbolTable.symbol(rightMem.property),
 						 relOpCode
+						);
+						mv.visitJumpInsn(jumpOnTrue ? Opcodes.IFNE : Opcodes.IFEQ, targetLabel);
+						return;
+					}
+					// 特化 3.1: obj.prop <op> value（单侧成员访问）→ 免装箱 double 槽 IC
+					if (bin.left instanceof Node.MemberAccessExpr leftOnlyMem && !(leftOnlyMem.target instanceof Node.SuperExpr)
+					    && isPureMemberTarget(leftOnlyMem.target) && isSideEffectFreeForFlush(bin.right)) {
+						compileNode(leftOnlyMem.target, ctx, true);
+						compileNode(bin.right, ctx, true);
+						mv.visitInvokeDynamicInsn(
+						 "cmpPropValue",
+						 "(Ljava/lang/Object;Ljava/lang/Object;)Z",
+						 BSM_CMP_PROP_VALUE,
+						 SymbolTable.symbol(leftOnlyMem.property),
+						 relOpCode,
+						 1
+						);
+						mv.visitJumpInsn(jumpOnTrue ? Opcodes.IFNE : Opcodes.IFEQ, targetLabel);
+						return;
+					}
+					if (bin.right instanceof Node.MemberAccessExpr rightOnlyMem && !(rightOnlyMem.target instanceof Node.SuperExpr)
+					    && isPureMemberTarget(rightOnlyMem.target)) {
+						compileNode(bin.left, ctx, true);
+						compileNode(rightOnlyMem.target, ctx, true);
+						mv.visitInvokeDynamicInsn(
+						 "cmpPropValue",
+						 "(Ljava/lang/Object;Ljava/lang/Object;)Z",
+						 BSM_CMP_PROP_VALUE,
+						 SymbolTable.symbol(rightOnlyMem.property),
+						 relOpCode,
+						 0
 						);
 						mv.visitJumpInsn(jumpOnTrue ? Opcodes.IFNE : Opcodes.IFEQ, targetLabel);
 						return;

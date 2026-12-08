@@ -1,5 +1,7 @@
 # MagicJS vs GraalJS Benchmark Notes (2026-12-04)
 
+> Node.js (V8) 稳态性能对比、剖析证据与优化路线见 [`PERF_NODEJS_ROADMAP.md`](PERF_NODEJS_ROADMAP.md)。
+
 ## Positioning Across Three Embedding Modes
 
 | Embedding Mode | MagicJS vs GraalJS (Oracle GraalVM 21, 2-core) | Notes |

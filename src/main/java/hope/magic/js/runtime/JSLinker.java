@@ -557,6 +557,90 @@ public class JSLinker {
 		return site;
 	}
 
+	public static CallSite bootstrapCmpPropValue(
+	 MethodHandles.Lookup caller,
+	 String name,
+	 MethodType type,
+	 String propSym,
+	 int opCode,
+	 int memberOnLeftFlag
+	) {
+		String          propName     = SymbolTable.symbol(propSym);
+		int             propId       = SymbolTable.id(propName);
+		boolean         memberOnLeft = memberOnLeftFlag != 0;
+		ChainedCallSite site         = new ChainedCallSite(type, null);
+		MethodHandle    mega         = MethodHandles.insertArguments(UnboxedICMH.CMP_PROP_VALUE_GENERIC, 0, propName, opCode, memberOnLeft).asType(type);
+		site.setMegamorphicTarget(mega);
+		MethodHandle fallback = MethodHandles.insertArguments(UnboxedICMH.CMP_PROP_VALUE_FALLBACK, 1, propId, propName, opCode, memberOnLeft).bindTo(site).asType(type);
+		site.setInitialFallback(fallback);
+		site.setTarget(fallback);
+		return site;
+	}
+
+	/** 关系比较 obj.prop < value（avoid 装箱）: 属性自身为 double 槽时直接按 double 比较。 */
+	public static boolean cmpPropValueDoubleFast(int offset, int opCode, boolean memberOnLeft, Object a, Object b) {
+		Object obj   = memberOnLeft ? a : b;
+		Object other = memberOnLeft ? b : a;
+		double dv    = ((JSObject) obj).getDoubleSlot(offset);
+		double ov    = (other instanceof String str) ? JSOps.stringToDouble(str) : JSOps.toDouble(other);
+		return memberOnLeft ? cmpDouble(opCode, dv, ov) : cmpDouble(opCode, ov, dv);
+	}
+
+	public static boolean cmpPropValueObjectFast(int offset, int opCode, boolean memberOnLeft, Object a, Object b) {
+		Object obj = memberOnLeft ? a : b;
+		Object pv  = ((JSObject) obj).getRawObjectSlot(offset);
+		if (pv == JSObject.NOT_FOUND) pv = JSUndefined.INSTANCE;
+		return memberOnLeft ? cmpRel(opCode, pv, b) : cmpRel(opCode, a, pv);
+	}
+
+	public static boolean cmpPropValueGeneric(String propName, int opCode, boolean memberOnLeft, Object a, Object b) {
+		Object obj = memberOnLeft ? a : b;
+		if (obj instanceof JSArray arr && "length".equals(propName)) {
+			double len = (double) arr.length();
+			Object other = memberOnLeft ? b : a;
+			double ov = (other instanceof String str) ? JSOps.stringToDouble(str) : JSOps.toDouble(other);
+			return memberOnLeft ? cmpDouble(opCode, len, ov) : cmpDouble(opCode, ov, len);
+		}
+		Object pv  = getPropGeneric(obj, propName);
+		return memberOnLeft ? cmpRel(opCode, pv, b) : cmpRel(opCode, a, pv);
+	}
+
+	public static boolean cmpPropValueFallback(ChainedCallSite site, int propId, String propName, int opCode,
+	                                           boolean memberOnLeft, Object a, Object b) {
+		Object obj = memberOnLeft ? a : b;
+		if (isPlainOwnJSObj(obj)) {
+			JSObject jsObj  = (JSObject) obj;
+			JSShape  shape  = jsObj.shape;
+			int      offset = shape.getOffset(propId);
+			if (offset >= 0) {
+				byte type = shape.getSlotType(offset);
+				if ((type & JSShape.FLAG_ACCESSOR) == 0) {
+					boolean isDouble = (type & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE;
+					MethodHandle test = memberOnLeft
+					 ? UnboxedICMH.IS_EXACT_SHAPE_OBJ_ARG0.bindTo(shape)
+					 : UnboxedICMH.IS_EXACT_SHAPE_OBJ_ARG1.bindTo(shape);
+					MethodHandle fastMH = MethodHandles.insertArguments(
+					 isDouble ? UnboxedICMH.CMP_PROP_VALUE_DOUBLE_FAST : UnboxedICMH.CMP_PROP_VALUE_OBJECT_FAST,
+					 0, offset, opCode, memberOnLeft
+					).asType(site.type());
+					site.installGuardOrSwitchMegamorphic(test, fastMH);
+					return isDouble
+					 ? cmpPropValueDoubleFast(offset, opCode, memberOnLeft, a, b)
+					 : cmpPropValueObjectFast(offset, opCode, memberOnLeft, a, b);
+				}
+			}
+		}
+		return cmpPropValueGeneric(propName, opCode, memberOnLeft, a, b);
+	}
+
+	public static boolean isExactShapeObjArg0(JSShape expectedShape, Object obj, Object unused) {
+		return obj instanceof JSObject jsObj && jsObj.shape == expectedShape;
+	}
+
+	public static boolean isExactShapeObjArg1(JSShape expectedShape, Object unused, Object obj) {
+		return obj instanceof JSObject jsObj && jsObj.shape == expectedShape;
+	}
+
 	public static CallSite bootstrapGetIndexProp(
 	 MethodHandles.Lookup caller,
 	 String name,
@@ -4675,6 +4759,12 @@ public class JSLinker {
 		 SET_INDEX_INT_FROM_PROP_OBJECT_FAST = findStaticMH(JSLinker.class, "setIndexIntFromPropObjectFast", MethodType.methodType(void.class, int.class, Object.class, int.class, Object.class)),
 		 SET_INDEX_INT_FROM_PROP_GENERIC   = findStaticMH(JSLinker.class, "setIndexIntFromPropGeneric", MethodType.methodType(void.class, String.class, Object.class, int.class, Object.class)),
 		 SET_INDEX_INT_FROM_PROP_FALLBACK  = findStaticMH(JSLinker.class, "setIndexIntFromPropFallback", MethodType.methodType(void.class, ChainedCallSite.class, int.class, String.class, Object.class, int.class, Object.class)),
+		 CMP_PROP_VALUE_DOUBLE_FAST        = findStaticMH(JSLinker.class, "cmpPropValueDoubleFast", MethodType.methodType(boolean.class, int.class, int.class, boolean.class, Object.class, Object.class)),
+		 CMP_PROP_VALUE_OBJECT_FAST        = findStaticMH(JSLinker.class, "cmpPropValueObjectFast", MethodType.methodType(boolean.class, int.class, int.class, boolean.class, Object.class, Object.class)),
+		 CMP_PROP_VALUE_GENERIC            = findStaticMH(JSLinker.class, "cmpPropValueGeneric", MethodType.methodType(boolean.class, String.class, int.class, boolean.class, Object.class, Object.class)),
+		 CMP_PROP_VALUE_FALLBACK           = findStaticMH(JSLinker.class, "cmpPropValueFallback", MethodType.methodType(boolean.class, ChainedCallSite.class, int.class, String.class, int.class, boolean.class, Object.class, Object.class)),
+		 IS_EXACT_SHAPE_OBJ_ARG0           = findStaticMH(JSLinker.class, "isExactShapeObjArg0", MethodType.methodType(boolean.class, JSShape.class, Object.class, Object.class)),
+		 IS_EXACT_SHAPE_OBJ_ARG1           = findStaticMH(JSLinker.class, "isExactShapeObjArg1", MethodType.methodType(boolean.class, JSShape.class, Object.class, Object.class)),
 		 CMP_PROPS_DOUBLE_LT               = findStaticMH(JSLinker.class, "cmpPropsDoubleLt", MethodType.methodType(boolean.class, int.class, int.class, Object.class, Object.class)),
 		 CMP_PROPS_DOUBLE_LTE              = findStaticMH(JSLinker.class, "cmpPropsDoubleLte", MethodType.methodType(boolean.class, int.class, int.class, Object.class, Object.class)),
 		 CMP_PROPS_DOUBLE_GT               = findStaticMH(JSLinker.class, "cmpPropsDoubleGt", MethodType.methodType(boolean.class, int.class, int.class, Object.class, Object.class)),

@@ -26,7 +26,8 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	public Object[] elements = EMPTY_ELEMENTS;
 	public double[] doubleElements = null;
 	public int denseSize = 0;
-	private final Map<Long, Object> sparse = new HashMap<>();
+	/** 稀疏元素映射：按需分配，纯稠密数组（绝大多数）不再为每个实例分配 HashMap。 */
+	private Map<Long, Object> sparse;
 	private long length = 0;
 
 	private static final byte FLAG_ELEMENTS_SEALED = 1 << 0;
@@ -129,6 +130,20 @@ public class JSArray extends JSObject implements Iterable<Object> {
 		return arr;
 	}
 
+	private Map<Long, Object> sparseMap() {
+		Map<Long, Object> s = sparse;
+		if (s == null) {
+			s = new HashMap<>();
+			sparse = s;
+		}
+		return s;
+	}
+
+	private boolean hasSparse() {
+		Map<Long, Object> s = sparse;
+		return s != null && !s.isEmpty();
+	}
+
 	public static JSArray fromDoubleElements(double[] doubleElements) {
 		JSArray arr = new JSArray();
 		if (doubleElements != null && doubleElements.length > 0) {
@@ -158,7 +173,7 @@ public class JSArray extends JSObject implements Iterable<Object> {
 			for (int i = 0; i < denseSize; i++) {
 				double v = doubleElements[i];
 				if (Double.doubleToRawLongBits(v) != HOLE_DOUBLE_BITS) {
-					sparse.put((long) i, Double.valueOf(v));
+					sparseMap().put((long) i, Double.valueOf(v));
 				}
 			}
 			doubleElements = null;
@@ -166,7 +181,7 @@ public class JSArray extends JSObject implements Iterable<Object> {
 			for (int i = 0; i < denseSize; i++) {
 				Object v = elements[i];
 				if (v != HOLE) {
-					sparse.put((long) i, v == null ? NULL_SENTINEL : v);
+					sparseMap().put((long) i, v == null ? NULL_SENTINEL : v);
 				}
 			}
 		}
@@ -188,7 +203,7 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	}
 
 	private boolean hasNoOwnElements() {
-		if (!sparse.isEmpty()) return false;
+		if (hasSparse()) return false;
 		if (doubleElements != null) {
 			for (int i = 0; i < denseSize; i++) {
 				if (Double.doubleToRawLongBits(doubleElements[i]) != HOLE_DOUBLE_BITS) return false;
@@ -298,7 +313,7 @@ public class JSArray extends JSObject implements Iterable<Object> {
 				if (frozenElems[i] != HOLE) { max = Math.max(max, i); break; }
 			}
 		}
-		if (!sparse.isEmpty()) {
+		if (hasSparse()) {
 			for (Long k : sparse.keySet()) {
 				if (k > max) max = k;
 			}
@@ -353,7 +368,7 @@ public class JSArray extends JSObject implements Iterable<Object> {
 					trimDenseToExactSize();
 				}
 			}
-			if (!sparse.isEmpty()) {
+			if (hasSparse()) {
 				sparse.keySet().removeIf(k -> k >= newLen);
 			}
 			if (shape.propertyCount > 0) {
@@ -520,7 +535,7 @@ public class JSArray extends JSObject implements Iterable<Object> {
 			if (v != HOLE) return v;
 		}
 		if (index >= 0 && index <= MAX_ARRAY_INDEX) {
-			Object sparseVal = sparse.get(index);
+			Object sparseVal = sparse == null ? null : sparse.get(index);
 			if (sparseVal != null) {
 				return sparseVal == NULL_SENTINEL ? null : sparseVal;
 			}
@@ -540,7 +555,7 @@ public class JSArray extends JSObject implements Iterable<Object> {
 			if (v != HOLE) return JSOps.toDouble(v);
 		}
 		if (index >= 0 && index <= MAX_ARRAY_INDEX) {
-			Object sparseVal = sparse.get(index);
+			Object sparseVal = sparse == null ? null : sparse.get(index);
 			if (sparseVal != null) {
 				return sparseVal == NULL_SENTINEL ? 0.0 : JSOps.toDouble(sparseVal);
 			}
@@ -559,7 +574,7 @@ public class JSArray extends JSObject implements Iterable<Object> {
 			Object v = frozenElems[(int) index];
 			if (v != HOLE) return v;
 		}
-		Object sparseVal = sparse.get(index);
+		Object sparseVal = sparse == null ? null : sparse.get(index);
 		if (sparseVal != null) {
 			return sparseVal == NULL_SENTINEL ? null : sparseVal;
 		}
@@ -603,8 +618,8 @@ public class JSArray extends JSObject implements Iterable<Object> {
 				return;
 			}
 			if (!shape.extensible) {
-				if (sparse.containsKey((long) index)) {
-					sparse.put((long) index, Double.valueOf(value));
+				if (sparse != null && sparse.containsKey((long) index)) {
+					sparseMap().put((long) index, Double.valueOf(value));
 				}
 				return;
 			}
@@ -625,8 +640,8 @@ public class JSArray extends JSObject implements Iterable<Object> {
 		} else if (!shape.extensible) {
 			if (index < denseSize && elements != null) {
 				elements[index] = Double.valueOf(value);
-			} else if (sparse.containsKey((long) index)) {
-				sparse.put((long) index, Double.valueOf(value));
+			} else if (sparse != null && sparse.containsKey((long) index)) {
+				sparseMap().put((long) index, Double.valueOf(value));
 			}
 			return;
 		} else if ((elements == EMPTY_ELEMENTS || elements == null) && index < MAX_DENSE_CAPACITY && index <= 1024) {
@@ -677,8 +692,8 @@ public class JSArray extends JSObject implements Iterable<Object> {
 		if (!shape.extensible) {
 			if (index < denseSize) {
 				elements[(int) index] = value;
-			} else if (sparse.containsKey(index)) {
-				sparse.put(index, value == null ? NULL_SENTINEL : value);
+			} else if (sparse != null && sparse.containsKey(index)) {
+				sparseMap().put(index, value == null ? NULL_SENTINEL : value);
 			}
 			return;
 		}
@@ -695,7 +710,7 @@ public class JSArray extends JSObject implements Iterable<Object> {
 			}
 			elements[intIdx] = value;
 		} else {
-			sparse.put(index, value == null ? NULL_SENTINEL : value);
+			sparseMap().put(index, value == null ? NULL_SENTINEL : value);
 		}
 		if (index + 1L > length) {
 			length = index + 1L;
@@ -799,7 +814,7 @@ public class JSArray extends JSObject implements Iterable<Object> {
 				elements[denseSize] = HOLE;
 			}
 		} else {
-			sparse.remove(lastIdx);
+			if (sparse != null) sparse.remove(lastIdx);
 		}
 		length = lastIdx;
 		if (!shape.extensible) {
@@ -822,7 +837,7 @@ public class JSArray extends JSObject implements Iterable<Object> {
 			return frozenElems[(int) index] != HOLE;
 		}
 		if (index >= 0 && index <= MAX_ARRAY_INDEX) {
-			return sparse.containsKey(index);
+			return sparse != null && sparse.containsKey(index);
 		}
 		return false;
 	}
@@ -841,12 +856,12 @@ public class JSArray extends JSObject implements Iterable<Object> {
 				migrateDenseToSparse();
 			}
 		} else if (index >= 0 && index <= MAX_ARRAY_INDEX) {
-			sparse.remove(index);
+			if (sparse != null) sparse.remove(index);
 		}
 	}
 
 	public boolean isDense() {
-		return sparse.isEmpty() && length == denseSize && frozenDoubleElems == null && frozenElems == null;
+		return !hasSparse() && length == denseSize && frozenDoubleElems == null && frozenElems == null;
 	}
 
 	/**
@@ -857,7 +872,7 @@ public class JSArray extends JSObject implements Iterable<Object> {
 		JSArray arr = (JSArray) obj;
 		return (arr.doubleElements != null || arr.denseSize == 0)
 		       && arr.shape.propertyCount == 0
-		       && arr.sparse.isEmpty()
+		       && !arr.hasSparse()
 		       && arr.getPrototype() != null && arr.getPrototype().isArrayPrototype();
 	}
 
@@ -1240,7 +1255,7 @@ public class JSArray extends JSObject implements Iterable<Object> {
 				}
 			}
 		}
-		if (!sparse.isEmpty()) {
+		if (hasSparse()) {
 			List<Long> sparseKeys = new ArrayList<>(sparse.keySet());
 			Collections.sort(sparseKeys);
 			for (Long k : sparseKeys) {
@@ -1285,7 +1300,7 @@ public class JSArray extends JSObject implements Iterable<Object> {
 				}
 			}
 		}
-		if (!sparse.isEmpty()) {
+		if (hasSparse()) {
 			List<Long> sparseKeys = new ArrayList<>(sparse.keySet());
 			Collections.sort(sparseKeys);
 			for (Long k : sparseKeys) {
