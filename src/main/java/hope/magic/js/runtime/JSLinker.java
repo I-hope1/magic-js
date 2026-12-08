@@ -1168,8 +1168,17 @@ public class JSLinker {
 		return JSUndefined.INSTANCE;
 	}
 
+	/** 小数组长度装箱缓存 [0,255]：长度值几乎总是小整数，命中即复用不可变 Double，免一次逃逸分配。 */
+	private static final Double[] SMALL_ARRAY_LEN_BOXES = new Double[256];
+	static {
+		for (int i = 0; i < 256; i++) SMALL_ARRAY_LEN_BOXES[i] = Double.valueOf(i);
+	}
+
 	public static Object getJSArrayLengthObj(Object target) {
-		return (double) ((JSArray) target).length();
+		long len = ((JSArray) target).length();
+		int  i   = (int) len;
+		if (i == len && i >= 0 && i < 256) return SMALL_ARRAY_LEN_BOXES[i];
+		return (double) len;
 	}
 
 	public static double getJSArrayLengthDouble(Object target) {

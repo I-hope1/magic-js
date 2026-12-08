@@ -214,6 +214,35 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
 - 过程记录：最初版本用 `JSObject.getDoubleSlot(int)`（经 `Unsafe` + 偏移表）做快路径，微基准
   27→69ms（回退），改为“常量 getter + filterArguments 组合”后 26ms（优于基线），才保留。
 
+### P5 数组 length 装箱缓存（消除逃逸的 `Double` 分配）
+
+- 剖析（P4 归档 jar，`oct_deltablue` 分配采样）：剩余 `java.lang.Double` 分配中 **75.1% 来自
+  `JSLinker.getJSArrayLengthObj`**，且调用链为
+  `MagicJSFunction_101.call0 (Plan.size) <- MagicJSFunction_50.call0 (OrderedCollection.size)`：
+  `OrderedCollection.prototype.size = function () { return this.elms.length; }` 每次调用都把数组长度
+  装箱并**经由函数返回值逃逸**（C2 无法标量替换），而 `for (var i = 0; i < this.size(); i++)` 每轮都调它。
+- 修复：`getJSArrayLengthObj` 增加 `[0,255]` 的 `Double` 常量缓存（长度几乎总是小整数，命中即复用
+  不可变 `Double`）；超范围仍走 `Double.valueOf`。
+- 效果（同会话 A/B vs P4 归档 jar）：
+
+| workload | P4 (ms) | P5 (ms) | 变化 |
+| --- | ---: | ---: | ---: |
+| `oct_deltablue`（8 轮中位数） | 8761 | 8440 | **-3.7%** |
+| `oct_deltablue`（5 轮复核） | 8658 | 8401 | -3.0% |
+| `oct_splay` | 857 | 857 | 0% |
+| `oct_richards` | 971 | 987 | +1.6%（噪声内） |
+| 原型方法调用微基准（`o.size()`/`o.at()`） | 220 | 224 | +1.8%（原本能被 EA 消除的装箱现在要过一次缓存分支） |
+
+- DB 分配采样总量 **6220 → 4143（-33%）**，`Double` 占比 42.4% → 11.2%。
+- JMH 门禁（P4↔P5 A/B）：`ss01` 171.61 → 165.23、`st01` 25.11 → 25.25、`ss02` 10.40 → 10.69、
+  `ss03` 131.24 → 135.92（CI 完全重叠）；全量 Test262：PASS=35,887，0 regressions、0 flips。
+- 说明：这是“用一次缓存查表换取取消逃逸分配”的交易——对装箱会逃逸的路径（DB）净收益，
+  对本来靠 C2 逃逸分析零成本消除装箱的路径（微基准）有 ~2% 分支代价，整体按真实负载收益取舍。
+- 被证伪并回退的实验：把 `getDirectFuncMH` 的 `bindTo(func)` 改成"接收者取站点第 0 个实参"的
+  `permuteArguments` 形态（意图让 C2 内联生成函数体）——原型方法调用站点的第 0 个实参是
+  `thisObj` 而不是函数，改造后运行时抛 `TypeError: Cannot cast JSObject to MagicJSFunction_N`；
+  现有设计中函数实例只能动态绑定，此方向不可行（除非改调用站点的参数布局）。
+
 ## 5. 后续路线（按证据排序）
 
 1. ~~**P2 indy/MH 调用分派**~~（**已完成**，见 §4 P2）：超限调用站点不再退化为按 methodName 的
