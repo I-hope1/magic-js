@@ -121,7 +121,12 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	}
 
 	public static JSArray fromElements(Object[] elements) {
-		JSArray arr = new JSArray();
+		return fromElements(elements, JSContext.currentArrayPrototype());
+	}
+
+	/** 词法 realm 明确的数组字面量路径：原型由编译期已知的 cx 传入，免 ThreadLocal 查找。 */
+	public static JSArray fromElements(Object[] elements, JSObject prototype) {
+		JSArray arr = new JSArray(prototype);
 		if (elements != null && elements.length > 0) {
 			arr.elements = elements;
 			arr.denseSize = elements.length;
@@ -145,7 +150,12 @@ public class JSArray extends JSObject implements Iterable<Object> {
 	}
 
 	public static JSArray fromDoubleElements(double[] doubleElements) {
-		JSArray arr = new JSArray();
+		return fromDoubleElements(doubleElements, JSContext.currentArrayPrototype());
+	}
+
+	/** 词法 realm 明确的数组字面量路径：原型由编译期已知的 cx 传入，免 ThreadLocal 查找。 */
+	public static JSArray fromDoubleElements(double[] doubleElements, JSObject prototype) {
+		JSArray arr = new JSArray(prototype);
 		if (doubleElements != null && doubleElements.length > 0) {
 			arr.doubleElements = doubleElements;
 			arr.elements = null;

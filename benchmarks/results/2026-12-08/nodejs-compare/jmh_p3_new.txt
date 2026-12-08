@@ -1,0 +1,263 @@
+# JMH version: 1.37
+# VM version: JDK 21.0.13, OpenJDK 64-Bit Server VM, 21.0.13+9-LTS
+# VM invoker: /home/ubuntu/.jdks/temurin-21.0.13/bin/java
+# VM options: -Xms1g -Xmx1g -XX:+AlwaysPreTouch --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.reflect=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.invoke=ALL-UNNAMED
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 2 iterations, 200 ms each
+# Measurement: 3 iterations, 200 ms each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: hope.magic.example.GuardrailBaselineJmhBench.st01_proto_churn_steady_magic
+
+# Run progress: 0.00% complete, ETA 00:00:03
+# Fork: 1 of 3
+# Warmup Iteration   1: 486.083 ms/op
+# Warmup Iteration   2: 31.751 ms/op
+Iteration   1: 25.669 ms/op
+Iteration   2: 24.800 ms/op
+Iteration   3: 26.364 ms/op
+
+# Run progress: 32.84% complete, ETA 00:00:04
+# Fork: 2 of 3
+# Warmup Iteration   1: 502.669 ms/op
+# Warmup Iteration   2: 30.661 ms/op
+Iteration   1: 25.879 ms/op
+Iteration   2: 24.722 ms/op
+Iteration   3: 25.064 ms/op
+
+# Run progress: 65.68% complete, ETA 00:00:02
+# Fork: 3 of 3
+# Warmup Iteration   1: 479.137 ms/op
+# Warmup Iteration   2: 30.969 ms/op
+Iteration   1: 25.734 ms/op
+Iteration   2: 24.465 ms/op
+Iteration   3: 24.874 ms/op
+
+
+Result "hope.magic.example.GuardrailBaselineJmhBench.st01_proto_churn_steady_magic":
+  25.286 ±(99.9%) 1.080 ms/op [Average]
+  (min, avg, max) = (24.465, 25.286, 26.364), stdev = 0.643
+  CI (99.9%): [24.205, 26.366] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 21.0.13, OpenJDK 64-Bit Server VM, 21.0.13+9-LTS
+# VM invoker: /home/ubuntu/.jdks/temurin-21.0.13/bin/java
+# VM options: -Xms1g -Xmx1g -XX:+AlwaysPreTouch --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.reflect=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.invoke=ALL-UNNAMED
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 2 iterations, 200 ms each
+# Measurement: 3 iterations, 200 ms each
+# Timeout: 10 min per iteration
+# Threads: 1 thread
+# Benchmark mode: Single shot invocation time
+# Benchmark: hope.magic.example.GuardrailBaselineJmhBench.ss01_r10_deltablue_cold_magic
+
+# Run progress: 98.52% complete, ETA 00:00:00
+# Fork: 1 of 3
+# Warmup Iteration   1: 650.626 ms/op
+# Warmup Iteration   2: 226.037 ms/op
+Iteration   1: 191.702 ms/op
+Iteration   2: 171.877 ms/op
+Iteration   3: 154.003 ms/op
+
+# Run progress: 98.69% complete, ETA 00:00:00
+# Fork: 2 of 3
+# Warmup Iteration   1: 635.065 ms/op
+# Warmup Iteration   2: 229.544 ms/op
+Iteration   1: 181.074 ms/op
+Iteration   2: 159.658 ms/op
+Iteration   3: 138.964 ms/op
+
+# Run progress: 98.85% complete, ETA 00:00:00
+# Fork: 3 of 3
+# Warmup Iteration   1: 626.185 ms/op
+# Warmup Iteration   2: 216.002 ms/op
+Iteration   1: 167.857 ms/op
+Iteration   2: 161.815 ms/op
+Iteration   3: 152.603 ms/op
+
+
+Result "hope.magic.example.GuardrailBaselineJmhBench.ss01_r10_deltablue_cold_magic":
+  N = 9
+  mean =    164.395 ±(99.9%) 26.667 ms/op
+
+  Histogram, ms/op:
+    [130.000, 135.000) = 0 
+    [135.000, 140.000) = 1 
+    [140.000, 145.000) = 0 
+    [145.000, 150.000) = 0 
+    [150.000, 155.000) = 2 
+    [155.000, 160.000) = 1 
+    [160.000, 165.000) = 1 
+    [165.000, 170.000) = 1 
+    [170.000, 175.000) = 1 
+    [175.000, 180.000) = 0 
+    [180.000, 185.000) = 1 
+    [185.000, 190.000) = 0 
+    [190.000, 195.000) = 1 
+
+  Percentiles, ms/op:
+      p(0.0000) =    138.964 ms/op
+     p(50.0000) =    161.815 ms/op
+     p(90.0000) =    191.702 ms/op
+     p(95.0000) =    191.702 ms/op
+     p(99.0000) =    191.702 ms/op
+     p(99.9000) =    191.702 ms/op
+     p(99.9900) =    191.702 ms/op
+     p(99.9990) =    191.702 ms/op
+     p(99.9999) =    191.702 ms/op
+    p(100.0000) =    191.702 ms/op
+
+
+# JMH version: 1.37
+# VM version: JDK 21.0.13, OpenJDK 64-Bit Server VM, 21.0.13+9-LTS
+# VM invoker: /home/ubuntu/.jdks/temurin-21.0.13/bin/java
+# VM options: -Xms1g -Xmx1g -XX:+AlwaysPreTouch --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.reflect=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.invoke=ALL-UNNAMED
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 2 iterations, 200 ms each
+# Measurement: 3 iterations, 200 ms each
+# Timeout: 10 min per iteration
+# Threads: 1 thread
+# Benchmark mode: Single shot invocation time
+# Benchmark: hope.magic.example.GuardrailBaselineJmhBench.ss02_r05_poly_cold_magic
+
+# Run progress: 99.01% complete, ETA 00:00:00
+# Fork: 1 of 3
+# Warmup Iteration   1: 223.253 ms/op
+# Warmup Iteration   2: 11.485 ms/op
+Iteration   1: 10.610 ms/op
+Iteration   2: 9.086 ms/op
+Iteration   3: 12.713 ms/op
+
+# Run progress: 99.18% complete, ETA 00:00:00
+# Fork: 2 of 3
+# Warmup Iteration   1: 207.436 ms/op
+# Warmup Iteration   2: 11.780 ms/op
+Iteration   1: 10.399 ms/op
+Iteration   2: 8.809 ms/op
+Iteration   3: 11.041 ms/op
+
+# Run progress: 99.34% complete, ETA 00:00:00
+# Fork: 3 of 3
+# Warmup Iteration   1: 213.899 ms/op
+# Warmup Iteration   2: 10.421 ms/op
+Iteration   1: 10.472 ms/op
+Iteration   2: 9.152 ms/op
+Iteration   3: 12.780 ms/op
+
+
+Result "hope.magic.example.GuardrailBaselineJmhBench.ss02_r05_poly_cold_magic":
+  N = 9
+  mean =     10.562 ±(99.9%) 2.453 ms/op
+
+  Histogram, ms/op:
+    [ 8.000,  8.500) = 0 
+    [ 8.500,  9.000) = 1 
+    [ 9.000,  9.500) = 2 
+    [ 9.500, 10.000) = 0 
+    [10.000, 10.500) = 2 
+    [10.500, 11.000) = 1 
+    [11.000, 11.500) = 1 
+    [11.500, 12.000) = 0 
+    [12.000, 12.500) = 0 
+
+  Percentiles, ms/op:
+      p(0.0000) =      8.809 ms/op
+     p(50.0000) =     10.472 ms/op
+     p(90.0000) =     12.780 ms/op
+     p(95.0000) =     12.780 ms/op
+     p(99.0000) =     12.780 ms/op
+     p(99.9000) =     12.780 ms/op
+     p(99.9900) =     12.780 ms/op
+     p(99.9990) =     12.780 ms/op
+     p(99.9999) =     12.780 ms/op
+    p(100.0000) =     12.780 ms/op
+
+
+# JMH version: 1.37
+# VM version: JDK 21.0.13, OpenJDK 64-Bit Server VM, 21.0.13+9-LTS
+# VM invoker: /home/ubuntu/.jdks/temurin-21.0.13/bin/java
+# VM options: -Xms1g -Xmx1g -XX:+AlwaysPreTouch --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.reflect=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.invoke=ALL-UNNAMED
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 2 iterations, 200 ms each
+# Measurement: 3 iterations, 200 ms each
+# Timeout: 10 min per iteration
+# Threads: 1 thread
+# Benchmark mode: Single shot invocation time
+# Benchmark: hope.magic.example.GuardrailBaselineJmhBench.ss03_proto_churn_cold_magic
+
+# Run progress: 99.51% complete, ETA 00:00:00
+# Fork: 1 of 3
+# Warmup Iteration   1: 381.838 ms/op
+# Warmup Iteration   2: 138.243 ms/op
+Iteration   1: 140.098 ms/op
+Iteration   2: 141.645 ms/op
+Iteration   3: 127.067 ms/op
+
+# Run progress: 99.67% complete, ETA 00:00:00
+# Fork: 2 of 3
+# Warmup Iteration   1: 373.087 ms/op
+# Warmup Iteration   2: 118.816 ms/op
+Iteration   1: 136.932 ms/op
+Iteration   2: 146.709 ms/op
+Iteration   3: 128.662 ms/op
+
+# Run progress: 99.84% complete, ETA 00:00:00
+# Fork: 3 of 3
+# Warmup Iteration   1: 371.297 ms/op
+# Warmup Iteration   2: 140.853 ms/op
+Iteration   1: 137.154 ms/op
+Iteration   2: 138.156 ms/op
+Iteration   3: 136.158 ms/op
+
+
+Result "hope.magic.example.GuardrailBaselineJmhBench.ss03_proto_churn_cold_magic":
+  N = 9
+  mean =    136.953 ±(99.9%) 10.216 ms/op
+
+  Histogram, ms/op:
+    [120.000, 122.500) = 0 
+    [122.500, 125.000) = 0 
+    [125.000, 127.500) = 1 
+    [127.500, 130.000) = 1 
+    [130.000, 132.500) = 0 
+    [132.500, 135.000) = 0 
+    [135.000, 137.500) = 3 
+    [137.500, 140.000) = 1 
+    [140.000, 142.500) = 2 
+    [142.500, 145.000) = 0 
+    [145.000, 147.500) = 1 
+
+  Percentiles, ms/op:
+      p(0.0000) =    127.067 ms/op
+     p(50.0000) =    137.154 ms/op
+     p(90.0000) =    146.709 ms/op
+     p(95.0000) =    146.709 ms/op
+     p(99.0000) =    146.709 ms/op
+     p(99.9000) =    146.709 ms/op
+     p(99.9900) =    146.709 ms/op
+     p(99.9990) =    146.709 ms/op
+     p(99.9999) =    146.709 ms/op
+    p(100.0000) =    146.709 ms/op
+
+
+# Run complete. Total time: 00:00:23
+
+REMEMBER: The numbers below are just data. To gain reusable insights, you need to follow up on
+why the numbers are the way they are. Use profilers (see -prof, -lprof), design factorial
+experiments, perform baseline and negative tests that provide experimental control, make sure
+the benchmarking environment is safe on JVM/OS/HW level, ask for reviews from the domain experts.
+Do not assume the numbers tell you what you want them to tell.
+
+NOTE: Current JVM experimentally supports Compiler Blackholes, and they are in use. Please exercise
+extra caution when trusting the results, look into the generated code to check the benchmark still
+works, and factor in a small probability of new VM bugs. Additionally, while comparisons between
+different JVMs are already problematic, the performance difference caused by different Blackhole
+modes can be very significant. Please make sure you use the consistent Blackhole mode for comparisons.
+
+Benchmark                                                Mode  Cnt    Score    Error  Units
+GuardrailBaselineJmhBench.st01_proto_churn_steady_magic  avgt    9   25.286 ±  1.080  ms/op
+GuardrailBaselineJmhBench.ss01_r10_deltablue_cold_magic    ss    9  164.395 ± 26.667  ms/op
+GuardrailBaselineJmhBench.ss02_r05_poly_cold_magic         ss    9   10.562 ±  2.453  ms/op
+GuardrailBaselineJmhBench.ss03_proto_churn_cold_magic      ss    9  136.953 ± 10.216  ms/op

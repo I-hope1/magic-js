@@ -1,0 +1,37 @@
+{
+  "oct_splay": {
+    "magic": 863.0,
+    "node": 194.0,
+    "ratio": 4.448453608247423
+  },
+  "oct_deltablue": {
+    "magic": 9044.0,
+    "node": 482.0,
+    "ratio": 18.763485477178424
+  },
+  "oct_richards": {
+    "magic": 1052.0,
+    "node": 92.0,
+    "ratio": 11.434782608695652
+  },
+  "extra_intCrypto": {
+    "magic": 22.0,
+    "node": 9.0,
+    "ratio": 2.4444444444444446
+  },
+  "extra_polyDeltaBlue": {
+    "magic": 16.0,
+    "node": 4.0,
+    "ratio": 4.0
+  },
+  "extra_rayTrace": {
+    "magic": 16.0,
+    "node": 13.0,
+    "ratio": 1.2307692307692308
+  },
+  "extra_navierDense": {
+    "magic": 21.0,
+    "node": 11.0,
+    "ratio": 1.9090909090909092
+  }
+}

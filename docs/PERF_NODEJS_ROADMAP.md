@@ -149,6 +149,38 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   expectedProto 检查”等变体，均在 A/B 中表现为噪声或回退（DB +2.7%~+9.8%），已回退；最终只保留
   上述 4 行语义补丁（最小 diff），该结论也写进本文档以避免下一轮重复踩坑。
 
+### P3 字面量构造走词法 realm 原型（去掉每次分配的 ThreadLocal 查找）
+
+- 现状：对象/数组字面量的构造分别走 `new JSObject(shape, doubleMask)` 与
+  `JSArray.fromDoubleElements/fromElements(...)`，其内部都用 `JSContext.currentObjectPrototype()` /
+  `currentArrayPrototype()`——即 `ThreadLocal CURRENT.get()` 取**动态** realm 原型。
+  Splay 的 payload 生成每轮创建约 5,000 个对象字面量，累计 5M 次 ThreadLocal 查找；
+  且按规范，字面量应使用**词法 realm**（执行该函数的 realm，即编译期已知的 `cx`），
+  跨 realm 调用时 ThreadLocal 的“当前 realm”语义本身是错的。
+- 修复：
+  - `JSObject` 增加 `(JSShape, long, JSObject prototype)` 构造器；对象字面量编译路径改为
+    `new JSObject(PRECOMPUTED_SHAPES[id], doubleMask, cx.getObjectPrototype())`；
+  - `JSArray` 增加 `fromDoubleElements(double[], JSObject prototype)` /
+    `fromElements(Object[], JSObject prototype)` 重载，数组字面量编译路径改为传入
+    `cx.getArrayPrototypeInstance()`；原有单参重载保留（供其它调用点使用）。
+- 效果（同一会话 A/B，中位数，`perf2` = P2 归档 jar；5 轮/项）：
+
+| workload | P2 (ms) | P3 (ms) | 变化 |
+| --- | ---: | ---: | ---: |
+| `extra`-style 对象字面量微基准（10M 次 `{a,b,c,d}`） | 130 | 110 | **-15.4%** |
+| 对象+数组字面量微基准（5M 次 `{arr:[0..9], str, n}`） | 587 | 543 | **-7.5%** |
+| `oct_splay` | 903 | 856 | **-5.2%** |
+| `oct_richards` | 1037 | 998 | **-3.8%** |
+| `oct_deltablue` | 9156 | 9112 | -0.5%（噪声内） |
+
+- JMH 门禁（P2↔P3 A/B）：`ss01_r10_deltablue_cold` 169.63 → 164.40 ms/op（-3.1%）；
+  `st01` 25.16 → 25.29、`ss02` 10.66 → 10.56、`ss03` 134.96 → 136.95（CI 重叠）。
+- 全量 Test262 回归门禁：PASS=35,887，0 hard regressions、0 flips、0 timeout flips。
+- 语义收益：字面量原型现在严格来自词法 realm，跨 realm 调用不再受“当前 realm”影响。
+- 本轮另有三条被证伪的猜想（均已回退，记录以免重复）：`$invoke$` 改静态桥（微基准 neutral）、
+  数组 length 返回 Integer、`getSlotNDoubleAsObject`/length 的小整数 Double 缓存（在 splay/richards
+  上回退——C2 逃逸分析本就能消除可标量替换的装箱，缓存查表反而阻止优化）。
+
 ## 5. 后续路线（按证据排序）
 
 1. ~~**P2 indy/MH 调用分派**~~（**已完成**，见 §4 P2）：超限调用站点不再退化为按 methodName 的

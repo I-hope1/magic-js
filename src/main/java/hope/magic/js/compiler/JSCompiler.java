@@ -5091,14 +5091,18 @@ public class JSCompiler {
 
 		int shapeId = JSShape.registerPrecomputedShape(finalShape);
 
-		// 实例化 JSObject 并直传预构建 Shape 与 precomputed doubleMask (0 动态迁移)
+		// 实例化 JSObject 并直传预构建 Shape、precomputed doubleMask 与词法 realm 的 Object.prototype
+		// （后者由当前 cx 直接给出，避免每次字面量都走 ThreadLocal CURRENT.get()）
 		mv.visitTypeInsn(Opcodes.NEW, IN_JSObject);
 		mv.visitInsn(Opcodes.DUP);
 		mv.visitFieldInsn(Opcodes.GETSTATIC, IN_JSShape, "PRECOMPUTED_SHAPES", "[L" + IN_JSShape + ";");
 		pushInt(mv, shapeId);
 		mv.visitInsn(Opcodes.AALOAD);
 		pushLong(mv, doubleMask);
-		mv.visitMethodInsn(Opcodes.INVOKESPECIAL, IN_JSObject, "<init>", "(L" + IN_JSShape + ";J)V", false);
+		mv.visitVarInsn(Opcodes.ALOAD, 1); // cx
+		mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, "hope/magic/js/runtime/JSContext", "getObjectPrototype",
+		 "()Lhope/magic/js/runtime/JSObject;", false);
+		mv.visitMethodInsn(Opcodes.INVOKESPECIAL, IN_JSObject, "<init>", "(L" + IN_JSShape + ";JLhope/magic/js/runtime/JSObject;)V", false);
 
 		// 槽位直接注入 (offset 已在编译期固定为 0, 1, 2...)
 		for (int i = 0; i < objLit.entries.size(); i++) {
@@ -5182,7 +5186,11 @@ public class JSCompiler {
 				compileNodeAsDouble(arrLit.elements.get(i), ctx);
 				mv.visitInsn(Opcodes.DASTORE);
 			}
-			mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSArray, "fromDoubleElements", "([D)L" + IN_JSArray + ";", false);
+			mv.visitVarInsn(Opcodes.ALOAD, 1); // cx
+			mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSContext, "getArrayPrototypeInstance",
+			 "()Lhope/magic/js/runtime/JSArray;", false);
+			mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSArray, "fromDoubleElements",
+			 "([DLhope/magic/js/runtime/JSObject;)L" + IN_JSArray + ";", false);
 			if (!needResult) mv.visitInsn(Opcodes.POP);
 			return;
 		}
@@ -5195,7 +5203,11 @@ public class JSCompiler {
 			compileArrayElementOrHole(arrLit.elements.get(i), ctx);
 			mv.visitInsn(Opcodes.AASTORE);
 		}
-		mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSArray, "fromElements", "([Ljava/lang/Object;)L" + IN_JSArray + ";", false);
+		mv.visitVarInsn(Opcodes.ALOAD, 1); // cx
+		mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, IN_JSContext, "getArrayPrototypeInstance",
+		 "()Lhope/magic/js/runtime/JSArray;", false);
+		mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_JSArray, "fromElements",
+		 "([Ljava/lang/Object;Lhope/magic/js/runtime/JSObject;)L" + IN_JSArray + ";", false);
 		if (!needResult) mv.visitInsn(Opcodes.POP);
 	}
 

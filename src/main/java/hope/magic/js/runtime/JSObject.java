@@ -402,6 +402,13 @@ public class JSObject {
 		this.prototype = JSContext.currentObjectPrototype();
 	}
 
+	/** 词法 realm 明确的字面量构造路径：原型由调用方（编译期已知的 cx）传入，免 ThreadLocal 查找。 */
+	public JSObject(JSShape shape, long doubleMask, JSObject prototype) {
+		this.shape = shape;
+		this.doubleFieldMask = doubleMask;
+		this.prototype = prototype;
+	}
+
 	public JSObject(JSObject prototype) {
 		this.prototype = prototype;
 	}
