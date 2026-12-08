@@ -243,6 +243,40 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   `thisObj` 而不是函数，改造后运行时抛 `TypeError: Cannot cast JSObject to MagicJSFunction_N`；
   现有设计中函数实例只能动态绑定，此方向不可行（除非改调用站点的参数布局）。
 
+### P10 JSObject/JSArray 冷字段合并（JSObject 128B→112B，splay -7.8%，DB -3.8%）
+
+延续 P9 的"少分配字节"路线。P9 把 prim 银行收到 4 个后，JSObject 仍有 128B，其中一大块是**极少使用的
+引用字段**：`overflowDoubleMask` / `overflowPrim` / `overflowObj`（只有 >4 个 double 槽或 >8 个引用槽
+的对象才用）、`isProtectedMathObject`（只有 Math 对象）、`protoSites`（只有被安装原型守卫的 prototype）、
+`isArrayPrototype` / `isObjectPrototype`（只有两个内建 prototype）。这些字段占 3 个引用 + 3 个布尔
+（约 20B），但普通对象一个都用不到。
+
+改动：新增惰性分配的 `JSObject.Extra` 持有类，把这 7 个冷字段移进去；普通对象只保留一个 `extra`
+引用（4B），只有真正需要时（写入 overflow 槽/注册原型站点/标记内建保护）才分配 Extra。
+读写路径统一改为 "读 `extra` 局部变量 → 判空"（读不分配）；`isProtectedMathObject` 由公开字段改为
+`isProtectedMathObject()/setProtectedMathObject()` 访问器，调用方（JSContext 的 Math 保护、JSLinker 的
+原型判定）同步更新。语义与并发语义保持不变（`protoSwitchPoint`/`instanceInitShape`/`protoEpoch`
+这些 volatile 字段仍留在对象本身，未移动）。
+
+效果：**JSObject 128B → 112B（-12.5%），JSArray 160B → 152B（-5%，继承 JSObject）**。
+
+测量（同会话交错 A/B，P9 jar vs P10 jar，6 reps 中位数）：
+
+| workload | P9 (ms) | P10 (ms) | 变化 |
+|---|---|---|---|
+| `oct_splay_long` | 5269 | **4859** | **-7.8%** |
+| `oct_deltablue` | 8471 | 8146 | -3.8% |
+| `oct_richards_long` | 4159 | 3410 | -18.0%（两者均双峰，按噪声看待；无回归） |
+
+分配量（`AllocProbe`，600 轮 splay）：P9 1103MB → **P10 1031MB（-6.5%，累计比 P5 -28.3%）**。
+
+验证：533 单元测试全绿（含 P9 的 `PrimBankLayoutTest`）；JMH guardrail（P9 vs P10）
+`ss01 -0.4%`、`ss02 -0.8%`、`ss03 -4.3%`、`st01 -0.2%`，无回归。Node.js 对比套件快照：
+splay **708/191 = 3.71x**（P9 为 3.93x）、deltablue 8156/476 = 17.13x（P9 18.02x）、
+richards 1077/92 = 11.71x、intCrypto 2.44x、polyDeltaBlue 3.75x、rayTrace 0.69x、navierDense 1.91x。
+Test262 全量门禁：**PASS 35,951（Gained +64 保持）、Hard Regressed 0、Accidental Flips 0、
+Timeout Flips 0**（产物 `benchmarks/results/2026-12-08/p10/test262-gate.txt`）。
+
 ### P9 JSObject 瘦身：prim 银行 8→4（对象 160B→128B，splay -13.4%，分配字节 -23%）
 
 P8 的 GC 分析结论是"少分配字节/对象"才是 splay 的主杠杆，而对象体积的大头是**内联槽位银行**：

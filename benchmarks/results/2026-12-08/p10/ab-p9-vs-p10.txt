@@ -1,0 +1,5 @@
+=== P10 A/B: P9 jar vs P10 jar, same-session interleaved, 6 reps, medians ===
+workload              P9 (ms)   P10 (ms)  delta
+oct_splay_long         5269      4859      -7.8%
+oct_deltablue          8471      8146      -3.8%
+oct_richards_long      4159      3410      -18.0%   (P9/P10 both bimodal ~3.1s / ~5.2s; treat as noisy but not worse)

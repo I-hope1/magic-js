@@ -61,8 +61,45 @@ public class JSObject {
 	public JSShape   shape = JSShape.ROOT;
 	public JSContext realm;
 	public long      doubleFieldMask/*  = 0L */; // 记录哪些 offset 槽位存储的是 double (低 64 位)
-	public long[]    overflowDoubleMask;
-	public boolean   isProtectedMathObject;
+	/** 冷字段集中存放（惰性分配）：overflow 掩码/数组、原型相关标记与站点列表。可让每个对象少约 16B。 */
+	private Extra extra;
+
+	static final class Extra {
+		long[]                                overflowDoubleMask;
+		long[]                                overflowPrim;
+		Object[]                              overflowObj;
+		boolean                               isProtectedMathObject;
+		boolean                               isArrayPrototype;
+		boolean                               isObjectPrototype;
+		List<WeakReference<ChainedCallSite>>  protoSites;
+	}
+
+	private Extra extraOrNull() {
+		return extra;
+	}
+
+	private Extra extraForWrite() {
+		Extra e = extra;
+		if (e == null) {
+			e = new Extra();
+			extra = e;
+		}
+		return e;
+	}
+
+	/** Math 内建保护标记（供引擎内部置位/查询）。 */
+	public void setProtectedMathObject(boolean value) {
+		if (value) extraForWrite().isProtectedMathObject = true;
+		else {
+			Extra e = extra;
+			if (e != null) e.isProtectedMathObject = false;
+		}
+	}
+
+	public boolean isProtectedMathObject() {
+		Extra e = extra;
+		return e != null && e.isProtectedMathObject;
+	}
 
 	public final boolean isDoubleSlot64Bit(int offset) {
 		return (doubleFieldMask & (1L << offset)) != 0L;
@@ -73,8 +110,9 @@ public class JSObject {
 			return isDoubleSlot64Bit(offset);
 		}
 		int    wordIdx = (offset >> 6) - 1;
-		long[] ofm     = overflowDoubleMask;
-		return ofm != null && wordIdx < ofm.length && (ofm[wordIdx] & (1L << (offset & 63))) != 0L;
+		Extra  ex      = extra;
+		long[] ofm     = ex == null ? null : ex.overflowDoubleMask;
+		return ofm != null && wordIdx >= 0 && wordIdx < ofm.length && (ofm[wordIdx] & (1L << (offset & 63))) != 0L;
 	}
 
 	public final void setDoubleMask64Bit(int offset) {
@@ -85,21 +123,22 @@ public class JSObject {
 		if (offset < 64) {
 			setDoubleMask64Bit(offset);
 		} else {
-			int wordIdx = (offset >> 6) - 1;
-			if (overflowDoubleMask == null) {
-				overflowDoubleMask = new long[Math.max(2, wordIdx + 1)];
-			} else if (wordIdx >= overflowDoubleMask.length) {
-				overflowDoubleMask = Arrays.copyOf(overflowDoubleMask, Math.max(overflowDoubleMask.length * 2, wordIdx + 1));
+			int   wordIdx = (offset >> 6) - 1;
+			Extra ex      = extraForWrite();
+			if (ex.overflowDoubleMask == null) {
+				ex.overflowDoubleMask = new long[Math.max(2, wordIdx + 1)];
+			} else if (wordIdx >= ex.overflowDoubleMask.length) {
+				ex.overflowDoubleMask = Arrays.copyOf(ex.overflowDoubleMask, Math.max(ex.overflowDoubleMask.length * 2, wordIdx + 1));
 			}
-			overflowDoubleMask[wordIdx] |= (1L << (offset & 63));
+			ex.overflowDoubleMask[wordIdx] |= (1L << (offset & 63));
 		}
 	}
 
 	public long prim0, prim1, prim2, prim3;
-	public long[] overflowPrim/*  = null */;
+
 
 	public Object obj0, obj1, obj2, obj3, obj4, obj5, obj6, obj7;
-	public Object[] overflowObj/*  = null */;
+
 
 	private          JSObject    prototype/*  = null */;
 	private volatile SwitchPoint protoSwitchPoint;
@@ -152,14 +191,15 @@ public class JSObject {
 	}
 
 	private volatile int protoEpoch = 0;
-	private List<WeakReference<ChainedCallSite>> protoSites;
+
 
 	public int getProtoEpoch() {
 		return protoEpoch;
 	}
 
 	public synchronized int getProtoSiteCount() {
-		return protoSites == null ? 0 : protoSites.size();
+		Extra e = extra;
+		return e == null || e.protoSites == null ? 0 : e.protoSites.size();
 	}
 
 	public synchronized void registerProtoSite(ChainedCallSite site) {
@@ -167,16 +207,18 @@ public class JSObject {
 		if (this.protoSwitchPoint == null) {
 			this.protoSwitchPoint = new SwitchPoint();
 		}
-		if (this.protoSites == null) {
-			this.protoSites = new ArrayList<>(4);
+		Extra            e     = extraForWrite();
+		List<WeakReference<ChainedCallSite>> ps = e.protoSites;
+		if (ps == null) {
+			e.protoSites = ps = new ArrayList<>(4);
 		}
-		if (this.protoSites.size() > 8) {
-			this.protoSites.removeIf(r -> r.get() == null);
+		if (ps.size() > 8) {
+			ps.removeIf(r -> r.get() == null);
 		}
-		for (WeakReference<ChainedCallSite> ref : this.protoSites) {
+		for (WeakReference<ChainedCallSite> ref : ps) {
 			if (ref.get() == site) return;
 		}
-		this.protoSites.add(new WeakReference<>(site));
+		ps.add(new WeakReference<>(site));
 	}
 
 	public void invalidatePrototype() {
@@ -188,9 +230,10 @@ public class JSObject {
 			if (sp != null) {
 				this.protoSwitchPoint = null; // 置空，后续访问按需惰性重新创建
 			}
-			sites = this.protoSites;
-			if (sites != null) {
-				this.protoSites = null;
+			Extra e = extra;
+			sites = e == null ? null : e.protoSites;
+			if (e != null && e.protoSites != null) {
+				e.protoSites = null;
 			}
 		}
 		if (sp != null) {
@@ -210,8 +253,7 @@ public class JSObject {
 		}
 	}
 
-	private boolean isArrayPrototype;
-	private boolean isObjectPrototype;
+
 
 	/** 当原型链对象曾被挂载过数字下标 / NaN / Infinity 属性时置位（用于守护稀疏数组读取快速加法）。 */
 	public static volatile boolean PROTO_NUMERIC_KEY_DIRTY = false;
@@ -223,23 +265,33 @@ public class JSObject {
 	}
 
 	public boolean isArrayPrototype() {
-		return isArrayPrototype;
+		Extra e = extra;
+		return e != null && e.isArrayPrototype;
 	}
 
-	public void setIsArrayPrototype(boolean isArrayPrototype) {
-		this.isArrayPrototype = isArrayPrototype;
+	public void setIsArrayPrototype(boolean value) {
+		if (value) extraForWrite().isArrayPrototype = true;
+		else {
+			Extra e = extra;
+			if (e != null) e.isArrayPrototype = false;
+		}
 	}
 
 	public boolean isObjectPrototype() {
-		return isObjectPrototype;
+		Extra e = extra;
+		return e != null && e.isObjectPrototype;
 	}
 
-	public void setIsObjectPrototype(boolean isObjectPrototype) {
-		this.isObjectPrototype = isObjectPrototype;
+	public void setIsObjectPrototype(boolean value) {
+		if (value) extraForWrite().isObjectPrototype = true;
+		else {
+			Extra e = extra;
+			if (e != null) e.isObjectPrototype = false;
+		}
 	}
 
 	private boolean isPrototypeTarget() {
-		return this.isArrayPrototype || this.protoSwitchPoint != null || (this.shape != null && this.shape.isBuiltin() && this.prototype == null);
+		return isArrayPrototype() || this.protoSwitchPoint != null || (this.shape != null && this.shape.isBuiltin() && this.prototype == null);
 	}
 
 	public static void markProtoNumericKeyIfNeeded(String key) {
@@ -257,10 +309,11 @@ public class JSObject {
 	}
 
 	public void onStructuralOrPropertyChange() {
-		if (this.protoSwitchPoint != null || this.protoSites != null) {
+		Extra _e = extra;
+		if (this.protoSwitchPoint != null || (_e != null && _e.protoSites != null)) {
 			invalidatePrototype();
 		}
-		if (this.isArrayPrototype) {
+		if (isArrayPrototype()) {
 			JSContext owner = this.realm != null ? this.realm : JSContext.current();
 			if (owner != null) {
 				owner.invalidateArrayProtector();
@@ -272,7 +325,7 @@ public class JSObject {
 				BuiltinProtector.invalidateArraySpeciesProtector();
 			}
 		}
-		if (this.isProtectedMathObject) {
+		if (isProtectedMathObject()) {
 			JSContext owner = this.realm != null ? this.realm : JSContext.current();
 			if (owner != null) {
 				owner.invalidateMathProtector();
@@ -363,7 +416,7 @@ public class JSObject {
 		if (prototype == this.prototype) {
 			return;
 		}
-		if (this.isObjectPrototype) {
+		if (isObjectPrototype()) {
 			throw JSContext.makeTypeError("Immutable prototype object '#<Object>' cannot have their prototype set");
 		}
 		if (!this.shape.extensible) {
@@ -468,9 +521,9 @@ public class JSObject {
 	}
 
 	private double getOverflowDouble(int idx) {
-		return (overflowPrim != null && idx >= 0 && idx < overflowPrim.length)
-		 ? Double.longBitsToDouble(overflowPrim[idx])
-		 : Double.NaN;
+		Extra ex = extra;
+		long[] p = ex == null ? null : ex.overflowPrim;
+		return (p != null && idx >= 0 && idx < p.length) ? Double.longBitsToDouble(p[idx]) : Double.NaN;
 	}
 
 	public void setDoubleSlot(int offset, double value) {
@@ -491,20 +544,25 @@ public class JSObject {
 		setOverflowDouble(offset - IN_OBJECT_PRIM_COUNT, value);
 		if ((offset & -IN_OBJECT_FIELD_COUNT) == 0) {
 			UNSAFE.putReference(this, BootStableHolder.JS_OBJ_OFFSETS[offset], null);
-		} else if (overflowObj != null) {
-			int oidx = offset - IN_OBJECT_FIELD_COUNT;
-			if (oidx >= 0 && oidx < overflowObj.length) overflowObj[oidx] = null;
+		} else {
+			Extra    ex = extra;
+			Object[] of = ex == null ? null : ex.overflowObj;
+			if (of != null) {
+				int oidx = offset - IN_OBJECT_FIELD_COUNT;
+				if (oidx >= 0 && oidx < of.length) of[oidx] = null;
+			}
 		}
 	}
 
 	private void setOverflowDouble(int idx, double value) {
 		long raw = Double.doubleToRawLongBits(value);
-		if (overflowPrim == null) {
-			overflowPrim = new long[Math.max(OVERFLOW_INITIAL_CAPACITY, idx + 1)];
-		} else if (idx >= overflowPrim.length) {
-			overflowPrim = Arrays.copyOf(overflowPrim, Math.max(overflowPrim.length * 2, idx + 1));
+		Extra ex = extraForWrite();
+		if (ex.overflowPrim == null) {
+			ex.overflowPrim = new long[Math.max(OVERFLOW_INITIAL_CAPACITY, idx + 1)];
+		} else if (idx >= ex.overflowPrim.length) {
+			ex.overflowPrim = Arrays.copyOf(ex.overflowPrim, Math.max(ex.overflowPrim.length * 2, idx + 1));
 		}
-		overflowPrim[idx] = raw;
+		ex.overflowPrim[idx] = raw;
 	}
 
 	public Object getRawObjectSlot(int offset) {
@@ -515,7 +573,8 @@ public class JSObject {
 	}
 
 	private Object getOverflowObject(int idx) {
-		Object[] of = overflowObj;
+		Extra    ex = extra;
+		Object[] of = ex == null ? null : ex.overflowObj;
 		return (of != null && idx >= 0 && idx < of.length) ? of[idx] : null;
 	}
 
@@ -561,8 +620,9 @@ public class JSObject {
 			clearDoubleMask64Bit(offset);
 		} else {
 			int    wordIdx = (offset >> 6) - 1;
-			long[] ofm     = overflowDoubleMask;
-			if (ofm != null && wordIdx < ofm.length) {
+			Extra  ex      = extra;
+			long[] ofm     = ex == null ? null : ex.overflowDoubleMask;
+			if (ofm != null && wordIdx >= 0 && wordIdx < ofm.length) {
 				ofm[wordIdx] &= ~(1L << (offset & 63));
 			}
 		}
@@ -571,9 +631,11 @@ public class JSObject {
 	private void clearPrimSlot(int offset) {
 		if ((offset & -IN_OBJECT_PRIM_COUNT) == 0) {
 			UNSAFE.putLong(this, BootStableHolder.JS_PRIM_OFFSETS[offset], 0L);
-		} else if (overflowPrim != null) {
-			int idx = offset - IN_OBJECT_PRIM_COUNT;
-			if (idx >= 0 && idx < overflowPrim.length) overflowPrim[idx] = 0L;
+		} else {
+			Extra  ex = extra;
+			long[] p  = ex == null ? null : ex.overflowPrim;
+			int    idx = offset - IN_OBJECT_PRIM_COUNT;
+			if (p != null && idx >= 0 && idx < p.length) p[idx] = 0L;
 		}
 	}
 
@@ -582,12 +644,13 @@ public class JSObject {
 	}
 
 	private void setOverflowObject(int idx, Object value) {
-		if (overflowObj == null) {
-			overflowObj = new Object[Math.max(OVERFLOW_INITIAL_CAPACITY, idx + 1)];
-		} else if (idx >= overflowObj.length) {
-			overflowObj = Arrays.copyOf(overflowObj, Math.max(overflowObj.length * 2, idx + 1));
+		Extra ex = extraForWrite();
+		if (ex.overflowObj == null) {
+			ex.overflowObj = new Object[Math.max(OVERFLOW_INITIAL_CAPACITY, idx + 1)];
+		} else if (idx >= ex.overflowObj.length) {
+			ex.overflowObj = Arrays.copyOf(ex.overflowObj, Math.max(ex.overflowObj.length * 2, idx + 1));
 		}
-		overflowObj[idx] = value;
+		ex.overflowObj[idx] = value;
 	}
 
 	/**
@@ -1134,8 +1197,10 @@ public class JSObject {
 		if (idx < 0) return;
 		clearDoubleMask(idx);
 		clearPrimSlot(idx);
-		if (overflowObj != null && idx - IN_OBJECT_FIELD_COUNT < overflowObj.length) {
-			overflowObj[idx - IN_OBJECT_FIELD_COUNT] = null;
+		Extra    ex0 = extra;
+		Object[] of0 = ex0 == null ? null : ex0.overflowObj;
+		if (of0 != null && idx - IN_OBJECT_FIELD_COUNT < of0.length) {
+			of0[idx - IN_OBJECT_FIELD_COUNT] = null;
 		}
 	}
 

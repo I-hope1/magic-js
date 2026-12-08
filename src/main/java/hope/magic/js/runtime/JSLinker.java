@@ -1593,7 +1593,7 @@ public class JSLinker {
 				}
 				return;
 			}
-			boolean isPrototype = jsObj.getProtoSwitchPoint() != null || jsObj.isArrayPrototype() || jsObj.isProtectedMathObject;
+			boolean isPrototype = jsObj.getProtoSwitchPoint() != null || jsObj.isArrayPrototype() || jsObj.isProtectedMathObject();
 			if (isPrototype) {
 				if (site.isStrict()) jsObj.putStrict(propName, value); else jsObj.put(propName, value);
 				return;
@@ -1890,7 +1890,7 @@ public class JSLinker {
 		if (target == null || target == JSUndefined.INSTANCE) return;
 
 		if (target instanceof JSObject jsObj) {
-			boolean isPrototype = jsObj.getProtoSwitchPoint() != null || jsObj.isArrayPrototype() || jsObj.isProtectedMathObject;
+			boolean isPrototype = jsObj.getProtoSwitchPoint() != null || jsObj.isArrayPrototype() || jsObj.isProtectedMathObject();
 			if (isPrototype) {
 				if (site.isStrict()) jsObj.putDoubleStrict(propName, value); else jsObj.putDouble(propName, value);
 				return;

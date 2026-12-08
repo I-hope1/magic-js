@@ -1,0 +1,8 @@
+=== P10 JSObject/JSArray cold-field consolidation (SizeProbe, compressed oops) ===
+                    P9        P10
+JSObject            128 B     112 B     (-16 B, -12.5%)
+JSArray             160 B     152 B     (-8 B, -5%, inherits JSObject)
+JSShape             104 B     104 B
+(Cold fields moved into a lazily allocated Extra holder: overflowDoubleMask /
+ overflowPrim / overflowObj / isProtectedMathObject / protoSites / isArrayPrototype /
+ isObjectPrototype.)

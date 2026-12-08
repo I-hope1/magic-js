@@ -1524,7 +1524,7 @@ public class JSContext {
 			}));
 			math.put("clz32", new JSMathFunction(JSMathFunction.OP_CLZ32, "clz32", 1));
 			math.put("fround", new JSMathFunction(JSMathFunction.OP_FROUND, "fround", 1));
-			math.isProtectedMathObject = true;
+			math.setProtectedMathObject(true);
 			return math;
 		}
 	}
