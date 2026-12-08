@@ -243,6 +243,36 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   `thisObj` 而不是函数，改造后运行时抛 `TypeError: Cannot cast JSObject to MagicJSFunction_N`；
   现有设计中函数实例只能动态绑定，此方向不可行（除非改调用站点的参数布局）。
 
+### P13 JSArray 密集增长调优（2x 扩容 + 去掉容量尾部填充）
+
+P12 之后做了一次 DB/splay 的分配剖析，发现 DB 里仍有 11.6% 的分配来自 `JSArray.grow` 的
+`Object[]` 扩容，且每次扩容都额外做一遍 O(capacity) 的 HOLE/HOLE_DOUBLE 尾部填充。两条都很容易被
+消掉：
+
+1. **扩容因子 1.5x → 2.0x**（`grow` / `growDouble`）：把重分配与拷贝次数降到对数更小的一侧。
+2. **去掉扩容后的尾部填充**：`new Object[newCap]` / `new double[newCap]` 之后原本要把
+   `[denseSize, newCap)` 填成 HOLE / HOLE_DOUBLE，但所有读取路径（`getElement`/`hasElement`/
+   `pop`/`trimDenseToExactSize` 等）都以 `denseSize` 为界剪枝，容量尾部永远读不到，填充纯属浪费。
+3. 另外试过"小整数 double 装箱缓存"（`[-128, 2047]` 共享箱体）用来消掉 DB 22% 的 `Double` 分配：
+   它对 DB 有收益，但 JMH `st01_proto_churn_steady_magic`（稳态、误差棒 ±0.5%）**回归 +9%**，
+   属于典型的热路径多一次分支/查表换小分配不划算，因此**没有保留**（已在同轮内实测回退）。
+
+测量（同会话交错 A/B，P12 jar vs P13 jar，5 reps 中位数）：
+
+| workload | P12 (ms) | P13 (ms) | 变化 |
+|---|---|---|---|
+| `oct_splay_long` | 4560 | 4521 | -0.9% |
+| `oct_deltablue` | 8264 | **8149** | -1.4%（另一次 4 reps 隔离测量为 -3.6%） |
+| `oct_richards_long` | 3305 | 3251 | -1.6% |
+
+分配量（`AllocProbe`）：deltablue 1798MB → **1693MB（-5.8%）**；oct_splay_600 基本持平（869 vs 867MB）。
+
+验证：543 单元测试全绿；JMH guardrail（同参数）`ss01 -2.2%`、`ss02` 中性、`ss03 +5.5%`（CI ±14%，
+噪声内）、`st01 -0.1%`；Test262 全量门禁：**PASS 35,951、Gained +64 保持、Hard Regressed 0、
+Flips 0**（产物 `benchmarks/results/2026-12-08/p13/test262-gate.txt`）。Node.js 对比快照
+（`after-p13.json`）：splay 3.75x、deltablue **16.94x**、richards 11.40x、intCrypto 2.88x、
+polyDeltaBlue 3.75x、rayTrace 0.69x、navierDense 1.91x。
+
 ### P12 全常量 double 数组字面量的站点模板共享（写时复制）：分配字节再 -15.9%，splay -4.7%
 
 P11 的结论是"下一个杠杆是对象**数量**而不是体积"，最大单项就是数组字面量：splay 每 payload 有 32 个

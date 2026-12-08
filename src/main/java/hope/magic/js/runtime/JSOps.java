@@ -7,6 +7,7 @@ import java.util.stream.BaseStream;
 
 @SuppressWarnings("unused")
 public class JSOps {
+
 	public static final int  SHIFT_MASK_32 = 0x1F;
 	public static final long UINT32_MASK   = 0xFFFFFFFFL;
 

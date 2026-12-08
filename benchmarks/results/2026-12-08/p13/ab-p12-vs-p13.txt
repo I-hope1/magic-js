@@ -1,0 +1,5 @@
+=== P13 A/B: P12 jar vs P13 jar, same-session interleaved, 5 reps, medians ===
+workload              P12 (ms)  P13 (ms)  delta
+oct_splay_long         4560      4521      -0.9%
+oct_deltablue          8264      8149      -1.4%
+oct_richards_long      3305      3251      -1.6%

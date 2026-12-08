@@ -245,7 +245,7 @@ public class FastAccessor {
 		((JSObject) target).setDoubleSlot(7, JSOps.toDouble(val));
 	}
 	private static Object boxDoubleBits(long bits) {
-		return Double.longBitsToDouble(bits); // Double.valueOf(Double.longBitsToDouble(bits))
+		return Double.longBitsToDouble(bits);
 	}
 	public static Object getSlot0Object(Object obj) {
 		JSObject o = (JSObject) obj;

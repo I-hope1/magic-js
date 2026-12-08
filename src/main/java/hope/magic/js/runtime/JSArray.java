@@ -791,16 +791,14 @@ public class JSArray extends JSObject implements Iterable<Object> {
 			throw JSContext.makeTypeError("Cannot add property " + length + ", object is not extensible");
 		}
 		int oldCap = doubleElements == null ? 0 : doubleElements.length;
-		int newCap = oldCap == 0 ? INITIAL_DENSE_CAPACITY : (oldCap + (oldCap >> 1));
+		int newCap = oldCap == 0 ? INITIAL_DENSE_CAPACITY : (oldCap << 1);
 		if (newCap < minCapacity) newCap = minCapacity;
 		if (newCap > MAX_DENSE_CAPACITY) newCap = MAX_DENSE_CAPACITY;
 		double[] newArr = new double[newCap];
 		if (denseSize > 0 && doubleElements != null) {
 			System.arraycopy(doubleElements, 0, newArr, 0, denseSize);
 		}
-		for (int i = denseSize; i < newCap; i++) {
-			newArr[i] = HOLE_DOUBLE;
-		}
+		// 注：[denseSize, newCap) 是容量尾部，所有读取路径都按 denseSize 剪枝，无需预填 HOLE_DOUBLE。
 		this.doubleElements = newArr;
 	}
 
@@ -810,16 +808,14 @@ public class JSArray extends JSObject implements Iterable<Object> {
 		}
 		ensureObjectElements();
 		int oldCap = elements == null ? 0 : elements.length;
-		int newCap = oldCap == 0 ? INITIAL_DENSE_CAPACITY : (oldCap + (oldCap >> 1));
+		int newCap = oldCap == 0 ? INITIAL_DENSE_CAPACITY : (oldCap << 1);
 		if (newCap < minCapacity) newCap = minCapacity;
 		if (newCap > MAX_DENSE_CAPACITY) newCap = MAX_DENSE_CAPACITY;
 		Object[] newArr = new Object[newCap];
 		if (denseSize > 0 && elements != null) {
 			System.arraycopy(elements, 0, newArr, 0, denseSize);
 		}
-		for (int i = denseSize; i < newCap; i++) {
-			newArr[i] = HOLE;
-		}
+		// 同上：[denseSize, newCap) 不会被读到，省掉 O(capacity) 的填充。
 		this.elements = newArr;
 	}
 

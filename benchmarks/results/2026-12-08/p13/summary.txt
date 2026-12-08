@@ -1,0 +1,20 @@
+=== P13: JSArray dense growth tuning ===
+Changes:
+1) growth factor 1.5x -> 2.0x in JSArray.grow / growDouble (fewer reallocations + copies)
+2) dropped the O(capacity) tail fill (HOLE / HOLE_DOUBLE) after growth: every read path is
+   already pruned by denseSize, so the region [denseSize, newCap) is never observed.
+3) dropped an experimental small-double boxing cache (it regressed the steady-state proto-churn
+   guardrail by +9%, measured with JMH, so it was not kept).
+
+Measured (same-session interleaved A/B, P12 jar vs P13 jar, 5 reps, medians):
+  oct_splay_long      4560 -> 4521 ms  (-0.9%)
+  oct_deltablue       8264 -> 8149 ms  (-1.4%; isolated 4-rep runs showed -3.6%)
+  oct_richards_long   3305 -> 3251 ms  (-1.6%)
+Allocated bytes (AllocProbe): deltablue 1798MB -> 1693MB (-5.8%), oct_splay_600 867MB -> 869MB (flat).
+
+JMH guardrails (identical params, P12 vs P13):
+  ss01_r10_deltablue_cold   -2.2%
+  ss02_r05_poly_cold        neutral (9.83 vs 9.87-10.17 ms/op; the 12.29 outlier was a single run)
+  ss03_proto_churn_cold     +5.5% (CI +/-14%, within noise)
+  st01_proto_churn_steady   -0.1%
+Unit tests: 543 green. Test262 gate: see test262-gate.txt.
