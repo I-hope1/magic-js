@@ -243,6 +243,40 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   `thisObj` 而不是函数，改造后运行时抛 `TypeError: Cannot cast JSObject to MagicJSFunction_N`；
   现有设计中函数实例只能动态绑定，此方向不可行（除非改调用站点的参数布局）。
 
+### P15 JSShape / JSLayout 布局隔离 + 线性槽位寻址（架构轮，吞吐中性）
+
+动机：P14 把 GC 换成默认分代 ZGC 之后，DB/richards/splay 的停顿时间已不再是主因，engine 内部结构
+进入前台。本轮按「Shape 只保留迁移树与冻结状态、Layout 单独承载键/类型/溢出、槽位偏移线性寻址」重构。
+
+实现：
+- 新类 `JSLayout`：前 8 键内联为纯根链 final 字段 `k0..k7`（不做 1..N 子类分层），槽位类型用**单个 long**
+  位压缩（每槽 8 位，不拆 byte 字段），`count > 8` 才分配溢出数组；`offsetOf` 为顺序比较 + 溢出线性扫描，
+  `keyAt` 走 `Unsafe.getInt(layout, K_OFFSETS[i])`。Layout 按「追加(键,类型)」「更新(offset,类型)」
+  分别驻留（单迁移内联 + 多迁移 COW `IntObjectMap`），`seal()/freeze()` 各自缓存。
+- `JSShape` 只留 `id/parent/rootShape/count/flags/layout` + 迁移树：迁移即 `parent.layout.append(...)`；
+  `preventExtensions`/`seal`/`freeze` 副本共享或派生 Layout，**不再复制溢出数组**；对外 API 全部委托，
+  126 处调用点零改动。`JSPolyGuards` 的内联守卫改读 `shape.layout` 的键与 `types`。
+- 线性偏移寻址：`JSObject` 初始化时校验 HotSpot 同类型字段连续性（prim 8B / obj 4B 步长），连续则用
+  `BASE + (idx << SHIFT)` 常量算术，取代 8 处 `OFFSETS[idx]` 二次查表（省一次 @Stable 数组加载与边界检查）；
+  不连续自动回退查表，无 JVM 版本/平台假设。
+- invoke 快路径的原始值参数不再走 `MethodHandles.asType` 的通用装箱适配器，改为
+  `filterArguments` + 直接装箱方法句柄。
+
+实测（同会话交错 A/B，5 reps 中位数，默认交付运行时）：`oct_splay_long` 3666→3673 ms（+0.2%）、
+`oct_deltablue` 6490→6416 ms（-1.1%）、`oct_richards_long` 3489→3523 ms（+1.0%）——综合在噪声内；
+分配量持平（DB 1692→1691 MB，richards 41-46 MB）。**本轮是架构轮，不是吞吐轮**：它把 shape 构造与守卫
+寻址的复杂度从「每 shape 一份键/类型数据」下沉为「驻留 Layout」，并为下一步铺路。
+
+剖析（分代 ZGC 下的 DB 应用线程采样）给出的下一步优先级：
+`ValueConversions.boxDouble` **17.1%**、`invokeBasic` 10.9%、shape 守卫 5.2%、`vtable` 3.4%、
+`megaInvoke0` 2.1%、`Double.valueOf` 1.6%；C2 编译线程另占全部采样 ~25-30%。
+因此下一轮主线是**数值调用 ABI**（生成带 double 形参、返回 Object 的 `callN*` 入口，消除调用边界的
+Double 装箱），而不是继续在 shape 元数据上打转。
+
+验证：543 单元测试全绿；Test262 全量门禁在默认交付运行时下重跑——**PASS 35,951、Gained +64 保持、
+Hard Regressed 0、Flips 0**。唯一可量化的代价是理论保留内存：JSShape 112B → ~60B + JSLayout ~100B
+（≈ +40%/shape，千级 shape 下为百 KB 量级），已在 `benchmarks/results/2026-12-08/p15/design.txt` 记录。
+
 ### P14 默认运行时调优：分代 ZGC + 按内存推导堆大小（splay -11.3%，DB -19.8%）
 
 P13 之后的剖析把矛头指向 GC 策略：`-Xlog:gc` 显示 splay_long 默认 G1 下 **32 次 GC / 2,491ms

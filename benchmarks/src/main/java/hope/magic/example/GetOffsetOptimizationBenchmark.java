@@ -1,5 +1,6 @@
 package hope.magic.example;
 
+import hope.magic.js.runtime.JSLayout;
 import hope.magic.js.runtime.JSShape;
 import hope.magic.js.runtime.SymbolTable;
 import hope.magic.runtime.BootStableHolder;
@@ -54,8 +55,8 @@ public class GetOffsetOptimizationBenchmark {
 	public void setup() throws Throwable {
 		if (!Magic.isInstalled()) Magic.install();
 
-		K0_OFFSET = LinkerHelper.getFieldOffset(JSShape.class, "k0");
-		K2_OFFSET = LinkerHelper.getFieldOffset(JSShape.class, "k2");
+		K0_OFFSET = LinkerHelper.getFieldOffset(JSLayout.class, "k0");
+		K2_OFFSET = LinkerHelper.getFieldOffset(JSLayout.class, "k2");
 
 		int p0 = SymbolTable.symbolId("p0");
 		int p1 = SymbolTable.symbolId("p1");
@@ -102,32 +103,32 @@ public class GetOffsetOptimizationBenchmark {
 
 	// 2. 扁平 4 路 if (单方法完整展开，无额外 rest 调用)
 	public static int getOffset_2_Flat(JSShape s, int propId) {
-		if (s.k0 == propId) return 0;
-		if (s.k1 == propId) return 1;
-		if (s.k2 == propId) return 2;
-		if (s.k3 == propId) return 3;
-		int[] of = s.overflowKeys;
+		if (s.layout.k0 == propId) return 0;
+		if (s.layout.k1 == propId) return 1;
+		if (s.layout.k2 == propId) return 2;
+		if (s.layout.k3 == propId) return 3;
+		int[] of = s.layout.extraKeys;
 		return of == null ? -1 : scanOverflow(of, propId);
 	}
 
 	// 3. 属性计数守卫 (propertyCount <= 4 时直接返回 -1，免读 overflowKeys)
 	public static int getOffset_3_CountGuarded(JSShape s, int propId) {
-		if (s.k0 == propId) return 0;
-		if (s.k1 == propId) return 1;
-		if (s.k2 == propId) return 2;
-		if (s.k3 == propId) return 3;
+		if (s.layout.k0 == propId) return 0;
+		if (s.layout.k1 == propId) return 1;
+		if (s.layout.k2 == propId) return 2;
+		if (s.layout.k3 == propId) return 3;
 		if (s.propertyCount <= 4) return -1;
-		return scanOverflow(s.overflowKeys, propId);
+		return scanOverflow(s.layout.extraKeys, propId);
 	}
 
 	// 4. 无分支三元表达式 (C2 生成 cmov)
 	public static int getOffset_4_Branchless(JSShape s, int propId) {
-		int off = (s.k0 == propId) ? 0 :
-				  (s.k1 == propId) ? 1 :
-				  (s.k2 == propId) ? 2 :
-				  (s.k3 == propId) ? 3 : -1;
+		int off = (s.layout.k0 == propId) ? 0 :
+				  (s.layout.k1 == propId) ? 1 :
+				  (s.layout.k2 == propId) ? 2 :
+				  (s.layout.k3 == propId) ? 3 : -1;
 		if (off >= 0) return off;
-		return s.propertyCount <= 4 ? -1 : scanOverflow(s.overflowKeys, propId);
+		return s.propertyCount <= 4 ? -1 : scanOverflow(s.layout.extraKeys, propId);
 	}
 
 	// 5. Unsafe 双 Long 加载 (每次加载 2 个 int)
@@ -138,17 +139,17 @@ public class GetOffsetOptimizationBenchmark {
 		long k23 = UNSAFE.getLong(s, K2_OFFSET);
 		if ((int) k23 == propId) return 2;
 		if ((int) (k23 >>> 32) == propId) return 3;
-		return s.propertyCount <= 4 ? -1 : scanOverflow(s.overflowKeys, propId);
+		return s.propertyCount <= 4 ? -1 : scanOverflow(s.layout.extraKeys, propId);
 	}
 
 	// 6. 位掩码快速过滤 (Bloom Filter 零开销排除未命中)
 	public static int getOffset_6_Bloom(JSShape s, int propId, long mask) {
 		if ((mask & (1L << (propId & 63))) == 0) return -1;
-		if (s.k0 == propId) return 0;
-		if (s.k1 == propId) return 1;
-		if (s.k2 == propId) return 2;
-		if (s.k3 == propId) return 3;
-		return s.propertyCount <= 4 ? -1 : scanOverflow(s.overflowKeys, propId);
+		if (s.layout.k0 == propId) return 0;
+		if (s.layout.k1 == propId) return 1;
+		if (s.layout.k2 == propId) return 2;
+		if (s.layout.k3 == propId) return 3;
+		return s.propertyCount <= 4 ? -1 : scanOverflow(s.layout.extraKeys, propId);
 	}
 
 	// =========================================================================

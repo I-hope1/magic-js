@@ -46,6 +46,53 @@ public class JSObject {
 		}
 	}
 
+	//region 线性槽位寻址（Layout / slot 偏移）
+	/**
+	 * 线性偏移寻址：已知槽位下标 {@code idx} 时直接用 {@code BASE + (idx << SHIFT)} 计算内存地址，
+	 * 取代 {@code OFFSETS[idx]} 二次查表（省一次 @Stable 数组加载 + 边界检查）。
+	 * HotSpot 对同类型字段按声明顺序连续布局，初始化时严格校验；一旦某天布局不连续，自动回退到查表，
+	 * 因此不具备任何 JVM 版本/平台假设风险。
+	 */
+	private static final long    PRIM_SLOT_BASE;
+	private static final int     PRIM_SLOT_SHIFT;
+	private static final boolean LINEAR_PRIM_SLOTS;
+	private static final long    OBJ_SLOT_BASE;
+	private static final int     OBJ_SLOT_SHIFT;
+	private static final boolean LINEAR_OBJ_SLOTS;
+
+	static {
+		long base  = BootStableHolder.JS_PRIM_OFFSETS[0];
+		int  shift = (int) (BootStableHolder.JS_PRIM_OFFSETS[1] - base);
+		boolean linear = shift > 0 && Integer.bitCount(shift) == 1;
+		for (int i = 0; linear && i < IN_OBJECT_PRIM_COUNT; i++) {
+			linear = BootStableHolder.JS_PRIM_OFFSETS[i] == base + ((long) i << Integer.numberOfTrailingZeros(shift));
+		}
+		PRIM_SLOT_BASE = base;
+		PRIM_SLOT_SHIFT = Integer.numberOfTrailingZeros(shift);
+		LINEAR_PRIM_SLOTS = linear;
+
+		base = BootStableHolder.JS_OBJ_OFFSETS[0];
+		shift = (int) (BootStableHolder.JS_OBJ_OFFSETS[1] - base);
+		linear = shift > 0 && Integer.bitCount(shift) == 1;
+		for (int i = 0; linear && i < IN_OBJECT_FIELD_COUNT; i++) {
+			linear = BootStableHolder.JS_OBJ_OFFSETS[i] == base + ((long) i << Integer.numberOfTrailingZeros(shift));
+		}
+		OBJ_SLOT_BASE = base;
+		OBJ_SLOT_SHIFT = Integer.numberOfTrailingZeros(shift);
+		LINEAR_OBJ_SLOTS = linear;
+	}
+
+	/** prim 银行第 offset 个 double 槽的真实字段偏移（线性优先，异常布局回退查表）。 */
+	public static long primSlotOffset(int offset) {
+		return LINEAR_PRIM_SLOTS ? PRIM_SLOT_BASE + ((long) offset << PRIM_SLOT_SHIFT) : BootStableHolder.JS_PRIM_OFFSETS[offset];
+	}
+
+	/** obj 银行第 offset 个引用槽的真实字段偏移（线性优先，异常布局回退查表）。 */
+	public static long objSlotOffset(int offset) {
+		return LINEAR_OBJ_SLOTS ? OBJ_SLOT_BASE + ((long) offset << OBJ_SLOT_SHIFT) : BootStableHolder.JS_OBJ_OFFSETS[offset];
+	}
+	//endregion
+
 	//region 初始化
 	/**
 	 * 内部未命中哨兵（Sentinel），专用于在 get/getOwn 读取流程中区分“属性不存在（需回溯原型链）”与“属性存在但其值为 undefined/null”。
@@ -504,7 +551,7 @@ public class JSObject {
 	 */
 	public double getDoubleSlot(int offset) {
 		if ((offset & -IN_OBJECT_PRIM_COUNT) == 0) {
-			return UNSAFE.getDouble(this, BootStableHolder.JS_PRIM_OFFSETS[offset]);
+			return UNSAFE.getDouble(this, primSlotOffset(offset));
 		}
 		return getOverflowDouble(offset - IN_OBJECT_PRIM_COUNT);
 	}
@@ -514,7 +561,7 @@ public class JSObject {
 	 */
 	public static void copyDoubleInObjectSlot(JSObject dst, int dstOff, JSObject src, int srcOff) {
 		if ((dstOff & -IN_OBJECT_PRIM_COUNT) == 0 && (srcOff & -IN_OBJECT_PRIM_COUNT) == 0) {
-			UNSAFE.putLong(dst, BootStableHolder.JS_PRIM_OFFSETS[dstOff], UNSAFE.getLong(src, BootStableHolder.JS_PRIM_OFFSETS[srcOff]));
+			UNSAFE.putLong(dst, primSlotOffset(dstOff), UNSAFE.getLong(src, primSlotOffset(srcOff)));
 			return;
 		}
 		dst.setDoubleSlot(dstOff, src.getDoubleSlot(srcOff));
@@ -529,8 +576,8 @@ public class JSObject {
 	public void setDoubleSlot(int offset, double value) {
 		if ((offset & -IN_OBJECT_PRIM_COUNT) == 0) {
 			setDoubleMask64Bit(offset);
-			UNSAFE.putDouble(this, BootStableHolder.JS_PRIM_OFFSETS[offset], value);
-			UNSAFE.putReference(this, BootStableHolder.JS_OBJ_OFFSETS[offset], null);
+			UNSAFE.putDouble(this, primSlotOffset(offset), value);
+			UNSAFE.putReference(this, objSlotOffset(offset), null);
 		} else {
 			setDoubleSlotSlow(offset, value);
 		}
@@ -543,7 +590,7 @@ public class JSObject {
 		// 注意：清除旧引用必须按 offset 的实际归位进行（引用槽在 <8 时在 obj 银行，>=8 时在 overflowObj）
 		setOverflowDouble(offset - IN_OBJECT_PRIM_COUNT, value);
 		if ((offset & -IN_OBJECT_FIELD_COUNT) == 0) {
-			UNSAFE.putReference(this, BootStableHolder.JS_OBJ_OFFSETS[offset], null);
+			UNSAFE.putReference(this, objSlotOffset(offset), null);
 		} else {
 			Extra    ex = extra;
 			Object[] of = ex == null ? null : ex.overflowObj;
@@ -567,7 +614,7 @@ public class JSObject {
 
 	public Object getRawObjectSlot(int offset) {
 		if ((offset & -IN_OBJECT_FIELD_COUNT) == 0) {
-			return UNSAFE.getReference(this, BootStableHolder.JS_OBJ_OFFSETS[offset]);
+			return UNSAFE.getReference(this, objSlotOffset(offset));
 		}
 		return getOverflowObject(offset - IN_OBJECT_FIELD_COUNT);
 	}
@@ -596,7 +643,7 @@ public class JSObject {
 				clearDoubleMask64Bit(offset);
 				clearPrimSlot(offset);
 			}
-			UNSAFE.putReference(this, BootStableHolder.JS_OBJ_OFFSETS[offset], value);
+			UNSAFE.putReference(this, objSlotOffset(offset), value);
 		} else {
 			setSlotSlow(offset, value);
 		}
@@ -630,7 +677,7 @@ public class JSObject {
 
 	private void clearPrimSlot(int offset) {
 		if ((offset & -IN_OBJECT_PRIM_COUNT) == 0) {
-			UNSAFE.putLong(this, BootStableHolder.JS_PRIM_OFFSETS[offset], 0L);
+			UNSAFE.putLong(this, primSlotOffset(offset), 0L);
 		} else {
 			Extra  ex = extra;
 			long[] p  = ex == null ? null : ex.overflowPrim;
@@ -1187,7 +1234,7 @@ public class JSObject {
 				clearDoubleMask64Bit(idx);
 				clearPrimSlot(idx);
 			}
-			UNSAFE.putReference(this, BootStableHolder.JS_OBJ_OFFSETS[idx], null);
+			UNSAFE.putReference(this, objSlotOffset(idx), null);
 		} else {
 			clearSlotSlow(idx);
 		}

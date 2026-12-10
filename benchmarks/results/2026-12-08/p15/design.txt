@@ -1,0 +1,57 @@
+=== P15: JSShape / JSLayout 布局隔离 + 线性槽位偏移寻址 ===
+
+1) 结构分离（按要求：Shape 只保留迁移树与冻结状态，Layout 单独）
+   - 新增 hope.magic.js.runtime.JSLayout：
+       * 前 8 个属性键内联为纯根链上的 final 字段 k0..k7（无子类分层、无 byte t0..t15）
+       * 槽位类型用**单个 long** 位压缩（slot i at bits [i*8..i*8+7]），不拆字段
+       * count > 8 时才分配 extraKeys/extraTypes 溢出数组
+       * Layout 驻留：追加迁移（键+类型）与类型更新（offset+新类型）分别用「单迁移内联缓存 + 多迁移 COW
+         IntObjectMap」缓存，seal/freeze 各自单缓存
+       * offsetOf/typeAt/keyAt 全部为 final 类上的非虚线性寻址：offsetOf 为 k0..k7 顺序比较
+         （count<=4 提前返回）+ 溢出线性扫描；keyAt 走 Unsafe.getInt(layout, K_OFFSETS[i])
+       注：多迁移/更新的缓存/驻留全部在 Layout 上，Shape 侧迁移树保持原有 canonical 语义不变
+   - JSShape 字段从 (id,parent,rootShape,count,flags,k0..k7,slotTypes,overflowKeys,overflowTypes,5 个迁移缓存)
+     缩为 (id,parent,rootShape,count,flags,layout,5 个迁移缓存)：
+       * 构造迁移 = parent.layout.append(propId,type)（布局被驻留、可跨 shape 共享）
+       * preventExtensions 副本、seal()/freeze() 副本直接共享/派生 Layout，不再复制 overflow 数组
+       * 对外 API（getOffset/getSlotType/getPropertyId/getKeyIds/…）全部委托 Layout，126 处调用点零改动
+   - JSPolyGuards 内联守卫（isMatchPropAtInline / isMatchPropAndBaseTypeAtInline）改为读
+     jsObj.shape.layout 的键字段与 types 位压缩 long。
+
+2) 线性偏移寻址（BASE + (idx << SHIFT)，取代 OFFSETS[] 二次查表）
+   - JSObject 初始化时校验 HotSpot 同类型字段是否连续布局：
+       prim 银行 double 8B 步长、obj 银行（compressed oops）引用 4B 步长
+     连续则用线性常量；不连续自动回退到 BootStableHolder 受信数组，零 JVM 假设风险
+   - getDoubleSlot / setDoubleSlot / getRawObjectSlot / setSlot / copyDoubleInObjectSlot / clearPrimSlot
+     共 8 处 table 读取改为常量化算术寻址（省一次 @Stable 数组加载 + 边界检查）
+
+3) 原始值参数装箱路径（附带）
+   - invoke 快路径不再依赖 MethodHandles.asType 的通用装箱适配器，改为
+     MethodHandles.filterArguments + 直接装箱方法句柄（JSLinker.boxDoubleArg/…），
+     消除 asType 适配器中的 ValueConversions.boxDouble 节点（实测占 DB 应用线程 17% 采样，
+     但稳态 A/B 无可见收益 → 说明主要成本是装箱本身而非适配器，下一轮需要数值 ABI）
+
+=== 实测（同会话交错 A/B，5 reps 中位数，默认交付运行时: 分代 ZGC）===
+  workload        P14(perf14.jar)   P15   delta
+  oct_splay_long       3666 ms     3673   +0.2%
+  oct_deltablue        6490 ms     6416   -1.1%
+  oct_richards_long    3489 ms     3523   +1.0%
+  => 综合在噪声内（±1%），本轮的收益是**架构**与**可验证不变量**，不是稳态吞吐
+
+=== 分配量（AllocProbe，同一配置）===
+  deltablue   P14 1692 MB / P15 1691-1763 MB（无退化，shape 缩小与 layout 新增相互抵消）
+  richards    P14 41-46 MB / P15 46 MB
+
+=== 为什么收益中性（剖析结论）===
+  默认运行时（分代 ZGC）下的 DB 应用线程采样：
+    ValueConversions.boxDouble 17.1% | invokeBasic 10.9% | shape guards(isExactShape*) 5.2%
+    vtable 3.4% | JSArray ctor 2.5% | megaInvoke0 2.1% | Double.valueOf 1.6%
+  => 剩余最大项是「double 参数装箱」，需要数值调用 ABI（带 double 形参、返回 Object 的
+     callN* 入口）才能消除；layout 隔离本身只影响 shape 构造/守卫寻址（占比很小）。
+  此外 C2 编译线程占全部采样 ~25-30%（replace_block_proj_ctrl 12%），是并列的大头。
+
+=== 验证 ===
+- 543 单元测试全绿（gradlew test）
+- Test262 全量门禁（默认交付运行时下重跑）：PASS 35,951、Gained +64 保持、Hard Regressed 0、Flips 0
+- A/B 与分配量见上；理论保留内存：JSShape 112B → ~60B + JSLayout ~100B（≈ +40%/shape，绝对值在千级
+  shape 下为百 KB 级），这是本轮唯一可量化的代价，已在 roadmap 注明。

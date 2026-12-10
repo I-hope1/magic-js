@@ -1,0 +1,8 @@
+=== P15 A/B：P14 jar vs P15 jar（同会话交错，5 reps，中位数，默认交付运行时；无其它负载）===
+  workload          P14 ms   P15 ms    delta
+  oct_splay_long      3666     3673    +0.2%
+  oct_deltablue       6490     6416    -1.1%
+  oct_richards_long   3489     3523    +1.0%
+
+结论：综合在测量噪声内（±1%）。本轮的交付是结构性的（Shape/Layout 隔离、线性槽位寻址、
+Layout 驻留/共享），稳态吞吐中性；后续的收益点需要数值调用 ABI 才能拿到（见 design.txt）。
