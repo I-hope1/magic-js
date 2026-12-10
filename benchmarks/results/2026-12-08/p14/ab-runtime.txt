@@ -1,0 +1,17 @@
+=== P14 A/B: P13 jar (G1 default) vs P14 jar (tuned runtime: generational ZGC + heap from RAM) ===
+same-session interleaved, 4 reps, medians
+  oct_splay_long      4169 -> 3699 ms  (-11.3%)
+  oct_deltablue       7849 -> 6298 ms  (-19.8%)
+  oct_richards_long   3608 -> 3470 ms  (-3.8%)
+
+=== JMH guardrails, same jar/engine, G1 vs ZGC (identical params, 3 forks) ===
+  ss01_r10_deltablue_cold_magic   134.2 -> 150.4 ms/op  (+12.0%)
+  ss02_r05_poly_cold_magic          9.44 -> 10.52        (+11.4%)
+  ss03_proto_churn_cold_magic     123.8 -> 136.9         (+10.6%)
+  st01_proto_churn_steady_magic    23.88 -> 29.39        (+23.1%)
+
+Trade-off (documented, deliberate): generational ZGC removes almost all stop-the-world GC and
+wins big on long allocation-heavy runs (the octane-style workloads we target), but its load
+barriers cost ~10-23% on short/steady object-churn micro workloads. The runtime keeps the
+default only when the user has not pinned a collector; `-XX:+UseG1GC` (or -Xmn/-Xms/-Xmx) on
+the command line restores the previous behaviour.

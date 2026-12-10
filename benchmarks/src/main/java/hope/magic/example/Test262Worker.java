@@ -329,6 +329,12 @@ public class Test262Worker {
 	}
 
 	public static void main(String[] args) throws Exception {
+		// 让 Test262 门禁也跑在默认调优运行时（分代 ZGC）上，保证验证的是真实交付配置
+		int tunedExit = hope.magic.js.cli.RuntimeTuning.maybeRelaunch(args, Test262Worker.class);
+		if (tunedExit >= 0) {
+			System.exit(tunedExit);
+			return;
+		}
 		// Usage: Test262Worker <magic|graal> <test262Root> <manifestFile> <outJsonl>
 		String engineName = args[0];
 		Path root = Path.of(args[1]);

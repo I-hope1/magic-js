@@ -1,0 +1,353 @@
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/ubuntu/.gradle/caches/modules-2/files-2.1/org.openjdk.jmh/jmh-core/1.37/896f27e49105b35ea1964319c83d12082e7a79ef/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# JMH version: 1.37
+# VM version: JDK 25.0.5, OpenJDK 64-Bit Server VM, 25.0.5+8-LTS
+# VM invoker: /home/ubuntu/.jdks/temurin-25.0.5/bin/java
+# VM options: -Xms1g -Xmx1g -XX:+AlwaysPreTouch --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.reflect=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.invoke=ALL-UNNAMED
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 300 ms each
+# Measurement: 5 iterations, 300 ms each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: hope.magic.example.GuardrailBaselineJmhBench.st01_proto_churn_steady_magic
+
+# Run progress: 0.00% complete, ETA 00:00:07
+# Fork: 1 of 3
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/ubuntu/.gradle/caches/modules-2/files-2.1/org.openjdk.jmh/jmh-core/1.37/896f27e49105b35ea1964319c83d12082e7a79ef/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 510.003 ms/op
+# Warmup Iteration   2: 29.293 ms/op
+# Warmup Iteration   3: 24.152 ms/op
+Iteration   1: 24.262 ms/op
+Iteration   2: 23.652 ms/op
+Iteration   3: 24.231 ms/op
+Iteration   4: 23.486 ms/op
+Iteration   5: 23.526 ms/op
+
+# Run progress: 33.00% complete, ETA 00:00:07
+# Fork: 2 of 3
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/ubuntu/.gradle/caches/modules-2/files-2.1/org.openjdk.jmh/jmh-core/1.37/896f27e49105b35ea1964319c83d12082e7a79ef/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 513.402 ms/op
+# Warmup Iteration   2: 29.165 ms/op
+# Warmup Iteration   3: 24.131 ms/op
+Iteration   1: 24.135 ms/op
+Iteration   2: 23.909 ms/op
+Iteration   3: 23.624 ms/op
+Iteration   4: 24.059 ms/op
+Iteration   5: 23.733 ms/op
+
+# Run progress: 66.01% complete, ETA 00:00:03
+# Fork: 3 of 3
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/ubuntu/.gradle/caches/modules-2/files-2.1/org.openjdk.jmh/jmh-core/1.37/896f27e49105b35ea1964319c83d12082e7a79ef/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 519.866 ms/op
+# Warmup Iteration   2: 29.734 ms/op
+# Warmup Iteration   3: 23.955 ms/op
+Iteration   1: 24.117 ms/op
+Iteration   2: 23.725 ms/op
+Iteration   3: 24.107 ms/op
+Iteration   4: 23.591 ms/op
+Iteration   5: 24.081 ms/op
+
+
+Result "hope.magic.example.GuardrailBaselineJmhBench.st01_proto_churn_steady_magic":
+  23.882 ±(99.9%) 0.292 ms/op [Average]
+  (min, avg, max) = (23.486, 23.882, 24.262), stdev = 0.273
+  CI (99.9%): [23.591, 24.174] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5, OpenJDK 64-Bit Server VM, 25.0.5+8-LTS
+# VM invoker: /home/ubuntu/.jdks/temurin-25.0.5/bin/java
+# VM options: -Xms1g -Xmx1g -XX:+AlwaysPreTouch --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.reflect=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.invoke=ALL-UNNAMED
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 300 ms each
+# Measurement: 5 iterations, 300 ms each
+# Timeout: 10 min per iteration
+# Threads: 1 thread
+# Benchmark mode: Single shot invocation time
+# Benchmark: hope.magic.example.GuardrailBaselineJmhBench.ss01_r10_deltablue_cold_magic
+
+# Run progress: 99.01% complete, ETA 00:00:00
+# Fork: 1 of 3
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/ubuntu/.gradle/caches/modules-2/files-2.1/org.openjdk.jmh/jmh-core/1.37/896f27e49105b35ea1964319c83d12082e7a79ef/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 697.622 ms/op
+# Warmup Iteration   2: 211.564 ms/op
+# Warmup Iteration   3: 163.059 ms/op
+Iteration   1: 161.308 ms/op
+Iteration   2: 141.865 ms/op
+Iteration   3: 131.056 ms/op
+Iteration   4: 125.531 ms/op
+Iteration   5: 121.387 ms/op
+
+# Run progress: 99.12% complete, ETA 00:00:00
+# Fork: 2 of 3
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/ubuntu/.gradle/caches/modules-2/files-2.1/org.openjdk.jmh/jmh-core/1.37/896f27e49105b35ea1964319c83d12082e7a79ef/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 708.729 ms/op
+# Warmup Iteration   2: 212.300 ms/op
+# Warmup Iteration   3: 168.568 ms/op
+Iteration   1: 146.186 ms/op
+Iteration   2: 140.110 ms/op
+Iteration   3: 131.413 ms/op
+Iteration   4: 128.554 ms/op
+Iteration   5: 118.949 ms/op
+
+# Run progress: 99.23% complete, ETA 00:00:00
+# Fork: 3 of 3
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/ubuntu/.gradle/caches/modules-2/files-2.1/org.openjdk.jmh/jmh-core/1.37/896f27e49105b35ea1964319c83d12082e7a79ef/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 716.145 ms/op
+# Warmup Iteration   2: 233.957 ms/op
+# Warmup Iteration   3: 165.239 ms/op
+Iteration   1: 150.443 ms/op
+Iteration   2: 140.525 ms/op
+Iteration   3: 131.745 ms/op
+Iteration   4: 123.394 ms/op
+Iteration   5: 120.800 ms/op
+
+
+Result "hope.magic.example.GuardrailBaselineJmhBench.ss01_r10_deltablue_cold_magic":
+  N = 15
+  mean =    134.218 ±(99.9%) 13.093 ms/op
+
+  Histogram, ms/op:
+    [110.000, 115.000) = 0 
+    [115.000, 120.000) = 1 
+    [120.000, 125.000) = 3 
+    [125.000, 130.000) = 2 
+    [130.000, 135.000) = 3 
+    [135.000, 140.000) = 0 
+    [140.000, 145.000) = 3 
+    [145.000, 150.000) = 1 
+    [150.000, 155.000) = 1 
+    [155.000, 160.000) = 0 
+    [160.000, 165.000) = 1 
+
+  Percentiles, ms/op:
+      p(0.0000) =    118.949 ms/op
+     p(50.0000) =    131.413 ms/op
+     p(90.0000) =    154.789 ms/op
+     p(95.0000) =    161.308 ms/op
+     p(99.0000) =    161.308 ms/op
+     p(99.9000) =    161.308 ms/op
+     p(99.9900) =    161.308 ms/op
+     p(99.9990) =    161.308 ms/op
+     p(99.9999) =    161.308 ms/op
+    p(100.0000) =    161.308 ms/op
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5, OpenJDK 64-Bit Server VM, 25.0.5+8-LTS
+# VM invoker: /home/ubuntu/.jdks/temurin-25.0.5/bin/java
+# VM options: -Xms1g -Xmx1g -XX:+AlwaysPreTouch --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.reflect=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.invoke=ALL-UNNAMED
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 300 ms each
+# Measurement: 5 iterations, 300 ms each
+# Timeout: 10 min per iteration
+# Threads: 1 thread
+# Benchmark mode: Single shot invocation time
+# Benchmark: hope.magic.example.GuardrailBaselineJmhBench.ss02_r05_poly_cold_magic
+
+# Run progress: 99.34% complete, ETA 00:00:00
+# Fork: 1 of 3
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/ubuntu/.gradle/caches/modules-2/files-2.1/org.openjdk.jmh/jmh-core/1.37/896f27e49105b35ea1964319c83d12082e7a79ef/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 243.055 ms/op
+# Warmup Iteration   2: 10.654 ms/op
+# Warmup Iteration   3: 9.511 ms/op
+Iteration   1: 8.406 ms/op
+Iteration   2: 12.584 ms/op
+Iteration   3: 8.116 ms/op
+Iteration   4: 8.767 ms/op
+Iteration   5: 8.836 ms/op
+
+# Run progress: 99.45% complete, ETA 00:00:00
+# Fork: 2 of 3
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/ubuntu/.gradle/caches/modules-2/files-2.1/org.openjdk.jmh/jmh-core/1.37/896f27e49105b35ea1964319c83d12082e7a79ef/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 240.990 ms/op
+# Warmup Iteration   2: 10.459 ms/op
+# Warmup Iteration   3: 13.342 ms/op
+Iteration   1: 9.391 ms/op
+Iteration   2: 12.775 ms/op
+Iteration   3: 8.223 ms/op
+Iteration   4: 7.730 ms/op
+Iteration   5: 7.098 ms/op
+
+# Run progress: 99.56% complete, ETA 00:00:00
+# Fork: 3 of 3
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/ubuntu/.gradle/caches/modules-2/files-2.1/org.openjdk.jmh/jmh-core/1.37/896f27e49105b35ea1964319c83d12082e7a79ef/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 251.358 ms/op
+# Warmup Iteration   2: 11.115 ms/op
+# Warmup Iteration   3: 9.859 ms/op
+Iteration   1: 8.998 ms/op
+Iteration   2: 13.394 ms/op
+Iteration   3: 10.291 ms/op
+Iteration   4: 8.666 ms/op
+Iteration   5: 8.311 ms/op
+
+
+Result "hope.magic.example.GuardrailBaselineJmhBench.ss02_r05_poly_cold_magic":
+  N = 15
+  mean =      9.439 ±(99.9%) 2.079 ms/op
+
+  Histogram, ms/op:
+    [ 7.000,  7.500) = 1 
+    [ 7.500,  8.000) = 1 
+    [ 8.000,  8.500) = 4 
+    [ 8.500,  9.000) = 4 
+    [ 9.000,  9.500) = 1 
+    [ 9.500, 10.000) = 0 
+    [10.000, 10.500) = 1 
+    [10.500, 11.000) = 0 
+    [11.000, 11.500) = 0 
+    [11.500, 12.000) = 0 
+    [12.000, 12.500) = 0 
+    [12.500, 13.000) = 2 
+    [13.000, 13.500) = 1 
+
+  Percentiles, ms/op:
+      p(0.0000) =      7.098 ms/op
+     p(50.0000) =      8.767 ms/op
+     p(90.0000) =     13.022 ms/op
+     p(95.0000) =     13.394 ms/op
+     p(99.0000) =     13.394 ms/op
+     p(99.9000) =     13.394 ms/op
+     p(99.9900) =     13.394 ms/op
+     p(99.9990) =     13.394 ms/op
+     p(99.9999) =     13.394 ms/op
+    p(100.0000) =     13.394 ms/op
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5, OpenJDK 64-Bit Server VM, 25.0.5+8-LTS
+# VM invoker: /home/ubuntu/.jdks/temurin-25.0.5/bin/java
+# VM options: -Xms1g -Xmx1g -XX:+AlwaysPreTouch --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.reflect=ALL-UNNAMED --add-exports=java.base/jdk.internal.vm.annotation=ALL-UNNAMED --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.lang.invoke=ALL-UNNAMED
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 300 ms each
+# Measurement: 5 iterations, 300 ms each
+# Timeout: 10 min per iteration
+# Threads: 1 thread
+# Benchmark mode: Single shot invocation time
+# Benchmark: hope.magic.example.GuardrailBaselineJmhBench.ss03_proto_churn_cold_magic
+
+# Run progress: 99.67% complete, ETA 00:00:00
+# Fork: 1 of 3
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/ubuntu/.gradle/caches/modules-2/files-2.1/org.openjdk.jmh/jmh-core/1.37/896f27e49105b35ea1964319c83d12082e7a79ef/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 411.423 ms/op
+# Warmup Iteration   2: 141.008 ms/op
+# Warmup Iteration   3: 138.541 ms/op
+Iteration   1: 132.496 ms/op
+Iteration   2: 123.717 ms/op
+Iteration   3: 128.707 ms/op
+Iteration   4: 115.220 ms/op
+Iteration   5: 112.362 ms/op
+
+# Run progress: 99.78% complete, ETA 00:00:00
+# Fork: 2 of 3
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/ubuntu/.gradle/caches/modules-2/files-2.1/org.openjdk.jmh/jmh-core/1.37/896f27e49105b35ea1964319c83d12082e7a79ef/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 401.056 ms/op
+# Warmup Iteration   2: 121.550 ms/op
+# Warmup Iteration   3: 132.968 ms/op
+Iteration   1: 130.254 ms/op
+Iteration   2: 125.679 ms/op
+Iteration   3: 121.535 ms/op
+Iteration   4: 126.932 ms/op
+Iteration   5: 120.571 ms/op
+
+# Run progress: 99.89% complete, ETA 00:00:00
+# Fork: 3 of 3
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/ubuntu/.gradle/caches/modules-2/files-2.1/org.openjdk.jmh/jmh-core/1.37/896f27e49105b35ea1964319c83d12082e7a79ef/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 410.560 ms/op
+# Warmup Iteration   2: 137.845 ms/op
+# Warmup Iteration   3: 137.073 ms/op
+Iteration   1: 125.729 ms/op
+Iteration   2: 121.508 ms/op
+Iteration   3: 126.243 ms/op
+Iteration   4: 124.715 ms/op
+Iteration   5: 121.514 ms/op
+
+
+Result "hope.magic.example.GuardrailBaselineJmhBench.ss03_proto_churn_cold_magic":
+  N = 15
+  mean =    123.812 ±(99.9%) 5.684 ms/op
+
+  Histogram, ms/op:
+    [110.000, 112.500) = 1 
+    [112.500, 115.000) = 0 
+    [115.000, 117.500) = 1 
+    [117.500, 120.000) = 0 
+    [120.000, 122.500) = 4 
+    [122.500, 125.000) = 2 
+    [125.000, 127.500) = 4 
+    [127.500, 130.000) = 1 
+    [130.000, 132.500) = 2 
+    [132.500, 135.000) = 0 
+    [135.000, 137.500) = 0 
+
+  Percentiles, ms/op:
+      p(0.0000) =    112.362 ms/op
+     p(50.0000) =    124.715 ms/op
+     p(90.0000) =    131.151 ms/op
+     p(95.0000) =    132.496 ms/op
+     p(99.0000) =    132.496 ms/op
+     p(99.9000) =    132.496 ms/op
+     p(99.9900) =    132.496 ms/op
+     p(99.9990) =    132.496 ms/op
+     p(99.9999) =    132.496 ms/op
+    p(100.0000) =    132.496 ms/op
+
+
+# Run complete. Total time: 00:00:30
+
+REMEMBER: The numbers below are just data. To gain reusable insights, you need to follow up on
+why the numbers are the way they are. Use profilers (see -prof, -lprof), design factorial
+experiments, perform baseline and negative tests that provide experimental control, make sure
+the benchmarking environment is safe on JVM/OS/HW level, ask for reviews from the domain experts.
+Do not assume the numbers tell you what you want them to tell.
+
+NOTE: Current JVM experimentally supports Compiler Blackholes, and they are in use. Please exercise
+extra caution when trusting the results, look into the generated code to check the benchmark still
+works, and factor in a small probability of new VM bugs. Additionally, while comparisons between
+different JVMs are already problematic, the performance difference caused by different Blackhole
+modes can be very significant. Please make sure you use the consistent Blackhole mode for comparisons.
+
+Benchmark                                                Mode  Cnt    Score    Error  Units
+GuardrailBaselineJmhBench.st01_proto_churn_steady_magic  avgt   15   23.882 ±  0.292  ms/op
+GuardrailBaselineJmhBench.ss01_r10_deltablue_cold_magic    ss   15  134.218 ± 13.093  ms/op
+GuardrailBaselineJmhBench.ss02_r05_poly_cold_magic         ss   15    9.439 ±  2.079  ms/op
+GuardrailBaselineJmhBench.ss03_proto_churn_cold_magic      ss   15  123.812 ±  5.684  ms/op

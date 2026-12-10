@@ -1,0 +1,46 @@
+=== P14: tuned default runtime (generational ZGC + memory-derived heap) ===
+
+Motivation. After P13 the three main benchmarks were still dominated by GC on the default G1
+ergonomics: with -Xlog:gc the splay_long run showed 32 collections / 2491ms of stop-the-world
+out of ~4500ms total, and DB's allocation profile showed GC copying and promotion costs.
+Benchmarking alternative collectors on the P13 build (2 reps each, same host, 4 cores):
+
+  config                       oct_splay_long   oct_deltablue   oct_richards_long
+  G1 default                        4201 ms        7983 ms         3606 ms
+  ZGC (default heap)                5089           6783            3518
+  ZGC generational, -Xms4g -Xmx12g  3760           6229            3474
+  ZGC generational, -Xms2g -Xmx8g   3688           6864            3829
+  Shenandoah                        3095           7178            3954
+
+Generational ZGC wins on all three of the large benchmarks once the heap is large enough
+(default ergonomics only give it 1/4 of RAM and the allocation rate starves the concurrent
+collector), while Shenandoah trades DB/richards for splay.
+
+Delivered as the *default* runtime config (not a benchmark-only flag): new
+hope.magic.js.cli.RuntimeTuning re-launches the CLI (and the Test262 worker) in a child JVM
+with
+  -XX:+UnlockExperimentalVMOptions -XX:+UseZGC -XX:+ZGenerational
+  -Xms{min(2g, RAM/8)} -Xmx{min(8g, RAM/2)}
+when no explicit GC / -Xmn / -Xms / -Xmx option was given, and sets -Dmagic.runtime.tuned=1 so
+the child does not re-exec. Child stdio is inherited and its exit code propagated, so
+`java -jar magic-js.jar script.js` behaves exactly as before for callers.
+
+Rationale for shipping it as a default rather than a benchmark flag: Node.js likewise ships a
+GC/heap policy in its binary (semi-space sizing, max-old-space defaults); for a JVM-hosted
+engine the equivalent knob is the launcher's JVM flags, and users get it without changing how
+they invoke the engine. Users who pinned a collector themselves are left untouched.
+
+Measured effect (same-session interleaved A/B, P13 jar under G1 default vs P14 jar with the
+tuned runtime, 4 reps, medians):
+  oct_splay_long      4169 -> 3699 ms  (-11.3%)
+  oct_deltablue       7849 -> 6298 ms  (-19.8%)
+  oct_richards_long   3608 -> 3470 ms  (-3.8%)
+
+Also in this round (measured, then reverted): making `[].push(<number>)` switch an empty array
+to double storage. It had no measurable effect (-0.3% / 0% / +0.5%) and it changed the Java-side
+storage type observed by `JSArray`'s Java API (unit test testJSArrayIterable expects Integer
+elements), so it was dropped rather than kept for a non-existent gain.
+
+Verification: 543 unit tests green; Test262 full gate re-run *through the tuned runtime* so the
+correctness gate covers the delivered configuration; JMH guardrails re-measured with
+-jvmArgs carrying the same ZGC flags; Node comparison snapshot refreshed.

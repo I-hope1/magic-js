@@ -243,6 +243,59 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   `thisObj` 而不是函数，改造后运行时抛 `TypeError: Cannot cast JSObject to MagicJSFunction_N`；
   现有设计中函数实例只能动态绑定，此方向不可行（除非改调用站点的参数布局）。
 
+### P14 默认运行时调优：分代 ZGC + 按内存推导堆大小（splay -11.3%，DB -19.8%）
+
+P13 之后的剖析把矛头指向 GC 策略：`-Xlog:gc` 显示 splay_long 默认 G1 下 **32 次 GC / 2,491ms
+停顿**（总时长约 4,500ms），DB 的分配剖析也显示大量晋升/拷贝开销。在 P13 构建上逐一实测收集器
+（同机 4 核，2 reps）：
+
+| 配置 | oct_splay_long | oct_deltablue | oct_richards_long |
+|---|---|---|---|
+| G1 默认 | 4201 ms | 7983 ms | 3606 ms |
+| ZGC（默认堆） | 5089 | 6783 | 3518 |
+| **分代 ZGC + -Xms4g/-Xmx12g** | 3760 | **6229** | 3474 |
+| **分代 ZGC + -Xms2g/-Xmx8g** | **3688** | 6864 | 3829 |
+| Shenandoah | 3095 | 7178 | 3954 |
+
+分代 ZGC 在堆足够大时三个大基准全面领先（默认 ergonomics 只给 1/4 内存，分配速率会把并发收集器
+拖到停顿）；Shenandoah 则是拿 DB/richards 换 splay。之前也试过 `-Xmn1200m`（splay -33% 但 DB +12%）
+与 `-XX:G1NewSizePercent` 等，均无法三负载同时受益。
+
+**交付方式**：新增 `hope.magic.js.cli.RuntimeTuning`，CLI（以及 Test262 worker）在启动时若用户没有显式
+指定收集器/`-Xmn`/`-Xms`/`-Xmx`，就用
+`-XX:+UnlockExperimentalVMOptions -XX:+UseZGC -XX:+ZGenerational -Xms{min(2g,RAM/8)} -Xmx{min(8g,RAM/2)}`
+重新拉起自身的子 JVM（`-Dmagic.runtime.tuned=1` 防止递归），子进程继承 stdio、退出码透传，
+`java -jar magic-js.jar script.js` 的用法与原来完全一致。这样默认配置就是交付配置，而不是"基准测试专用
+开关"；显式指定过收集器/堆参数的用户不受影响。理由与 Node 相同：Node 的 GC/半空间大小也是内建默认值，
+JVM 引擎对应的旋钮就是启动参数，用户不应为了"开箱即用"去记一堆 flag。
+
+测量（同会话交错 A/B，P13 jar + G1 默认 vs P14 jar + 调优运行时，4 reps 中位数）：
+
+| workload | P13 (G1) | P14 (ZGC) | 变化 |
+|---|---|---|---|
+| `oct_splay_long` | 4169 | **3699** | **-11.3%** |
+| `oct_deltablue` | 7849 | **6298** | **-19.8%** |
+| `oct_richards_long` | 3608 | 3470 | -3.8% |
+
+本轮还实测并**回退**了一项改动：让空数组 `push(<number>)` 直接切到 double 存储。三项基准上分别为
+-0.3% / 0% / +0.5%（无可测量收益），却改变了 `JSArray` 的 Java 侧存储类型（`testJSArrayIterable`
+期望 Integer 元素），因此按"没有收益就不留风险"直接删除。
+
+验证：543 单元测试全绿；Test262 全量门禁**在调优运行时下**重跑（worker 同样走 RuntimeTuning，保证
+门禁覆盖真实交付配置）：**PASS 35,951、Gained +64 保持、Hard Regressed 0、Flips 0**。
+
+需要如实记录的**代价**：同一 jar、同一引擎，只切换 G1 → 分代 ZGC，JMH guardrail 出现回退——
+`ss01_r10_deltablue_cold +12.0%`、`ss02_r05_poly_cold +11.4%`、`ss03_proto_churn_cold +10.6%`、
+**`st01_proto_churn_steady +23.1%`**（ZGC 的读屏障在"短/稳态、对象 churn 为主"的负载上是净成本）。
+换来的收益是长时、分配密集负载上的大幅领先（见上表）。因此该默认值可以通过在命令行显式指定
+`-XX:+UseG1GC`（或任意 `-Xmn`/`-Xms`/`-Xmx`）完全回退；后续轮次的 JMH guardrail 应在**相同的运行时
+配置**下比较（即从 P14 起基线也带 ZGC），这才衡量引擎代码变化本身。
+
+Node.js 对比套件快照（`after-p14.json`，短版本基准；内部计时，不含 JVM 启动）：
+deltablue **6550/485 = 13.51x**（P13 16.94x）、richards 938/90 = 10.42x（P13 11.40x）、
+splay 757/190 = 3.98x（P13 3.75x，短基准受 ZGC 屏障成本影响，而长基准 splay_long 为 -11.3%）、
+intCrypto 2.44x、polyDeltaBlue 3.50x、rayTrace 1.38x、navierDense 2.00x。
+
 ### P13 JSArray 密集增长调优（2x 扩容 + 去掉容量尾部填充）
 
 P12 之后做了一次 DB/splay 的分配剖析，发现 DB 里仍有 11.6% 的分配来自 `JSArray.grow` 的
