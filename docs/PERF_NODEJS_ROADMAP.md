@@ -243,6 +243,38 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   `thisObj` 而不是函数，改造后运行时抛 `TypeError: Cannot cast JSObject to MagicJSFunction_N`；
   现有设计中函数实例只能动态绑定，此方向不可行（除非改调用站点的参数布局）。
 
+### P22 命中 DeltaBlue 的 megamorphic 降级开关：扇出限流 6 → 16（deltablue −3~10%）
+
+**问题定位**：P21 的 IC census 显示 DeltaBlue 的 9 个热 invoke 站点（`output`/`execute`/`chooseMethod`/
+`markInputs`/`inputsKnown`/`recalculate`/`satisfy`/`addConstraint`）都停在 `state=mega`、`invoke` 形态只有
+3~4 个。读代码找到机制：`ChainedCallSite.recheckNestedFanout()` 在 poly-invoke 站点达到 `polyInvokeCount >= 2`
+时计算 projected fanout，一旦超过 `NESTED_FANOUT_LIMIT`（默认 **6**）就直接
+`downgradePolyInvokeToMega()`——setTarget 到 megamorphic 缓存查找并计入一次 relink。即：扇出略大的
+3~5 形态站点被提前踢下扁平直调表，这也解释 DB 里 `megaInvoke0/1` 的高包含度与那 9 次 relink。
+
+**先被否证的做法（原地追加式扁平表）**：实现了"首次重链装一个定长 5 槽分发句柄、后续只写槽位不 setTarget"
+（`ChainedCallSite.recordedOffsets/recordedTypes` 原地追写 + `JSPolyGuards.polySlots*` + JSLinker 四处接入），
+结果 splay **+18.2%**、deltablue **+4.4%**、richards +2.3%——通用分发句柄（volatile 槽位数 + `getSlot`
+掩码检查）远慢于原 tableSwitch 特化 getter，净亏，已整体回退；单独保留的"offsetEq 守卫只装一次"子改动
+也是噪声内（not-entrant 541→528）。结论：2→3→4→5 的逐级 `setTarget` 不是重编译风暴主因，
+**主因是扇出限流把站点踢进 megamorphic 后的缺失路径连锁重链**。
+
+**采纳的改动（一行 + 文档）**：`DEFAULT_C2_NESTED_FANOUT_LIMIT` 6 → **16**（Graal 分支仍为 0）。
+
+同二进制隔离 A/B（只差 `-Dmagic.js.nested.fanout.limit`，6 reps 交错中位数，4 核 aarch64）：
+
+| 基准 | limit=6 | limit=16 | 变化 |
+|---|---|---|---|
+| deltablue | 6314 ms | 6064 ms | **−3.9%** |
+| oct_splay_long | 3313 ms | 3310 ms | −0.1% |
+| richards | 3395 ms | 3384 ms | −0.3% |
+
+高负载环境下同一对比曾达 deltablue **−9.5%**（两组样本完全不重叠）；另测 24 为 db −2.6% / splay −1.2% /
+richards −7.2%（波动更大），16 在 DB（距 Node 最远项）上最优，故选 16。
+
+**门禁**：Test262 全量 PASS 35,951 / Gained +64 / **Hard Regressed 0** / Accidental Flips 0 /
+Timeout Flips 0（与 P18 基线一致，纯调度阈值改动无正确性影响）。产物：`benchmarks/results/2026-12-08/p22/`。
+
 ### P19 链条深度 / GC 运行时 / C2 编译构成：三个"看起来该赢"的实验都是负结果
 
 针对「C2 编译线程占 36%、`replace_block_proj_ctrl` 12%」做的定向实验，结论是**反向的**，如实记录：

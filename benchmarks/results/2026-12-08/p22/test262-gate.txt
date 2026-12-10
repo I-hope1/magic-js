@@ -1,0 +1,72 @@
+Collected 103180 expanded test cases [FULL] from test262@b0f0d0972a66
+[magic] chunk 5/207 done (2500/103180 cases, 44.3s, resumed=0, peakMetaspace=65.4 MB)
+[magic] chunk 10/207 done (5000/103180 cases, 94.7s, resumed=0, peakMetaspace=65.4 MB)
+[magic] chunk 15/207 done (7500/103180 cases, 165.0s, resumed=0, peakMetaspace=65.4 MB)
+[magic] chunk 20/207 done (10000/103180 cases, 200.9s, resumed=0, peakMetaspace=68.4 MB)
+[magic] chunk 25/207 done (12500/103180 cases, 241.0s, resumed=0, peakMetaspace=68.4 MB)
+[magic] chunk 30/207 done (15000/103180 cases, 274.1s, resumed=0, peakMetaspace=68.4 MB)
+[magic] chunk 35/207 done (17500/103180 cases, 312.5s, resumed=0, peakMetaspace=70.8 MB)
+[magic] chunk 40/207 done (20000/103180 cases, 352.0s, resumed=0, peakMetaspace=83.1 MB)
+[magic] chunk 45/207 done (22500/103180 cases, 394.1s, resumed=0, peakMetaspace=85.3 MB)
+[magic] chunk 50/207 done (25000/103180 cases, 503.6s, resumed=0, peakMetaspace=85.3 MB)
+[magic] chunk 55/207 done (27500/103180 cases, 618.1s, resumed=0, peakMetaspace=85.3 MB)
+[magic] chunk 60/207 done (30000/103180 cases, 756.8s, resumed=0, peakMetaspace=85.3 MB)
+[magic] chunk 65/207 done (32500/103180 cases, 792.8s, resumed=0, peakMetaspace=85.3 MB)
+[magic] chunk 70/207 done (35000/103180 cases, 824.6s, resumed=0, peakMetaspace=85.3 MB)
+[magic] chunk 75/207 done (37500/103180 cases, 850.9s, resumed=0, peakMetaspace=85.3 MB)
+[magic] chunk 80/207 done (40000/103180 cases, 878.8s, resumed=0, peakMetaspace=85.3 MB)
+[magic] chunk 85/207 done (42500/103180 cases, 903.3s, resumed=0, peakMetaspace=85.3 MB)
+[magic] chunk 90/207 done (45000/103180 cases, 945.7s, resumed=0, peakMetaspace=89.1 MB)
+[magic] chunk 95/207 done (47500/103180 cases, 993.2s, resumed=0, peakMetaspace=90.6 MB)
+[magic] chunk 100/207 done (50000/103180 cases, 1308.4s, resumed=0, peakMetaspace=90.6 MB)
+[magic] chunk 105/207 done (52500/103180 cases, 1339.6s, resumed=0, peakMetaspace=90.6 MB)
+[magic] chunk 110/207 done (55000/103180 cases, 1361.4s, resumed=0, peakMetaspace=90.6 MB)
+[magic] chunk 115/207 done (57500/103180 cases, 1390.1s, resumed=0, peakMetaspace=90.6 MB)
+[magic] chunk 120/207 done (60000/103180 cases, 1441.1s, resumed=0, peakMetaspace=90.6 MB)
+[magic] chunk 125/207 done (62500/103180 cases, 1455.7s, resumed=0, peakMetaspace=90.6 MB)
+[magic] chunk 130/207 done (65000/103180 cases, 1494.3s, resumed=0, peakMetaspace=90.6 MB)
+[magic] chunk 135/207 done (67500/103180 cases, 1504.7s, resumed=0, peakMetaspace=90.6 MB)
+[magic] chunk 140/207 done (70000/103180 cases, 1518.7s, resumed=0, peakMetaspace=90.6 MB)
+[magic] chunk 145/207 done (72500/103180 cases, 1540.6s, resumed=0, peakMetaspace=90.6 MB)
+[magic] chunk 150/207 done (75000/103180 cases, 1578.0s, resumed=0, peakMetaspace=90.6 MB)
+[magic] chunk 155/207 done (77500/103180 cases, 1610.9s, resumed=0, peakMetaspace=90.6 MB)
+[magic] chunk 160/207 done (80000/103180 cases, 1669.0s, resumed=0, peakMetaspace=90.6 MB)
+[magic] chunk 165/207 done (82500/103180 cases, 1717.1s, resumed=0, peakMetaspace=90.6 MB)
+[magic] chunk 170/207 done (85000/103180 cases, 1731.4s, resumed=0, peakMetaspace=90.6 MB)
+[magic] chunk 175/207 done (87500/103180 cases, 1774.1s, resumed=0, peakMetaspace=90.6 MB)
+[magic] chunk 180/207 done (90000/103180 cases, 1782.2s, resumed=0, peakMetaspace=90.6 MB)
+[magic] chunk 185/207 done (92500/103180 cases, 1808.3s, resumed=0, peakMetaspace=90.6 MB)
+[magic] chunk 190/207 done (95000/103180 cases, 1820.0s, resumed=0, peakMetaspace=90.6 MB)
+[magic] chunk 195/207 done (97500/103180 cases, 1905.6s, resumed=0, peakMetaspace=90.6 MB)
+[magic] chunk 200/207 done (100000/103180 cases, 1945.4s, resumed=0, peakMetaspace=90.6 MB)
+[magic] chunk 205/207 done (102500/103180 cases, 2023.0s, resumed=0, peakMetaspace=90.6 MB)
+[magic] chunk 207/207 done (103180/103180 cases, 2053.8s, resumed=0, peakMetaspace=90.6 MB)
+
+================ TEST262 SUMMARY ================
+Mode        : FULL
+test262 SHA : b0f0d0972a66d8d35665c16edba725889faef15b
+magic-js SHA: 72c4504bc40fa4c17434faff8ccbfb10614cc7eb
+Total cases : 103180 (strict + non-strict expanded)
+MagicJS     : PASS=35951 (34.84% overall | 44.11% target-scope [33806/76634])
+              INTENTIONALLY_UNSUPPORTED_FAILED=24367/26546 | NOT_YET_IMPLEMENTED=15974 | REAL_DEFECT=26627 | TIMEOUT_OR_CRASH=261
+              negative tests: all(pass=6218, fail=2581) | in-scope-excl-NYI(pass=4260, fail=1955) | peakMetaspace=90.6 MB
+
+--- By Top-Level Directory ---
+  annexB     | n= 1377 | Magic:   470 ( 34.1% all,  35.6% target, unsup=  58, nyi=   4, def= 845, to= 0)
+  built-ins  | n=47485 | Magic: 19885 ( 41.9% all,  60.2% target, unsup=14443, nyi=6101, def=6904, to=152)
+  intl402    | n= 6818 | Magic:    82 (  1.2% all, 100.0% target, unsup=6736, nyi=   0, def=   0, to= 0)
+  language   | n=44709 | Magic: 14734 ( 33.0% all,  33.8% target, unsup=1128, nyi=9869, def=18878, to=100)
+  staging    | n= 2791 | Magic:   780 ( 27.9% all,  98.9% target, unsup=2002, nyi=   0, def=   0, to= 9)
+
+--- By ES Version (feature-mapped) ---
+  AnnexB       | n= 1377 | Magic:   470 ( 34.1% all,  35.6% target, unsup=  58, nyi=   4, def= 845)
+  ES2016+      | n=12089 | Magic:  7759 ( 64.2% all,  64.2% target, unsup=   0, nyi=1119, def=3085)
+  ES2016-2020  | n=13113 | Magic:  2778 ( 21.2% all,  21.2% target, unsup=   0, nyi=8505, def=1818)
+  ES2021+      | n=31418 | Magic:  4304 ( 13.7% all,  27.1% target, unsup=15561, nyi=3734, def=7783)
+  ES5          | n=15221 | Magic: 12058 ( 79.2% all,  79.2% target, unsup=   0, nyi=   0, def=3153)
+  ES6          | n=20353 | Magic:  7720 ( 37.9% all,  37.9% target, unsup=  10, nyi=2612, def=9943)
+  Intl402      | n= 6818 | Magic:    82 (  1.2% all, 100.0% target, unsup=6736, nyi=   0, def=   0)
+  Staging      | n= 2791 | Magic:   780 ( 27.9% all,  98.9% target, unsup=2002, nyi=   0, def=   0)
+
+=== REGRESSION GATE vs benchmarks/results/2026-12-04/test262-full/magic_passed.txt ===
+  Baseline passed: 35887 | Current passed: 35951 | Gained: +64 | Hard Regressed: -0 | Accidental Flips (review): 0 | Timeout Flips (PASS->TIMEOUT): 0

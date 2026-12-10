@@ -1,0 +1,37 @@
+=== P22: 找到 DeltaBlue 的 megamorphic 降级开关（扇出限流），默认 6 -> 16 ===
+
+背景：P21 的 IC census 显示 DeltaBlue 的 9 个热 invoke 站点（output/execute/chooseMethod/markInputs/
+inputsKnown/recalculate/satisfy/addConstraint）都停在 state=mega、invoke 形态只有 3~4 个，本不该进 megamorphic。
+继续读代码定位到原因：
+
+  ChainedCallSite.recheckNestedFanout()
+    当某个 poly-invoke 站点达到 polyInvokeCount >= 2 时，计算 "projected site fanout"；
+    一旦 fanout > NESTED_FANOUT_LIMIT（默认 6）就 downgradePolyInvokeToMega() —— 直接 setTarget 到
+    megamorphic 缓存查找，并计入一次 relink。
+
+也就是说：3~5 形态的 invoke 站点只要扇出略大就被提前踢下扁平直调表，退化为 megaInvoke 缓存查找；
+这正是 DB 应用线程里 megaInvoke0(34%)/megaInvoke1(20%) 包含度高、以及那 43 次 relink 里 9 次发生在
+这些 invoke 站点上的机制。
+
+--- 实验 1（先做、被否证）：原地追加式扁平多态分发 ---
+按"首次重链即装一个定长 5 槽分发句柄、后续只写槽位不 setTarget"的方案实现了：
+  ChainedCallSite: recordedOffsets/recordedTypes 原地追写 + installFlatPolyInPlace/installOffsetEqGuardOnce
+  JSPolyGuards:    polySlotsGetObject/GetDouble/SetObject/SetDouble + 4 个 builder
+  JSLinker:        getProp/getPropDouble/setProp/setPropDouble 四处改走 in-place
+结果（4 reps）: splay +18.2%、deltablue +4.4%、richards +2.3% —— 通用分发句柄（每次读 volatile 槽位数 +
+getSlot 掩码检查）远慢于原来的 tableSwitch 特化 getter，净亏，已整体回退。
+只保留其中"offsetEq 守卫装一次"的子改动单独测：splay +0.3% / DB -0.4% / richards +1.1%（噪声内），
+not-entrant 计数 541->528（噪声内）——说明 2->3->4->5 的逐级 setTarget 并不是重编译风暴的主因，
+主因是扇出限流把站点踢进 megamorphic 之后 mega cache 缺失路径的连锁重链。两条子改动都回退了。
+
+--- 实验 2（本轮采纳）：把 NESTED_FANOUT_LIMIT 默认值 6 提到 16 ---
+阈值只影响 poly-invoke 站点的"保留扁平直调表 vs 提前降级 mega"，改动一行（含文档注释）。
+
+同二进制隔离 A/B（只差 -Dmagic.js.nested.fanout.limit，6 reps 交错中位数，4 核 aarch64）：
+  db      f6=6314 ms  f16=6064 ms   -3.9%
+  splay   f6=3313 ms  f16=3310 ms   -0.1%
+  richards f6=3395 ms f16=3384 ms   -0.3%
+高负载环境下同一组对比曾测到 db -9.5%（6 组样本与 16 组样本完全不重叠），故方向稳定为正、无回退。
+另测 24：db -2.6% / splay -1.2% / richards -7.2%，波动更大；16 在 DB（我们距 Node 最远项）上最优，故选 16。
+
+结论：C2 下默认扇出限流 6 -> 16，deltablue 稳定 -3~10%，splay/richards 不退化。

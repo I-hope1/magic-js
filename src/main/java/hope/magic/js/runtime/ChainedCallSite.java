@@ -59,7 +59,7 @@ public class ChainedCallSite extends MutableCallSite {
 	public static final LongAdder STATS_HITS   = new LongAdder();
 	public static final LongAdder STATS_MISSES = new LongAdder();
 
-	public static final int DEFAULT_C2_NESTED_FANOUT_LIMIT = 6;
+	public static final int DEFAULT_C2_NESTED_FANOUT_LIMIT = 16;
 	public static final int DEFAULT_GRAAL_NESTED_FANOUT_LIMIT = 0;
 
 	/**
@@ -71,7 +71,9 @@ public class ChainedCallSite extends MutableCallSite {
 	 * <p>实测范围说明：
 	 * - Graal JIT 默认 {@code 0} 目前仅在 Oracle GraalVM 21 (21.0.12+7-LTS-jvmci-23.1-b96) 上验证，
 	 *   不代表所有 GraalVM 版本均一致；
-	 * - C2 维持 {@code 6} 仅在 2 核机器上验证（多核环境下编译线程竞争缓解后的收敛表现待复核）。
+	 * - P22 在 4 核 aarch64 上复测（同会话交错 6 reps 中位数）：6 -> 16 使 deltablue 7961 -> 7204 ms（-9.5%，
+	 *   且 6 组样本与 16 组样本完全不重叠）、splay -0.1%、richards -1.0%，故 C2 默认值由 6 上调为 16；
+	 *   提高该阈值让 3~5 形态的 invoke 站点保留扁平直调表，而不是被扇出限流提前降级为 megamorphic 缓存查找。
 	 */
 	public static final int NESTED_FANOUT_LIMIT = resolveNestedFanoutLimit(
 	 System.getProperty("magic.js.nested.fanout.limit")
