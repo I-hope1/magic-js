@@ -1,0 +1,12 @@
+=== P17 A/B：P16 jar vs P17 jar（同会话交错，默认交付运行时；7 reps splay/deltablue，5 reps richards）===
+  oct_splay_long    3706 -> 3400 ms  (-8.3%)  base=[3588,3516,3729,3740,3706,3709,3652] new=[3310,3262,3447,3414,3393,3400,3486]
+  oct_deltablue     6343 -> 6278 ms  (-1.0%)  base=[6317,6663,6283,6343,6387,6311,6364] new=[6549,6102,6243,6053,6281,6278,6588]
+  oct_richards_long 3432 -> 3378 ms  (-1.6%)
+
+=== 分配量（AllocProbe）===
+  oct_splay_long    5036 MB -> 4703 MB (-6.6%)
+  oct_deltablue     1698 MB -> 1598~1670 MB
+  oct_richards      46 MB   -> 44 MB (-4.3%)
+
+=== ObjSizeProbe ===
+  JSObject: 112 B -> 104 B

@@ -119,6 +119,11 @@ public class JSObject {
 		boolean                               isArrayPrototype;
 		boolean                               isObjectPrototype;
 		List<WeakReference<ChainedCallSite>>  protoSites;
+		// 原型相关冷字段：99% 的 {a:1} 普通对象永远不会变成 prototype，
+		// 因此这 3 个字段从 JSObject 主体现移到惰性 Extra（每个普通对象省 12B）。
+		volatile SwitchPoint                  protoSwitchPoint;
+		volatile JSShape                      instanceInitShape;
+		volatile int                          protoEpoch;
 	}
 
 	private Extra extraOrNull() {
@@ -188,7 +193,6 @@ public class JSObject {
 
 
 	private          JSObject    prototype/*  = null */;
-	private volatile SwitchPoint protoSwitchPoint;
 
 	/**
 	 * 当该对象被用作 prototype（即执行 {@code new Foo()}）时，懒惰创建并缓存一个
@@ -198,17 +202,18 @@ public class JSObject {
 	 * IC guard 只需 {@code shape == expectedShape} 一条比较即可区分，
 	 * 无需再走 {@code getPrototype() == expectedProto} 的多余虚方法调用。
 	 */
-	private volatile JSShape instanceInitShape;
 
 	/** 为 new Foo() 实例获取（或懒创建）与该 prototype 绑定的初始 JSShape。 */
 	public JSShape getOrCreateInstanceInitShape() {
-		JSShape s = instanceInitShape;
+		Extra   e = extra;
+		JSShape s = (e == null) ? null : e.instanceInitShape;
 		if (s == null) {
 			synchronized (this) {
-				s = instanceInitShape;
+				Extra w = extraForWrite();
+				s = w.instanceInitShape;
 				if (s == null) {
 					// 新建一个空 Shape（propertyCount=0），但 id 全局唯一，区别于 ROOT
-					instanceInitShape = s = JSShape.createInitShapeForProto();
+					w.instanceInitShape = s = JSShape.createInitShapeForProto();
 				}
 			}
 		}
@@ -217,16 +222,19 @@ public class JSObject {
 
 	/** 若已存在则返回，否则返回 null（快路径：不触发 shape 分配）。 */
 	public JSShape getInstanceInitShapeIfPresent() {
-		return instanceInitShape;
+		Extra e = extra;
+		return e == null ? null : e.instanceInitShape;
 	}
 
 	public SwitchPoint getOrCreateProtoSwitchPoint() {
-		SwitchPoint sp = this.protoSwitchPoint;
+		Extra       e  = extra;
+		SwitchPoint sp = (e == null) ? null : e.protoSwitchPoint;
 		if (sp == null) {
 			synchronized (this) {
-				sp = this.protoSwitchPoint;
+				Extra w = extraForWrite();
+				sp = w.protoSwitchPoint;
 				if (sp == null) {
-					this.protoSwitchPoint = sp = new SwitchPoint();
+					w.protoSwitchPoint = sp = new SwitchPoint();
 				}
 			}
 		}
@@ -234,14 +242,15 @@ public class JSObject {
 	}
 
 	public SwitchPoint getProtoSwitchPoint() {
-		return this.protoSwitchPoint;
+		Extra e = extra;
+		return e == null ? null : e.protoSwitchPoint;
 	}
 
-	private volatile int protoEpoch = 0;
 
 
 	public int getProtoEpoch() {
-		return protoEpoch;
+		Extra e = extra;
+		return e == null ? 0 : e.protoEpoch;
 	}
 
 	public synchronized int getProtoSiteCount() {
@@ -251,10 +260,10 @@ public class JSObject {
 
 	public synchronized void registerProtoSite(ChainedCallSite site) {
 		if (site == null) return;
-		if (this.protoSwitchPoint == null) {
-			this.protoSwitchPoint = new SwitchPoint();
+		Extra e = extraForWrite();
+		if (e.protoSwitchPoint == null) {
+			e.protoSwitchPoint = new SwitchPoint();
 		}
-		Extra            e     = extraForWrite();
 		List<WeakReference<ChainedCallSite>> ps = e.protoSites;
 		if (ps == null) {
 			e.protoSites = ps = new ArrayList<>(4);
@@ -272,14 +281,17 @@ public class JSObject {
 		SwitchPoint sp;
 		List<WeakReference<ChainedCallSite>> sites;
 		synchronized (this) {
-			this.protoEpoch++;
-			sp = this.protoSwitchPoint;
-			if (sp != null) {
-				this.protoSwitchPoint = null; // 置空，后续访问按需惰性重新创建
-			}
 			Extra e = extra;
-			sites = e == null ? null : e.protoSites;
-			if (e != null && e.protoSites != null) {
+			if (e == null) {
+				e = extraForWrite();
+			}
+			e.protoEpoch++;
+			sp = e.protoSwitchPoint;
+			if (sp != null) {
+				e.protoSwitchPoint = null; // 置空，后续访问按需惰性重新创建
+			}
+			sites = e.protoSites;
+			if (e.protoSites != null) {
 				e.protoSites = null;
 			}
 		}
@@ -338,7 +350,8 @@ public class JSObject {
 	}
 
 	private boolean isPrototypeTarget() {
-		return isArrayPrototype() || this.protoSwitchPoint != null || (this.shape != null && this.shape.isBuiltin() && this.prototype == null);
+		Extra e = extra;
+		return isArrayPrototype() || (e != null && e.protoSwitchPoint != null) || (this.shape != null && this.shape.isBuiltin() && this.prototype == null);
 	}
 
 	public static void markProtoNumericKeyIfNeeded(String key) {
@@ -357,7 +370,7 @@ public class JSObject {
 
 	public void onStructuralOrPropertyChange() {
 		Extra _e = extra;
-		if (this.protoSwitchPoint != null || (_e != null && _e.protoSites != null)) {
+		if (_e != null && (_e.protoSwitchPoint != null || _e.protoSites != null)) {
 			invalidatePrototype();
 		}
 		if (isArrayPrototype()) {
@@ -551,7 +564,9 @@ public class JSObject {
 	 */
 	public double getDoubleSlot(int offset) {
 		if ((offset & -IN_OBJECT_PRIM_COUNT) == 0) {
-			return UNSAFE.getDouble(this, primSlotOffset(offset));
+			// prim 银行字段声明为 long（保存 64-bit double 位模式）：必须用 getLong + longBitsToDouble。
+			// 用 getDouble 读 long 字段属于 Unsafe 类型不匹配访问，C2 会因此放弃该对象的标量替换（EA 失效）。
+			return Double.longBitsToDouble(UNSAFE.getLong(this, primSlotOffset(offset)));
 		}
 		return getOverflowDouble(offset - IN_OBJECT_PRIM_COUNT);
 	}
@@ -576,7 +591,7 @@ public class JSObject {
 	public void setDoubleSlot(int offset, double value) {
 		if ((offset & -IN_OBJECT_PRIM_COUNT) == 0) {
 			setDoubleMask64Bit(offset);
-			UNSAFE.putDouble(this, primSlotOffset(offset), value);
+			UNSAFE.putLong(this, primSlotOffset(offset), Double.doubleToRawLongBits(value));
 			UNSAFE.putReference(this, objSlotOffset(offset), null);
 		} else {
 			setDoubleSlotSlow(offset, value);

@@ -23,13 +23,31 @@ public final class JSLayout {
 	public final int[]  keys;
 	public final byte[] types;
 
-	// 追加迁移（键+类型）驻留缓存
-	private volatile int                    appendKey = -1;
-	private volatile JSLayout               appendTrans;
-	private volatile IntObjectMap<JSLayout> appendMulti;
-	// seal()/freeze() 的类型改写缓存（keys 共享，仅 types 克隆）
-	private volatile JSLayout sealed;
-	private volatile JSLayout frozen;
+	// 追加迁移的单分支快路径（唯一热字段：分叉/封印才需要下面的惰性 Extra）
+	private volatile int      appendKey = -1;
+	private volatile JSLayout appendTrans;
+
+	/**
+	 * 冷缓存：多分支迁移表、seal()/freeze() 结果。绝大多数 >8 属性的 shape 只有单条迁移分支，
+	 * 把这三个引用收进惰性分配的小对象，可把 JSLayout 从 ~48B 压到 ~32B
+	 * （与 JSObject.Extra 同一套成功手段）。
+	 */
+	private static final class LayoutExtra {
+		IntObjectMap<JSLayout> appendMulti;
+		JSLayout               sealed;
+		JSLayout               frozen;
+	}
+
+	private volatile LayoutExtra extra;
+
+	private LayoutExtra extraForWrite() {
+		LayoutExtra e = extra;
+		if (e == null) {
+			e = new LayoutExtra();
+			extra = e;
+		}
+		return e;
+	}
 
 	JSLayout(int[] keys, byte[] types) {
 		this.keys = keys;
@@ -75,7 +93,8 @@ public final class JSLayout {
 	}
 
 	private JSLayout appendSlow(int encoded, int propId, byte type) {
-		IntObjectMap<JSLayout> multi = this.appendMulti;
+		LayoutExtra ex = this.extra;
+		IntObjectMap<JSLayout> multi = ex == null ? null : ex.appendMulti;
 		if (multi != null) {
 			JSLayout cached = multi.get(encoded);
 			if (cached != null) return cached;
@@ -85,8 +104,9 @@ public final class JSLayout {
 
 	private synchronized JSLayout appendSync(int encoded, int propId, byte type) {
 		if (this.appendKey == encoded && this.appendTrans != null) return this.appendTrans;
-		if (this.appendMulti != null) {
-			JSLayout cached = this.appendMulti.get(encoded);
+		LayoutExtra ex = this.extra;
+		if (ex != null && ex.appendMulti != null) {
+			JSLayout cached = ex.appendMulti.get(encoded);
 			if (cached != null) return cached;
 		}
 		int    n  = keys.length;
@@ -97,29 +117,34 @@ public final class JSLayout {
 		nk[n] = propId;
 		nt[n] = type;
 		JSLayout next = new JSLayout(nk, nt);
-		if (this.appendTrans == null && this.appendMulti == null) {
+		if (this.appendTrans == null && (ex == null || ex.appendMulti == null)) {
 			this.appendTrans = next;
 			this.appendKey = encoded;
 			return next;
 		}
+		if (ex == null) {
+			ex = extraForWrite();
+		}
 		IntObjectMap<JSLayout> map;
-		if (this.appendMulti == null) {
+		if (ex.appendMulti == null) {
 			map = new IntObjectMap<>();
 			map.put(this.appendKey, this.appendTrans);
 		} else {
-			map = this.appendMulti.copy();
+			map = ex.appendMulti.copy();
 		}
 		map.put(encoded, next);
-		this.appendMulti = map;
+		ex.appendMulti = map;
 		return next;
 	}
 
 	/** 重写溢出槽位类型（seal/freeze 用）：keys 共享，仅克隆 types，并按 seal/freeze 各自缓存。 */
 	public JSLayout withFlags(boolean alsoNotWritable) {
-		JSLayout cached = alsoNotWritable ? this.frozen : this.sealed;
+		LayoutExtra e0     = this.extra;
+		JSLayout    cached = (e0 == null) ? null : (alsoNotWritable ? e0.frozen : e0.sealed);
 		if (cached != null) return cached;
 		synchronized (this) {
-			cached = alsoNotWritable ? this.frozen : this.sealed;
+			LayoutExtra ex = this.extra;
+			cached = (ex == null) ? null : (alsoNotWritable ? ex.frozen : ex.sealed);
 			if (cached == null) {
 				byte[] nt = new byte[types.length];
 				for (int i = 0; i < nt.length; i++) {
@@ -131,10 +156,11 @@ public final class JSLayout {
 					nt[i] = v;
 				}
 				cached = new JSLayout(keys, nt);
+				LayoutExtra w = (ex == null) ? extraForWrite() : ex;
 				if (alsoNotWritable) {
-					this.frozen = cached;
+					w.frozen = cached;
 				} else {
-					this.sealed = cached;
+					w.sealed = cached;
 				}
 			}
 			return cached;

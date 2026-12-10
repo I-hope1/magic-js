@@ -1,0 +1,44 @@
+=== P17: 对象体积与 Unsafe 访问类型的修复（P16 -> P17）===
+
+背景：跨设备的两条实测结论指向同一个问题——「每个对象少几十字节」和「Unsafe 访问类型必须与字段声明一致」，
+两者的收益都能在 splay/richards 这类大量造对象的负载上直接看到。
+
+1) JSObject 冷字段继续下沉到惰性 Extra（-8B/对象）
+   protoSwitchPoint / instanceInitShape / protoEpoch 原先直接放在每个 JSObject 实例上，但 99% 的普通对象
+   （{a:1}）永远不会成为 prototype。三者移入已有的惰性 Extra（与 P10 的冷字段同款手段）。
+   实测（ObjSizeProbe，ThreadMXBean 分配字节差 / 2M 次 new）：
+      压缩指针（G1/默认）        JSObject = 112 B -> 104 B（-8 B，-7.1%）
+      交付运行时（分代 ZGC 强制 -XX:-UseCompressedOops，每引用 8B）
+                                  JSObject = 168 B -> 152 B（-16 B，-9.5%）
+      注：另一台设备 jcmd GC.class_histogram 实测 722 个 JSObject 精确 168 B/对象，与这里的 168 B 一致。
+   分配量（AllocProbe，同一配置）：
+      oct_splay_long   5036 MB -> 4703 MB（-6.6%）
+      oct_deltablue    1698 MB -> 1598~1670 MB（-1.5%~-6%）
+      oct_richards     46 MB   -> 44 MB（-4.3%）
+
+2) JSLayout 冷缓存下沉到惰性 LayoutExtra（~48B -> ~32B）
+   appendMulti / sealed / frozen 收进懒分配的 LayoutExtra，只保留 appendKey/appendTrans 单分支热字段
+   （>8 属性的 shape 才存在 Layout，数量本就少，属顺手优化）。
+
+3) 【关键修复】prim 银行为 long 字段却用 Unsafe.getDouble/putDouble —— C2 标量替换被直接打废
+   JSObject.prim0..prim3 声明为 long（保存 64-bit double 位模式），但 getDoubleSlot/setDoubleSlot 用
+   UNSAFE.getDouble/UNSAFE.putDouble 访问。这属于 Unsafe 类型不匹配访问：即使偏移是编译期常量，C2 也会把
+   LoadD/StoreD 视为 Mismatched Access 而放弃该对象的标量替换（EA 失效），对象被迫上堆。
+   修复：改为 getLong/putLong + Double.longBitsToDouble / Double.doubleToRawLongBits
+   （与 FastAccessor.getSlotNDouble、copyDoubleInObjectSlot、clearPrimSlot、overflowPrim 完全对齐）。
+   实测（PrimEaJmhBench，JMH -prof gc，-Xms256m -Xmx256m -XX:+UseG1GC）：
+      benchmark                        P16(localObjPrimEa)      P17(fix)            Δ
+      localObjectPrimEa（不逃逸）       15.292 ns/op, 112 B/op   2.187 ns/op, ≈0 B/op  7.0x / 分配归零
+      escapedObjectPrim（已逃逸对照）    2.071 ns/op             1.899 ns/op         -8.3%
+   => 不逃逸的局部对象重新被 C2 完全标量替换；已逃逸对象也因为不再走 mismatch 处理略有加速。
+
+=== 真实基准（同会话交错 A/B，中位数，默认交付运行时=分代 ZGC）===
+  workload          P16 ms   P17 ms    delta    reps
+  oct_splay_long     3706     3400    -8.3%     7
+  oct_deltablue      6343     6278    -1.0%     7
+  oct_richards_long  3432     3378    -1.6%     5
+
+=== 另外记录的 Unsafe/EA 边界（来自跨设备实验）===
+  - 常量偏移的 Unsafe 访问（FastAccessor / insertArguments 绑死 offset）会折叠成常数偏移，EA 不受影响，保留；
+  - 动态 offset 的 Unsafe 访问（如 JSObject.get(propId) 这类路径）会让 C2 放弃标量替换，若未来要让短生命周期
+    局部对象被消除，0..7 槽位走纯字段 switch 比动态 Unsafe 更 EA 友好（本轮未改，留待有 EA 收益证据的负载再动）。

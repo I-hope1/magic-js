@@ -243,6 +243,51 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   `thisObj` 而不是函数，改造后运行时抛 `TypeError: Cannot cast JSObject to MagicJSFunction_N`；
   现有设计中函数实例只能动态绑定，此方向不可行（除非改调用站点的参数布局）。
 
+### P17 对象瘦身 + prim 槽位 Unsafe 类型修复（splay -8.3%，不逃逸对象分配归零，EA 恢复）
+
+跨设备实测的两条结论都直接命中了引擎的真实缺陷：
+
+**(1) 每个普通 JSObject 再省 8B**
+`protoSwitchPoint` / `instanceInitShape` / `protoEpoch` 原先直接挂在每个 JSObject 实例上，但 99% 的
+`{a:1}` 普通对象永远不会成为 prototype。三者移入已有的惰性 `Extra`（P10 同款手段）。
+`ObjSizeProbe`（ThreadMXBean 分配字节差 / 200 万次 `new`）：压缩指针下 **JSObject 112 B → 104 B（-8 B，-7.1%）**；
+交付运行时（分代 ZGC 强制 `-XX:-UseCompressedOops`，引用 8B）下 **168 B → 152 B（-16 B，-9.5%）**
+——与另一台设备 `jcmd GC.class_histogram` 实测的 168 B/对象吻合；
+`AllocProbe`：splay 5036→4703 MB（-6.6%）、DB 1698→1598~1670 MB、richards 46→44 MB（-4.3%）。
+同理把 `JSLayout` 的 `appendMulti/sealed/frozen` 收进惰性 `LayoutExtra`（~48B→~32B，>8 属性 shape 才存在）。
+
+**(2)【关键修复】prim 银行是 `long` 字段，却用 `Unsafe.getDouble/putDouble` 访问**
+`JSObject.prim0..prim3` 声明为 `long`（保存 64-bit double 位模式），而 `getDoubleSlot`/`setDoubleSlot` 用
+`UNSAFE.getDouble`/`UNSAFE.putDouble`。这属于 **Unsafe 类型不匹配访问**：即便偏移是编译期常量，C2 也会把
+`LoadD/StoreD` 判为 Mismatched Access 并**放弃该对象的标量替换**（EA 失效），对象被迫上堆。
+修复为 `getLong/putLong` + `Double.longBitsToDouble`/`doubleToRawLongBits`（与 `FastAccessor.getSlotNDouble`、
+`copyDoubleInObjectSlot`、`clearPrimSlot`、`overflowPrim` 完全一致）。
+
+`PrimEaJmhBench`（JMH `-prof gc`，`-Xms256m -Xmx256m -XX:+UseG1GC`）验证：
+
+| benchmark | P16（mismatch） | P17（修复） | 结果 |
+|---|---|---|---|
+| `localObjectPrimEa`（局部不逃逸） | 15.292 ns/op，**112 B/op** | 2.187 ns/op，**≈0 B/op** | **7.0x**，分配归零（标量替换恢复） |
+| `escapedObjectPrim`（已逃逸对照） | 2.071 ns/op | 1.899 ns/op | -8.3% |
+
+真实基准（同会话交错 A/B，默认交付运行时）：`oct_splay_long` 3706→3400 ms（**-8.3%**，7 reps）、
+`oct_deltablue` 6343→6278 ms（-1.0%，7 reps）、`oct_richards_long` 3432→3378 ms（-1.6%）。
+
+**由此确立的 Unsafe/EA 边界规则**（后续修改必须遵守）：
+- Unsafe 访问方式必须与字段声明类型严格一致（`long` 位模式 vs `double` 是两回事）；
+- 常量偏移（`FastAccessor` / `MethodHandles.insertArguments` 绑死 offset）会折叠成常数偏移，EA 不受影响，保留；
+- 动态 offset 的 Unsafe 访问（`JSObject.get(propId)` 这类路径）会使 C2 放弃标量替换，若未来要让短生命周期局部
+  对象被消除，0..7 槽位可改走纯字段 `switch`（本轮未改，等有 EA 收益证据的负载再动）。
+
+产物：`benchmarks/results/2026-12-08/p17/`（design、ab-bench、jmh-prim-ea-before/after）。
+
+**同轮 jcmd 现场诊断给出的下一步线索**（`jcmd VM.metaspace/classloader_stats/GC.class_histogram`，跑 DB 稳态）：
+- 堆内第 1 名是 `[LJSShape;`（约 560 KB / 638 个数组）：主体是 `JSShape.PRECOMPUTED_SHAPES = new JSShape[65536]`
+  的固定预分配（512 KB），实际只用到前若干项 → 应改为小容量起步、按需倍增；
+- Metaspace 里 558 个 hidden classes（`LambdaForm$MH`/`BoundMethodHandle` 等）占 1.83 MB，是 JS 编译类（553 KB）
+  的 3.3 倍，也是 C2 编译线程占 25–30% 采样的重要来源 → 下一步要压缩 MH 适配链/隐藏类数量；
+- 代码缓存已用 7.4 MB / 240 MB，`full_count=0`，暂无压力。
+
 ### P16 混合布局：≤8 属性保持内联，>8 属性才用共享 Layout（过渡分配 -38~-52%，三基准一致小幅提升）
 
 跨设备 JMH 对照实验（`-prof gc`）给出的结论直接修正了 P15 的取舍：
