@@ -1,0 +1,15 @@
+=== P21: 修好 IC census（P18 惰性化引入的 NPE）并首次拿到 DB 站点画像 ===
+问题：P18 把 recordedShapes/recordedEntries 惰性化后，getRecordedEntriesCopy() 对未记录站点的 null 数组
+直接 Arrays.copyOf -> NPE，导致 `-Dmagic.js.ic.census=true` 的 shutdown dump 抛异常、什么也看不到。
+（另注：census 开关用 Boolean.getBoolean，必须写 -Dmagic.js.ic.census=true，写 =1 无效。）
+修复：null 时返回空数组。
+
+DB（oct_deltablue）站点画像：sites=536
+  unlinked=44  mono=423  offsetEqPoly=12  flatPoly=41  mega=16
+  getProp 180(mono149) | setProp 134(mono86, unlinked37) | invoke 130(mono106, flat9, mega15) | new 35
+  RELINK_HIST={0=493, 1=43}  => 只有 43 个站点发生过重链
+  JSPOLYGUARDS={adaptiveUnder64=29, switchInvokeMiss=22, ...}
+结论：站点绝大多数是单态，重链只集中在 43 个站点上；548 次 made-not-entrant 与 43 次重链不成正比，
+      说明"重编译放大"来自被这些站点内联的大方法（一次 setTarget 作废多个调用者），而不是站点数量本身。
+      下一步应针对 getProp/setProp 的 flatPoly/offsetEqPoly 站点做"首次重链即装表"的定点实验，
+      并用 relink 数与 not-entrant 数同时验收。

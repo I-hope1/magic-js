@@ -1,0 +1,17 @@
+=== IC_CENSUS_BEGIN ===
+CONFIG nestedFanoutLimit=6 jvmciEnabled=false explicitProp=null
+TOTAL sites=536 unlinked=44 mono=423 offsetEqPoly=12 flatPoly=41 mega=16
+  kind=getProp         total= 180 unlinked=   5 mono= 149 offsetEqPoly=  9 flatPoly= 17 mega=  0
+  kind=getPropDouble   total=   7 unlinked=   0 mono=   7 offsetEqPoly=  0 flatPoly=  0 mega=  0
+  kind=invoke          total= 130 unlinked=   0 mono= 106 offsetEqPoly=  0 flatPoly=  9 mega= 15
+  kind=invokeDouble    total=   8 unlinked=   0 mono=   8 offsetEqPoly=  0 flatPoly=  0 mega=  0
+  kind=new             total=  35 unlinked=   0 mono=  34 offsetEqPoly=  0 flatPoly=  0 mega=  1
+  kind=other           total=  18 unlinked=   2 mono=   9 offsetEqPoly=  0 flatPoly=  7 mega=  0
+  kind=propEq          total=  11 unlinked=   0 mono=  11 offsetEqPoly=  0 flatPoly=  0 mega=  0
+  kind=propEqDouble    total=   5 unlinked=   0 mono=   5 offsetEqPoly=  0 flatPoly=  0 mega=  0
+  kind=setProp         total= 134 unlinked=  37 mono=  86 offsetEqPoly=  3 flatPoly=  8 mega=  0
+  kind=setPropDouble   total=   8 unlinked=   0 mono=   8 offsetEqPoly=  0 flatPoly=  0 mega=  0
+RELINK_HIST={0=493, 1=43}
+JSPOLYGUARDS={adaptiveUnder64=29, adaptiveOver64Mega=0, polyGetMiss=0, polySetMiss=0, switchGetMiss=0, switchSetMiss=0, switchInvokeMiss=22}
+NOTABLE_SITES (count=107):
+  getProp        determinedBy       state=mono         depth=1 poly=1 inv=0 offEq=false relink=0 shapes=[131:O@2]

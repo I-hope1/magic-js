@@ -478,7 +478,8 @@ public class ChainedCallSite extends MutableCallSite {
 	}
 
 	public synchronized long[] getRecordedEntriesCopy() {
-		return Arrays.copyOf(recordedEntries, polyCount);
+		long[] re = this.recordedEntries; // P18 起惰性分配：未记录过 shape 的站点为 null
+		return (re == null) ? new long[0] : Arrays.copyOf(re, polyCount);
 	}
 
 	public synchronized JSShape[] getPolyInvokeShapesCopy() {
