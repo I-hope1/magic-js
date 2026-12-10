@@ -1,0 +1,9 @@
+=== ZGC 运行时组合扫描（4 核主机，3 reps 交错中位数；-Dmagic.runtime.tuned=1 抑制二次 relaunch）===
+config                     splay            deltablue        richards
+default (2g/8g)          3380 (+0.0%)     6144 (+0.0%)     3397 (+0.0%)
+ParallelGCThreads=2      3364 (-0.5%)     6241 (+1.6%)     3385 (-0.4%)
+Xms4g                    3283 (-2.9%)     6375 (+3.8%)     3377 (-0.6%)
+par2 + Xms4g             3239 (-4.2%)     6317 (+2.8%)     3376 (-0.6%)
+par2 + Xms4g + ConcGC=1  3235 (-4.3%)     6308 (+2.7%)     3394 (-0.1%)
+Shenandoah (压缩指针)      3100             7642             4226
+=> splay 收益以 DB 回退为代价（DB 是距 Node 最远项），不采纳；运行时配置保持 P14 的默认。

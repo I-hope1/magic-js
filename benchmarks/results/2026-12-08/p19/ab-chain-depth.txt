@@ -1,0 +1,10 @@
+=== MAX_CHAIN_DEPTH 实验（同会话交错 A/B，4 reps，中位数，默认交付运行时）===
+depth 5 -> 3:
+  oct_splay_long    3376 -> 3846 ms  (+13.9%)
+  oct_deltablue     6361 -> 6384 ms  (+0.4%)
+  oct_richards_long 3380 -> 6284 ms  (+85.9%)
+depth 5 -> 6:
+  oct_splay_long    3366 -> 3380 ms  (+0.4%)
+  oct_deltablue     6340 -> 6434 ms  (+1.5%)
+  oct_richards_long 3405 -> 3366 ms  (-1.1%)
+=> 结论：5 为最优，两个方向都回退，代码保持 860332b 状态。

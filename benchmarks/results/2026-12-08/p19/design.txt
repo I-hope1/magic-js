@@ -1,0 +1,45 @@
+=== P19: 调用链深度 / GC 运行时配置 / C2 编译构成 —— 三个"看起来该赢"的实验，都不是赢
+
+本轮是针对「C2 编译线程占 36%、replace_block_proj_ctrl 12%」这条线索做的定向实验。
+结论先行：**链条深度 5 已是当前实现的最优点；GC 线程/堆组合是 splay/DB 的零和；真正的大头是
+站点重链（548 次 made-not-entrant）与 MH 适配器，而不是链条深度本身。**
+
+--- 实验 1：MAX_CHAIN_DEPTH 5 -> 3（>=3 即进入 megamorphic/扁平分派）---
+按"缩到 2~3 可减少菱形控制流与 C2 重编译"的假设实测（同会话交错 A/B，4 reps 中位数）：
+  oct_splay_long    3376 -> 3846 ms   (+13.9%)
+  oct_deltablue     6361 -> 6384 ms   (+0.4%)
+  oct_richards_long 3380 -> 6284 ms   (+85.9%!  深度 4~5 的站点被迫走 megamorphic 慢路径)
+  => 结论：多态守卫链（≤5 层 guardWithTest）虽然给 C2 更大编译压力，但**分派速度远胜 megamorphic**。
+     缩小深度是净亏，已回退。
+
+--- 实验 2：MAX_CHAIN_DEPTH 5 -> 6（让 6 形态站点留在守卫链）---
+  oct_splay_long    3366 -> 3380 ms   (+0.4%)
+  oct_deltablue     6340 -> 6434 ms   (+1.5%)
+  oct_richards_long 3405 -> 3366 ms   (-1.1%)
+  => 中性偏负，5 就是最优，回退。
+
+--- 实验 3：ZGC 运行时组合（4 核主机，默认 2g/8g，3 reps 交错中位数）---
+  config                     splay          deltablue        richards
+  default (2g/8g)          3380 (+0.0%)   6144 (+0.0%)     3397 (+0.0%)
+  ParallelGCThreads=2      3364 (-0.5%)   6241 (+1.6%)     3385 (-0.4%)
+  Xms4g                    3283 (-2.9%)   6375 (+3.8%)     3377 (-0.6%)
+  par2 + Xms4g             3239 (-4.2%)   6317 (+2.8%)     3376 (-0.6%)
+  par2 + Xms4g + ConcGC=1  3235 (-4.3%)   6308 (+2.7%)     3394 (-0.1%)
+  另测 Shenandoah（压缩指针，对象 168B->112B）：splay 3100 / db 7642 / richards 4226（DB 明显回退）
+  => splay 的收益全部以 DB 回退为代价，而 DB 是我们距离 Node 最远的项（13~17x），不采纳；保持默认。
+
+--- 附：C2 编译构成（-XX:+PrintCompilation 解析，DB 一次运行）---
+  编译总数 2886 次 / 共 234,839 字节；**made not entrant = 548（19%）**
+  按类别：jdk 1490 次 / 106,049 B；magic-core 637 次 / 84,028 B；MH+LambdaForm 564 次 / 27,682 B；
+          生成的 JS 方法（MagicJSFunction*）仅 195 次 / 17,080 B
+  => 生成的 JS 代码本身很小，C2 时间主要花在 magic-core（编译期/运行时工具方法）与 MH 适配器上，
+     且 19% 的编译是"重编译"——对应站点重链（setTarget）导致的外层 JS 方法作废重编译。
+     这印证了"重链编译风暴"的判断，但**解决办法不是缩短链条**（实验 1 已否证），而是减少站点的重链次数：
+     例如站点从 1 形态演化到 2 形态时直接一次性安装扁平表，而不是 1->2->3 逐级 setTarget；
+     或让同一组 shape 的站点共享已适配句柄，避免每个站点各自一次 asType/guard 适配。
+
+--- 后续方向（基于本轮数据）---
+1. 减少 setTarget 次数：首次安装即预留扁平多态表（2~4 形态），避免逐级重链；
+2. 合并 BSM 站点类型（把 (Object,D)Object / (D,Object)Object 等归一到 Object 形参，调用方先行装箱），
+   减少特化适配器与 nmethod 份数；
+3. 数值调用 ABI 以消除 boxDouble（DB 应用线程 17.1%）。

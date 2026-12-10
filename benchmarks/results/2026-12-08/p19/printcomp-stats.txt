@@ -1,0 +1,8 @@
+=== DB 一次运行的 C2 编译构成（-XX:+PrintCompilation 解析）===
+total compilations=2886  total_bytes=234839  made_not_entrant=548 (19%)
+by level: {'3': 2156, '4': 553, '1': 164, '2': 13}
+by category (count / bytes):
+  jdk           1446 /  105096 B
+  magic-core     637 /   84028 B
+  MH/LF          608 /   28635 B
+  MagicJS/gen    195 /   17080 B

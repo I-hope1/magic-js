@@ -243,6 +243,44 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   `thisObj` 而不是函数，改造后运行时抛 `TypeError: Cannot cast JSObject to MagicJSFunction_N`；
   现有设计中函数实例只能动态绑定，此方向不可行（除非改调用站点的参数布局）。
 
+### P19 链条深度 / GC 运行时 / C2 编译构成：三个"看起来该赢"的实验都是负结果
+
+针对「C2 编译线程占 36%、`replace_block_proj_ctrl` 12%」做的定向实验，结论是**反向的**，如实记录：
+
+**实验 1：`MAX_CHAIN_DEPTH` 5 → 3（≥3 进 megamorphic/扁平分派）**
+假设是"缩短守卫链可减少菱形控制流与重编译"，实测（4 reps，交错，中位数）：splay 3376→3846 ms（**+13.9%**）、
+DB +0.4%、richards 3380→6284 ms（**+85.9%**）。4~5 形态的站点被迫走 megamorphic 慢路径，分派损失远超 C2 收益
+→ 回退。**≤5 层 guardWithTest 虽然给 C2 更大压力，但分派速度远胜 megamorphic。**
+
+**实验 2：`MAX_CHAIN_DEPTH` 5 → 6**：splay +0.4%、DB +1.5%、richards -1.1% —— 中性偏负，**5 就是最优点**。
+
+**实验 3：ZGC 运行时组合扫描**（4 核主机，默认 2g/8g，3 reps 交错中位数）：
+
+| config | splay | deltablue | richards |
+|---|---|---|---|
+| default (2g/8g) | 3380 | 6144 | 3397 |
+| `ParallelGCThreads=2` | 3364 (-0.5%) | 6241 (+1.6%) | 3385 (-0.4%) |
+| `Xms4g` | 3283 (-2.9%) | 6375 (+3.8%) | 3377 (-0.6%) |
+| par2 + Xms4g | 3239 (**-4.2%**) | 6317 (**+2.8%**) | 3376 (-0.6%) |
+| par2 + Xms4g + `ConcGCThreads=1` | 3235 (-4.3%) | 6308 (+2.7%) | 3394 (-0.1%) |
+
+splay 的收益完全以 DB 回退为代价，而 DB 是距 Node 最远的项（13~17x）→ 不采纳，运行时配置保持 P14 默认。
+（另测 Shenandoah：压缩指针让对象 168B→112B，splay 3100 最好，但 DB 7642 / richards 4226 明显回退。）
+
+**附：C2 编译构成（`-XX:+PrintCompilation` 解析，DB 单次运行）**：
+编译 2,886 次 / 234,839 B，其中 **made not entrant 548 次（19%）**；按类别 jdk 1446 次/105 KB、
+magic-core 637 次/84 KB、MH+LambdaForm 608 次/28.6 KB、生成的 JS 方法仅 195 次/17 KB。
+即：生成的 JS 代码很小，C2 时间主要花在引擎核心方法与 MH 适配器上，且近 1/5 是**重编译**——
+对应站点 `setTarget` 重链导致外层 JS 方法作废重编译。这印证"重链编译风暴"的判断，但**解决办法不是缩短链条**
+（实验 1 已否证），而是减少重链次数/适配器份数。
+
+后续方向（按本轮数据排序）：① 站点首次安装即预留扁平多态表（2~4 形态），避免 1→2→3 逐级 `setTarget`；
+② 合并 BSM 站点类型（形参归一到 Object，调用方先行装箱），减少特化适配器与 nmethod 份数；
+③ 数值调用 ABI 消除 `boxDouble`（DB 应用线程 17.1%）。
+
+本轮为**纯实验/文档轮**：代码保持 P18 的 `860332b` 状态（实验改动全部回退），因此不需要重跑门禁；
+对应的正确性证据仍是 P18 全量门禁（PASS 35,951 / +64 / 0 回归）。产物：`benchmarks/results/2026-12-08/p19/`。
+
 ### P18 常驻内存：Shape 数组预分配与调用点记录数组（`[LJSShape;` 535 KB → 5.6 KB），MH 适配器清理
 
 按 `jcmd VM.classloader_stats / GC.class_histogram`（交付运行时：分代 ZGC + `-XX:-UseCompressedOops`）现场诊断逐项处理：
