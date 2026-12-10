@@ -243,6 +243,34 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   `thisObj` 而不是函数，改造后运行时抛 `TypeError: Cannot cast JSObject to MagicJSFunction_N`；
   现有设计中函数实例只能动态绑定，此方向不可行（除非改调用站点的参数布局）。
 
+### P16 混合布局：≤8 属性保持内联，>8 属性才用共享 Layout（过渡分配 -38~-52%，三基准一致小幅提升）
+
+跨设备 JMH 对照实验（`-prof gc`）给出的结论直接修正了 P15 的取舍：
+- 扁平字段 vs「壳 + int[]」：12.95 ns / 40 B vs 18.04 ns / 64 B——小对象必须保持键内联，不能整体拆布局对象；
+- 6 属性「过渡 + seal + 查找」：去掉过渡期 Map 后 744 ns / 1672 B → 161 ns / 640 B，而把 Layout 整体拆出反而
+  回升到 180 ns / 704 B（短对象多一层对象头 + 引用）；
+- 16 属性：2240 ns / 6016 B → 773 ns / 2304 B（去 Map）→ **588 ns / 2232 B（Layout16 + seal 共享，再 -24%）**。
+
+P15 的实测也印证了这一点（三个真实基准 +0.2% / -1.1% / +1.0%，噪声内）。因此 P16 改成混合方案：
+
+- `count <= 8`（绝大多数对象）：`k0..k7` + `slotTypes`(单个 long) 全部内联在 `JSShape`，热路径与 P14 完全一致，
+  **没有 layout 对象**；
+- `count > 8`：前 8 键仍内联，溢出部分进入驻留的 `JSLayout`（`keys[]`/`types[]`、追加迁移缓存、
+  seal/freeze 的 types 改写缓存）；`preventExtensions` 副本共享 layout，`seal()/freeze()` 共享 keys、只克隆 types；
+- `JSShape` 的 `overflowKeys` + `overflowTypes`（2 引用 = 8B）被一个 nullable `layout` 引用（4B）取代，
+  短对象 shape 更小。
+
+微基准（JMH `-prof gc`，`-Xms256m -Xmx256m -XX:+UseG1GC`，每次 op 从全新 root shape 出发以绕开全局迁移缓存）：
+
+| bench | P14 | P16 | Δt | P14 B/op | P16 B/op | ΔB |
+|---|---|---|---|---|---|---|
+| `shape6_transitionSealLookup` | 358.6 ns | 331.1 ns | **-7.7%** | 832.0 | 512.0 | **-38.5%** |
+| `shape16_transitionSealLookup` | 953.0 ns | 812.1 ns | **-14.8%** | 2376.0 | 1152.0 | **-51.5%** |
+
+真实基准（同会话交错 A/B，5 reps 中位数，默认交付运行时）：`oct_splay_long` 3660→3638 ms（-0.6%）、
+`oct_deltablue` 6362→6289 ms（-1.1%）、`oct_richards_long` 3493→3456 ms（-1.1%）——三项一致小幅为正，
+P15 中 richards 的 +1.0% 退化被消除。产物见 `benchmarks/results/2026-12-08/p16/`。
+
 ### P15 JSShape / JSLayout 布局隔离 + 线性槽位寻址（架构轮，吞吐中性）
 
 动机：P14 把 GC 换成默认分代 ZGC 之后，DB/richards/splay 的停顿时间已不再是主因，engine 内部结构

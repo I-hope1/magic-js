@@ -1,0 +1,30 @@
+=== P16: 混合布局（≤8 属性保持 shape 内联；>8 属性才用共享 JSLayout）===
+
+背景（跨设备 JMH 对照实验的结论）：
+  A1 扁平字段 vs A2「壳 + int[]」：12.95 ns/40 B vs 18.04 ns/64 B（A2 慢 39%、分配 +60%、单位 GC 暂停 2.34x）
+  => 小对象必须保持键内联在 Shape 里，不要把布局整体拆成独立对象。
+  shape 过渡 + seal + 终态查找（6 属性）：现状 744 ns/1672 B -> 去 Map + 线性 161 ns/640 B；
+  把 Layout 整体拆出反而 180 ns/704 B（短对象上更重）。
+  16 属性：2240 ns/6016 B -> 773 ns/2304 B（去 Map）-> 588 ns/2232 B（Layout16 + seal 共享，再 -24%）
+  => 布局拆分只在「>8 属性」或「高频 seal/freeze 共享」时才划算。
+
+这与 P15（一律拆 Layout）的实测一致：P15 在三个真实基准上是 +0.2% / -1.1% / +1.0%（噪声内）。
+因此 P16 改为混合：
+  - count <= 8：k0..k7 + slotTypes(long) 全部内联在 JSShape，与 P14 热路径完全一致，无 layout 对象；
+  - count >  8：前 8 键仍内联，溢出部分放进 JSLayout（keys[]/types[] + 追加驻留 + seal/freeze 缓存），
+    preventExtensions 副本共享 layout，seal/freeze 只克隆 types 并缓存（keys 共享）；
+  - JSShape 的 overflowKeys + overflowTypes 两个引用（8B）被一个 nullable layout 引用（4B）取代：
+    短对象 shape 更小（实测 6 属性过渡分配 832 -> 512 B/op）。
+
+=== 微基准（JMH 1.x, -prof gc, -Xms256m -Xmx256m -XX:+UseG1GC, 2 forks, 3x300ms warmup + 5x300ms）===
+  每次 op 从全新 root shape 出发（不被全局 canonical 迁移缓存命中）：
+  bench                              P14 时间   P16 时间    Δt      P14 B/op  P16 B/op   ΔB
+  shape6_transitionSealLookup         358.6 ns   331.1 ns   -7.7%     832.0     512.0   -38.5%
+  shape16_transitionSealLookup        953.0 ns   812.1 ns  -14.8%    2376.0    1152.0   -51.5%
+
+=== 真实基准（同会话交错 A/B，5 reps 中位数，默认交付运行时=分代 ZGC）===
+  workload          P14 ms   P16 ms    delta
+  oct_splay_long      3660     3638    -0.6%
+  oct_deltablue       6362     6289    -1.1%
+  oct_richards_long   3493     3456    -1.1%
+  => 三项一致小幅为正（P15 的 richards +1.0% 退化被消除），且 >8 属性/过渡路径的分配显著下降。

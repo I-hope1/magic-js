@@ -49,8 +49,7 @@ public final class JSShape {
 	public static final int  TRANSITION_TYPE_SHIFT       = 6;
 	public static final int  TRANSITION_TYPE_MASK        = 0x3F;
 
-	/** 兼容别名：键字段真实偏移由 {@link JSLayout#K_OFFSETS} 维护（键已迁移到 Layout 对象上）。 */
-	public static final long[] SHAPE_KEY_OFFSETS  = JSLayout.K_OFFSETS;
+	public static final long[] SHAPE_KEY_OFFSETS  = new long[INLINE_PROPERTY_CAPACITY];
 
 	public static final byte TYPE_UNKNOWN = 0;
 	public static final byte TYPE_DOUBLE  = 1;
@@ -83,6 +82,18 @@ public final class JSShape {
 	static {
 		if (INLINE_PROPERTY_CAPACITY <= 0 || (INLINE_PROPERTY_CAPACITY & (INLINE_PROPERTY_CAPACITY - 1)) != 0) {
 			throw new AssertionError("INLINE_PROPERTY_CAPACITY must be a positive power of 2: " + INLINE_PROPERTY_CAPACITY);
+		}
+		try {
+			if (!Magic.isInstalled()) Magic.install();
+			for (int i = 0; i < INLINE_PROPERTY_CAPACITY; i++) {
+				long kOff = LinkerHelper.getFieldOffset(JSShape.class, "k" + i);
+				SHAPE_KEY_OFFSETS[i] = kOff;
+				if (i < 4) {
+					BootStableHolder.SHAPE_KEY_OFFSETS[i] = kOff;
+				}
+			}
+		} catch (Throwable t) {
+			throw new ExceptionInInitializerError(t);
 		}
 	}
 
@@ -117,9 +128,13 @@ public final class JSShape {
 		return (id >= 0 && id < BITMASK_MAX_SHAPES) ? (1L << id) : 0L;
 	}
 
+	// In-Shape 内联 0~7 键与槽位类型位打包 (与对象前 8 个 in-object 槽位对齐，消除高频对象/Prototype 的 overflow 分配)
+	public final int  k0, k1, k2, k3, k4, k5, k6, k7;
+	public final long slotTypes; // t0..t7 按每槽位 8 位小端打包：slot i 位于 bits [i*8 .. i*8+7]，彻底免疫 JVM 字段重排
+
 	/**
-	 * 槽位布局（键 + 类型 + 溢出数组）被隔离到 {@link JSLayout}：
-	 * shape 只保留迁移树与冻结/可扩展状态，属性集合相同的 shape 共享同一个驻留 Layout 实例。
+	 * 仅当属性数 > {@value #INLINE_PROPERTY_CAPACITY} 时才存在的溢出布局（驻留、可跨 shape 共享）：
+	 * 前 8 个键/类型仍然内联在 shape 上，溢出部分集中在 {@link JSLayout}，避免每个中间 shape 复制数组。
 	 */
 	public final JSLayout layout;
 
@@ -144,7 +159,42 @@ public final class JSShape {
 		int count = (parent == null ? 0 : parent.propertyCount) + (propId >= 0 ? 1 : 0);
 		this.propertyCount = count;
 
-		this.layout = (parent == null) ? JSLayout.EMPTY : parent.layout.append(propId, propType);
+		if (parent == null) {
+			this.k0 = -1;
+			this.k1 = -1;
+			this.k2 = -1;
+			this.k3 = -1;
+			this.k4 = -1;
+			this.k5 = -1;
+			this.k6 = -1;
+			this.k7 = -1;
+			this.slotTypes = 0L;
+			this.layout = null;
+		} else {
+			this.k0 = (count == 1) ? propId : parent.k0;
+			this.k1 = (count == 2) ? propId : parent.k1;
+			this.k2 = (count == 3) ? propId : parent.k2;
+			this.k3 = (count == 4) ? propId : parent.k3;
+			this.k4 = (count == 5) ? propId : parent.k4;
+			this.k5 = (count == 6) ? propId : parent.k5;
+			this.k6 = (count == 7) ? propId : parent.k6;
+			this.k7 = (count == INLINE_PROPERTY_CAPACITY) ? propId : parent.k7;
+
+			long st = parent.slotTypes;
+			if (count >= 1 && count <= INLINE_PROPERTY_CAPACITY) {
+				int shift = (count - 1) << 3;
+				st = (st & ~(0xFFL << shift)) | ((propType & 0xFFL) << shift);
+			}
+			this.slotTypes = st;
+
+			if (count <= INLINE_PROPERTY_CAPACITY) {
+				this.layout = null;
+			} else {
+				this.layout = (parent.layout == null)
+				 ? new JSLayout(propId, propType)
+				 : parent.layout.append(propId, propType);
+			}
+		}
 	}
 
 	public static int getNextUserId() { return USER_ID_GEN.get(); }
@@ -194,7 +244,32 @@ public final class JSShape {
 		int count = propIds.length;
 		this.propertyCount = count;
 
-		this.layout = JSLayout.of(propIds, types);
+		this.k0 = count > 0 ? propIds[0] : -1;
+		this.k1 = count > 1 ? propIds[1] : -1;
+		this.k2 = count > 2 ? propIds[2] : -1;
+		this.k3 = count > 3 ? propIds[3] : -1;
+		this.k4 = count > 4 ? propIds[4] : -1;
+		this.k5 = count > 5 ? propIds[5] : -1;
+		this.k6 = count > 6 ? propIds[6] : -1;
+		this.k7 = count > 7 ? propIds[7] : -1;
+
+		long st = 0L;
+		int  inlineTypeCount = Math.min(count, INLINE_PROPERTY_CAPACITY);
+		for (int i = 0; i < inlineTypeCount; i++) {
+			st |= (types[i] & 0xFFL) << (i << 3);
+		}
+		this.slotTypes = st;
+
+		if (count <= INLINE_PROPERTY_CAPACITY) {
+			this.layout = null;
+		} else {
+			int    overflowLen = count - INLINE_PROPERTY_CAPACITY;
+			int[]  ofKeys      = new int[overflowLen];
+			byte[] ofTypes     = new byte[overflowLen];
+			System.arraycopy(propIds, INLINE_PROPERTY_CAPACITY, ofKeys, 0, overflowLen);
+			System.arraycopy(types, INLINE_PROPERTY_CAPACITY, ofTypes, 0, overflowLen);
+			this.layout = new JSLayout(ofKeys, ofTypes);
+		}
 	}
 
 	/** Copy constructor for canonical preventExtensions() transition (assigns fresh unique id). */
@@ -205,7 +280,16 @@ public final class JSShape {
 		this.extensible = extensible;
 		this.id = source.isBuiltin() ? BUILTIN_ID_GEN.getAndDecrement() : USER_ID_GEN.getAndIncrement();
 		this.propertyCount = source.propertyCount;
-		this.layout = source.layout;
+		this.k0 = source.k0;
+		this.k1 = source.k1;
+		this.k2 = source.k2;
+		this.k3 = source.k3;
+		this.k4 = source.k4;
+		this.k5 = source.k5;
+		this.k6 = source.k6;
+		this.k7 = source.k7;
+		this.slotTypes = source.slotTypes;
+		this.layout = source.layout; // 共享溢出布局，零数组复制
 	}
 
 	public boolean isExtensible() {
@@ -228,13 +312,22 @@ public final class JSShape {
 	}
 
 	/** Copy constructor for bulk seal()/freeze() transitions (preserves slot layout, updates flags, assigns fresh id). */
-	private JSShape(JSShape source, JSLayout newLayout) {
+	private JSShape(JSShape source, long newSlotTypes, JSLayout newLayout) {
 		this.parent = source.parent;
 		this.rootShape = source.rootShape;
 		this.hasAccessors = source.hasAccessors;
 		this.extensible = false;
 		this.id = source.isBuiltin() ? BUILTIN_ID_GEN.getAndDecrement() : USER_ID_GEN.getAndIncrement();
 		this.propertyCount = source.propertyCount;
+		this.k0 = source.k0;
+		this.k1 = source.k1;
+		this.k2 = source.k2;
+		this.k3 = source.k3;
+		this.k4 = source.k4;
+		this.k5 = source.k5;
+		this.k6 = source.k6;
+		this.k7 = source.k7;
+		this.slotTypes = newSlotTypes;
 		this.layout = newLayout;
 	}
 
@@ -264,7 +357,16 @@ public final class JSShape {
 		synchronized (this) {
 			next = this.sealedTransition;
 			if (next == null) {
-				next = new JSShape(this, this.layout.seal());
+				long st = this.slotTypes;
+				int inlineCount = Math.min(propertyCount, INLINE_PROPERTY_CAPACITY);
+				for (int i = 0; i < inlineCount; i++) {
+					int shift = i << 3;
+					byte t = (byte) ((st >>> shift) & 0xFFL);
+					t |= FLAG_NOT_CONFIGURABLE;
+					st = (st & ~(0xFFL << shift)) | ((t & 0xFFL) << shift);
+				}
+				JSLayout newLayout = (this.layout == null) ? null : this.layout.withFlags(false);
+				next = new JSShape(this, st, newLayout);
 				this.sealedTransition = next;
 			}
 			return next;
@@ -283,7 +385,19 @@ public final class JSShape {
 			next = this.frozenTransition;
 			if (next == null) {
 				FREEZE_CACHE_MISSES.incrementAndGet();
-				next = new JSShape(this, this.layout.freeze());
+				long st = this.slotTypes;
+				int inlineCount = Math.min(propertyCount, INLINE_PROPERTY_CAPACITY);
+				for (int i = 0; i < inlineCount; i++) {
+					int shift = i << 3;
+					byte t = (byte) ((st >>> shift) & 0xFFL);
+					t |= FLAG_NOT_CONFIGURABLE;
+					if ((t & FLAG_ACCESSOR) == 0) {
+						t |= FLAG_NOT_WRITABLE;
+					}
+					st = (st & ~(0xFFL << shift)) | ((t & 0xFFL) << shift);
+				}
+				JSLayout newLayout = (this.layout == null) ? null : this.layout.withFlags(true);
+				next = new JSShape(this, st, newLayout);
 				this.frozenTransition = next;
 			}
 			return next;
@@ -298,7 +412,23 @@ public final class JSShape {
 	 * 因空内联槽位 {@code k0..k3} 默认值亦为 {@code -1}，热路径不做负数校验。
 	 */
 	public int getOffset(int propId) {
-		return layout.offsetOf(propId);
+		if (k0 == propId) return 0;
+		if (k1 == propId) return 1;
+		if (k2 == propId) return 2;
+		if (k3 == propId) return 3;
+		if (propertyCount <= 4) return -1;
+		if (k4 == propId) return 4;
+		if (k5 == propId) return 5;
+		if (k6 == propId) return 6;
+		if (k7 == propId) return 7;
+		return getOverflowOffset(propId);
+	}
+
+	private int getOverflowOffset(int propId) {
+		JSLayout l = this.layout;
+		if (l == null) return -1;
+		int i = l.indexOf(propId);
+		return i < 0 ? -1 : i + INLINE_PROPERTY_CAPACITY;
 	}
 
 	public int getOffset(String key) {
@@ -318,7 +448,15 @@ public final class JSShape {
 	 * 零 {@link Unsafe} 依赖且彻底免疫 HotSpot 字段重排（方法体远低于 MaxInlineSize=35）。
 	 */
 	public byte getSlotType(int offset) {
-		return layout.typeAt(offset);
+		if ((offset & -INLINE_PROPERTY_CAPACITY) == 0) {
+			return (byte) (this.slotTypes >>> (offset << 3));
+		}
+		return getOverflowSlotType(offset);
+	}
+
+	private byte getOverflowSlotType(int offset) {
+		JSLayout l = this.layout;
+		return (l == null) ? TYPE_UNKNOWN : l.typeAt(offset - INLINE_PROPERTY_CAPACITY);
 	}
 
 	/**
@@ -327,7 +465,15 @@ public final class JSShape {
 	 * 方法体精确压缩至 26 字节（远低于 MaxInlineSize=35），彻底消除阶梯 if 与深层 Rest 方法调用开销。
 	 */
 	public int getPropertyId(int offset) {
-		return layout.keyAt(offset);
+		if ((offset & -INLINE_PROPERTY_CAPACITY) == 0) {
+			return UNSAFE.getInt(this, SHAPE_KEY_OFFSETS[offset]);
+		}
+		return getOverflowPropertyId(offset);
+	}
+
+	private int getOverflowPropertyId(int offset) {
+		JSLayout l = this.layout;
+		return (l == null) ? SymbolTable.NO_SYMBOL : l.keyAt(offset - INLINE_PROPERTY_CAPACITY);
 	}
 
 	/**
@@ -432,8 +578,6 @@ public final class JSShape {
 	}
 
 	private JSShape createUpdatedShape(int offset, byte newType) {
-		// 保持与迁移树一致的规范单例（canonical flyweight）：从 rootShape 沿既有迁移缓存重建，
-		// 而不是直接派生一个新的 shape 实例，否则同一属性集合会产生两个不同 shape，守卫永久失效。
 		int     n    = propertyCount;
 		JSShape base = this.rootShape;
 		if (base.propertyCount == 0) {
@@ -570,8 +714,17 @@ public final class JSShape {
 	public int[] getKeyIds() {
 		int   n   = propertyCount;
 		int[] all = new int[n];
-		for (int i = 0; i < n; i++) {
-			all[i] = layout.keyAt(i);
+		if (n > 0) all[0] = k0;
+		if (n > 1) all[1] = k1;
+		if (n > 2) all[2] = k2;
+		if (n > 3) all[3] = k3;
+		if (n > 4) all[4] = k4;
+		if (n > 5) all[5] = k5;
+		if (n > 6) all[6] = k6;
+		if (n > 7) all[7] = k7;
+		JSLayout l = this.layout;
+		if (l != null) {
+			System.arraycopy(l.keys, 0, all, INLINE_PROPERTY_CAPACITY, l.keys.length);
 		}
 		return all;
 	}

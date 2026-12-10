@@ -1,0 +1,267 @@
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/ubuntu/.gradle/caches/modules-2/files-2.1/org.openjdk.jmh/jmh-core/1.37/896f27e49105b35ea1964319c83d12082e7a79ef/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# JMH version: 1.37
+# VM version: JDK 25.0.5, OpenJDK 64-Bit Server VM, 25.0.5+8-LTS
+# VM invoker: /home/ubuntu/.jdks/temurin-25.0.5/bin/java
+# VM options: --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.reflect=ALL-UNNAMED -Xms256m -Xmx256m -XX:+UseG1GC
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 300 ms each
+# Measurement: 5 iterations, 300 ms each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: hope.magic.example.ShapeTransitionJmhBench.shape16_transitionSealLookup
+
+# Run progress: 0.00% complete, ETA 00:00:09
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/ubuntu/.gradle/caches/modules-2/files-2.1/org.openjdk.jmh/jmh-core/1.37/896f27e49105b35ea1964319c83d12082e7a79ef/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 1102.830 ns/op
+# Warmup Iteration   2: 826.000 ns/op
+# Warmup Iteration   3: 815.976 ns/op
+Iteration   1: 814.785 ns/op
+                 gc.alloc.rate:      1346.871 MB/sec
+                 gc.alloc.rate.norm: 1152.019 B/op
+                 gc.count:           3.000 counts
+                 gc.time:            6.000 ms
+
+Iteration   2: 825.856 ns/op
+                 gc.alloc.rate:      1328.876 MB/sec
+                 gc.alloc.rate.norm: 1152.019 B/op
+                 gc.count:           3.000 counts
+                 gc.time:            7.000 ms
+
+Iteration   3: 813.003 ns/op
+                 gc.alloc.rate:      1349.565 MB/sec
+                 gc.alloc.rate.norm: 1152.019 B/op
+                 gc.count:           2.000 counts
+                 gc.time:            5.000 ms
+
+Iteration   4: 809.962 ns/op
+                 gc.alloc.rate:      1354.993 MB/sec
+                 gc.alloc.rate.norm: 1152.019 B/op
+                 gc.count:           3.000 counts
+                 gc.time:            2.000 ms
+
+Iteration   5: 805.070 ns/op
+                 gc.alloc.rate:      1363.139 MB/sec
+                 gc.alloc.rate.norm: 1152.019 B/op
+                 gc.count:           3.000 counts
+                 gc.time:            2.000 ms
+
+
+# Run progress: 25.00% complete, ETA 00:00:08
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/ubuntu/.gradle/caches/modules-2/files-2.1/org.openjdk.jmh/jmh-core/1.37/896f27e49105b35ea1964319c83d12082e7a79ef/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 1137.550 ns/op
+# Warmup Iteration   2: 826.842 ns/op
+# Warmup Iteration   3: 819.059 ns/op
+Iteration   1: 824.245 ns/op
+                 gc.alloc.rate:      1331.451 MB/sec
+                 gc.alloc.rate.norm: 1152.019 B/op
+                 gc.count:           3.000 counts
+                 gc.time:            7.000 ms
+
+Iteration   2: 815.898 ns/op
+                 gc.alloc.rate:      1344.911 MB/sec
+                 gc.alloc.rate.norm: 1152.019 B/op
+                 gc.count:           3.000 counts
+                 gc.time:            7.000 ms
+
+Iteration   3: 810.982 ns/op
+                 gc.alloc.rate:      1353.325 MB/sec
+                 gc.alloc.rate.norm: 1152.019 B/op
+                 gc.count:           2.000 counts
+                 gc.time:            5.000 ms
+
+Iteration   4: 801.086 ns/op
+                 gc.alloc.rate:      1370.121 MB/sec
+                 gc.alloc.rate.norm: 1152.019 B/op
+                 gc.count:           3.000 counts
+                 gc.time:            2.000 ms
+
+Iteration   5: 800.561 ns/op
+                 gc.alloc.rate:      1370.825 MB/sec
+                 gc.alloc.rate.norm: 1152.019 B/op
+                 gc.count:           3.000 counts
+                 gc.time:            2.000 ms
+
+
+
+Result "hope.magic.example.ShapeTransitionJmhBench.shape16_transitionSealLookup":
+  812.145 ±(99.9%) 13.033 ns/op [Average]
+  (min, avg, max) = (800.561, 812.145, 825.856), stdev = 8.621
+  CI (99.9%): [799.112, 825.178] (assumes normal distribution)
+
+Secondary result "hope.magic.example.ShapeTransitionJmhBench.shape16_transitionSealLookup:gc.alloc.rate":
+  1351.408 ±(99.9%) 21.696 MB/sec [Average]
+  (min, avg, max) = (1328.876, 1351.408, 1370.825), stdev = 14.351
+  CI (99.9%): [1329.711, 1373.104] (assumes normal distribution)
+
+Secondary result "hope.magic.example.ShapeTransitionJmhBench.shape16_transitionSealLookup:gc.alloc.rate.norm":
+  1152.019 ±(99.9%) 0.001 B/op [Average]
+  (min, avg, max) = (1152.019, 1152.019, 1152.019), stdev = 0.001
+  CI (99.9%): [1152.019, 1152.019] (assumes normal distribution)
+
+Secondary result "hope.magic.example.ShapeTransitionJmhBench.shape16_transitionSealLookup:gc.count":
+  28.000 ±(99.9%) 0.001 counts [Sum]
+  (min, avg, max) = (2.000, 2.800, 3.000), stdev = 0.422
+  CI (99.9%): [28.000, 28.000] (assumes normal distribution)
+
+Secondary result "hope.magic.example.ShapeTransitionJmhBench.shape16_transitionSealLookup:gc.time":
+  45.000 ±(99.9%) 0.001 ms [Sum]
+  (min, avg, max) = (2.000, 4.500, 7.000), stdev = 2.273
+  CI (99.9%): [45.000, 45.000] (assumes normal distribution)
+
+
+# JMH version: 1.37
+# VM version: JDK 25.0.5, OpenJDK 64-Bit Server VM, 25.0.5+8-LTS
+# VM invoker: /home/ubuntu/.jdks/temurin-25.0.5/bin/java
+# VM options: --add-exports=java.base/jdk.internal.misc=ALL-UNNAMED --add-exports=java.base/jdk.internal.reflect=ALL-UNNAMED -Xms256m -Xmx256m -XX:+UseG1GC
+# Blackhole mode: compiler (auto-detected, use -Djmh.blackhole.autoDetect=false to disable)
+# Warmup: 3 iterations, 300 ms each
+# Measurement: 5 iterations, 300 ms each
+# Timeout: 10 min per iteration
+# Threads: 1 thread, will synchronize iterations
+# Benchmark mode: Average time, time/op
+# Benchmark: hope.magic.example.ShapeTransitionJmhBench.shape6_transitionSealLookup
+
+# Run progress: 50.00% complete, ETA 00:00:05
+# Fork: 1 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/ubuntu/.gradle/caches/modules-2/files-2.1/org.openjdk.jmh/jmh-core/1.37/896f27e49105b35ea1964319c83d12082e7a79ef/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 451.973 ns/op
+# Warmup Iteration   2: 337.883 ns/op
+# Warmup Iteration   3: 334.359 ns/op
+Iteration   1: 332.212 ns/op
+                 gc.alloc.rate:      1467.996 MB/sec
+                 gc.alloc.rate.norm: 512.008 B/op
+                 gc.count:           3.000 counts
+                 gc.time:            5.000 ms
+
+Iteration   2: 332.261 ns/op
+                 gc.alloc.rate:      1457.742 MB/sec
+                 gc.alloc.rate.norm: 512.008 B/op
+                 gc.count:           3.000 counts
+                 gc.time:            6.000 ms
+
+Iteration   3: 330.832 ns/op
+                 gc.alloc.rate:      1473.455 MB/sec
+                 gc.alloc.rate.norm: 512.008 B/op
+                 gc.count:           3.000 counts
+                 gc.time:            4.000 ms
+
+Iteration   4: 329.119 ns/op
+                 gc.alloc.rate:      1482.315 MB/sec
+                 gc.alloc.rate.norm: 512.008 B/op
+                 gc.count:           3.000 counts
+                 gc.time:            2.000 ms
+
+Iteration   5: 329.144 ns/op
+                 gc.alloc.rate:      1482.132 MB/sec
+                 gc.alloc.rate.norm: 512.008 B/op
+                 gc.count:           3.000 counts
+                 gc.time:            2.000 ms
+
+
+# Run progress: 75.00% complete, ETA 00:00:02
+# Fork: 2 of 2
+WARNING: A terminally deprecated method in sun.misc.Unsafe has been called
+WARNING: sun.misc.Unsafe::objectFieldOffset has been called by org.openjdk.jmh.util.Utils (file:/home/ubuntu/.gradle/caches/modules-2/files-2.1/org.openjdk.jmh/jmh-core/1.37/896f27e49105b35ea1964319c83d12082e7a79ef/jmh-core-1.37.jar)
+WARNING: Please consider reporting this to the maintainers of class org.openjdk.jmh.util.Utils
+WARNING: sun.misc.Unsafe::objectFieldOffset will be removed in a future release
+# Warmup Iteration   1: 447.670 ns/op
+# Warmup Iteration   2: 338.421 ns/op
+# Warmup Iteration   3: 332.608 ns/op
+Iteration   1: 336.799 ns/op
+                 gc.alloc.rate:      1442.467 MB/sec
+                 gc.alloc.rate.norm: 512.008 B/op
+                 gc.count:           3.000 counts
+                 gc.time:            7.000 ms
+
+Iteration   2: 332.801 ns/op
+                 gc.alloc.rate:      1465.448 MB/sec
+                 gc.alloc.rate.norm: 512.008 B/op
+                 gc.count:           3.000 counts
+                 gc.time:            6.000 ms
+
+Iteration   3: 330.704 ns/op
+                 gc.alloc.rate:      1472.301 MB/sec
+                 gc.alloc.rate.norm: 512.008 B/op
+                 gc.count:           3.000 counts
+                 gc.time:            5.000 ms
+
+Iteration   4: 330.267 ns/op
+                 gc.alloc.rate:      1476.367 MB/sec
+                 gc.alloc.rate.norm: 512.008 B/op
+                 gc.count:           3.000 counts
+                 gc.time:            2.000 ms
+
+Iteration   5: 326.931 ns/op
+                 gc.alloc.rate:      1481.748 MB/sec
+                 gc.alloc.rate.norm: 512.008 B/op
+                 gc.count:           3.000 counts
+                 gc.time:            2.000 ms
+
+
+
+Result "hope.magic.example.ShapeTransitionJmhBench.shape6_transitionSealLookup":
+  331.107 ±(99.9%) 4.032 ns/op [Average]
+  (min, avg, max) = (326.931, 331.107, 336.799), stdev = 2.667
+  CI (99.9%): [327.075, 335.139] (assumes normal distribution)
+
+Secondary result "hope.magic.example.ShapeTransitionJmhBench.shape6_transitionSealLookup:gc.alloc.rate":
+  1470.197 ±(99.9%) 19.039 MB/sec [Average]
+  (min, avg, max) = (1442.467, 1470.197, 1482.315), stdev = 12.593
+  CI (99.9%): [1451.158, 1489.236] (assumes normal distribution)
+
+Secondary result "hope.magic.example.ShapeTransitionJmhBench.shape6_transitionSealLookup:gc.alloc.rate.norm":
+  512.008 ±(99.9%) 0.001 B/op [Average]
+  (min, avg, max) = (512.008, 512.008, 512.008), stdev = 0.001
+  CI (99.9%): [512.008, 512.008] (assumes normal distribution)
+
+Secondary result "hope.magic.example.ShapeTransitionJmhBench.shape6_transitionSealLookup:gc.count":
+  30.000 ±(99.9%) 0.001 counts [Sum]
+  (min, avg, max) = (3.000, 3.000, 3.000), stdev = 0.001
+  CI (99.9%): [30.000, 30.000] (assumes normal distribution)
+
+Secondary result "hope.magic.example.ShapeTransitionJmhBench.shape6_transitionSealLookup:gc.time":
+  41.000 ±(99.9%) 0.001 ms [Sum]
+  (min, avg, max) = (2.000, 4.100, 7.000), stdev = 1.969
+  CI (99.9%): [41.000, 41.000] (assumes normal distribution)
+
+
+# Run complete. Total time: 00:00:11
+
+REMEMBER: The numbers below are just data. To gain reusable insights, you need to follow up on
+why the numbers are the way they are. Use profilers (see -prof, -lprof), design factorial
+experiments, perform baseline and negative tests that provide experimental control, make sure
+the benchmarking environment is safe on JVM/OS/HW level, ask for reviews from the domain experts.
+Do not assume the numbers tell you what you want them to tell.
+
+NOTE: Current JVM experimentally supports Compiler Blackholes, and they are in use. Please exercise
+extra caution when trusting the results, look into the generated code to check the benchmark still
+works, and factor in a small probability of new VM bugs. Additionally, while comparisons between
+different JVMs are already problematic, the performance difference caused by different Blackhole
+modes can be very significant. Please make sure you use the consistent Blackhole mode for comparisons.
+
+Benchmark                                                                Mode  Cnt     Score    Error   Units
+ShapeTransitionJmhBench.shape16_transitionSealLookup                     avgt   10   812.145 ± 13.033   ns/op
+ShapeTransitionJmhBench.shape16_transitionSealLookup:gc.alloc.rate       avgt   10  1351.408 ± 21.696  MB/sec
+ShapeTransitionJmhBench.shape16_transitionSealLookup:gc.alloc.rate.norm  avgt   10  1152.019 ±  0.001    B/op
+ShapeTransitionJmhBench.shape16_transitionSealLookup:gc.count            avgt   10    28.000           counts
+ShapeTransitionJmhBench.shape16_transitionSealLookup:gc.time             avgt   10    45.000               ms
+ShapeTransitionJmhBench.shape6_transitionSealLookup                      avgt   10   331.107 ±  4.032   ns/op
+ShapeTransitionJmhBench.shape6_transitionSealLookup:gc.alloc.rate        avgt   10  1470.197 ± 19.039  MB/sec
+ShapeTransitionJmhBench.shape6_transitionSealLookup:gc.alloc.rate.norm   avgt   10   512.008 ±  0.001    B/op
+ShapeTransitionJmhBench.shape6_transitionSealLookup:gc.count             avgt   10    30.000           counts
+ShapeTransitionJmhBench.shape6_transitionSealLookup:gc.time              avgt   10    41.000               ms

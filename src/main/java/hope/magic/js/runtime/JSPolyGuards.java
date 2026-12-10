@@ -980,14 +980,14 @@ public final class JSPolyGuards {
 	}
 
 	public static boolean isMatchPropAtInline(int propId, long keyFieldOffset, Object target) {
-		return target instanceof JSObject jsObj && UNSAFE.getInt(jsObj.shape.layout, keyFieldOffset) == propId;
+		return target instanceof JSObject jsObj && UNSAFE.getInt(jsObj.shape, keyFieldOffset) == propId;
 	}
 
 	public static boolean isMatchPropAndBaseTypeAtInline(int propId, byte expectedBaseType, long keyFieldOffset,
 	                                                    int typeShift, Object target) {
 		return target instanceof JSObject jsObj
-		       && UNSAFE.getInt(jsObj.shape.layout, keyFieldOffset) == propId
-		       && ((int) (jsObj.shape.layout.types >>> typeShift) & JSShape.TYPE_MASK) == expectedBaseType;
+		       && UNSAFE.getInt(jsObj.shape, keyFieldOffset) == propId
+		       && ((int) (jsObj.shape.slotTypes >>> typeShift) & JSShape.TYPE_MASK) == expectedBaseType;
 	}
 
 	public static boolean isMatchPropAndBaseTypeAt(int propId, int offset, byte expectedBaseType, Object target) {

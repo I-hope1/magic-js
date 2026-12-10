@@ -1,0 +1,4 @@
+=== P16 Test262 full gate (2026-12-10T09:28:01Z) — 混合布局（≤8 内联 / >8 共享 Layout）
+test262@b0f0d0972a66, 103180 expanded cases
+MagicJS     : PASS=35951 (34.84% overall | 44.11% target-scope [33806/76634])
+  Baseline passed: 35887 | Current passed: 35951 | Gained: +64 | Hard Regressed: -0 | Accidental Flips (review): 0 | Timeout Flips (PASS->TIMEOUT): 0
