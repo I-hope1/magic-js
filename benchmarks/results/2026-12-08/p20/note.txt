@@ -1,0 +1,18 @@
+=== P20: FLAT_INVOKE_CAP 扫描（-Dmagic.js.flat.invoke.cap），本轮结论：环境不可信、不采纳 ===
+
+动机：P19 证实 19% 的 C2 编译是站点重链导致的 "made not entrant"；多态方法调用的扁平表阈值
+FLAT_INVOKE_CAP（默认 5，可用 -Dmagic.js.flat.invoke.cap 覆盖）决定 2~5 形态站点走扁平 tableSwitch
+还是退化到 buildPolyInvokeMega，因此先做参数扫描找方向。
+
+实测（3 reps 中位数，同会话交错）：
+cap=5（默认） splay 3874  db 7773  richards 5163
+cap=4         splay 3799  db 7940  richards 3501
+cap=3         splay 3885  db 7764  richards 5887
+cap=2         splay 3910  db 7888  richards 5137
+
+但是：同一组基准在 P19 的干净环境下中位数是 splay ~3370 / db ~6300 / richards ~3400；本轮绝对值整体
+偏高 15~50%，richards 在 cap=5 与 cap=3 之间抖动 14%，说明**测量期间宿主机有 ~2 核的持续后台负载**
+（load average 1.96 / 4 核，agent 运行时自身占 1 核），数字不可用于决策。
+
+结论：本轮不采纳任何 cap 变更、不改代码（保持 5da8888/860332b 状态），把这项扫描留到负载干净时重做；
+下一轮优先做 P19 指向的「首次重链即安装扁平多态表」的代码级实现，而不是继续调阈值参数。
