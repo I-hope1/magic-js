@@ -243,6 +243,33 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   `thisObj` 而不是函数，改造后运行时抛 `TypeError: Cannot cast JSObject to MagicJSFunction_N`；
   现有设计中函数实例只能动态绑定，此方向不可行（除非改调用站点的参数布局）。
 
+### P23 boxDouble 定位：只剩 8 个 double 实参站点；三条低成本修法全部被否证
+
+P22 之后重测 DB profile（本机 4 核、交付运行时）：`megaInvoke0` 包含度 **34.2% → 15.9%**（10 个 invoke
+站点从 mega 回到扁平直调表），`megaInvoke1` 20.5% → 20.3%，但 **`ValueConversions.boxDouble` 仍是应用线程
+自身耗时第一项（21.8% → 17.0%）**，其次 `invokeBasic` 6.9%、`isExactShapePair` 3.4%、`shapeIdSelector` 1.5%。
+
+新增 **ABI 签名普查**（`-Dmagic.js.abi.census=true`，默认零开销，随本轮提交）：DB 中含 double 实参的调用点
+只有 **8 个**——`invoke (Object,D)Object` ×6、`new (Object,Object,D)Object` ×2。它们返回 Object，因此不走
+"返回 double 且全 double 实参"才用的 `getDirectFuncDoubleMH`，而是在 `getDirectFuncMH(...).asType(siteType)`
+的适配器里由 `ValueConversions.boxDouble` 装箱。
+
+**否证 1｜调用点侧小整数 Double 缓存装箱**（`JSOps.boxDoubleCached` 0..16 + `filterArguments` 替换 asType）：
+db **+2.5%**、splay +0.5% —— 这 8 个站点的实参多为计算出的 double，缓存零命中而包装层徒增开销。已回退。
+
+**否证 2｜调用点先行 `Double.valueOf` 归一站点类型**（本会话早些时候）：`boxDouble` 21.8% → <2.8%
+（确实搬进调用方字节码）但墙钟中性——分配没减少，只是换了位置。已回退。
+
+**否证 3｜原生 double 实参 + Object 返回的直达入口 `callNDObject`**：给 numeric 函数生成
+`callNDObject(cx, thisObj, D...)`（内部直调 `callNDouble` 方法体、只对返回值装箱），并在 proto-keyed invoke
+快路径上优先绑定。**Test262 门禁 Hard Regressed 34**，全部集中在 `built-ins/Array/prototype/entries|every`
+的回调/迭代器用例，语义性破坏，已整体回退。根因判断：`LOOKUP.findVirtual(clazz, "callNDObject")` 会沿
+**继承链**解析，生成函数类之间存在派生关系，可能绑定到父类里另一个函数的同名方法 → 下一轮改用
+`getDeclaredMethod` + `declaringClass == func.getClass()` 校验（或生成带函数唯一性的入口名）后再接入。
+
+本轮净改动：仅 ABI 签名普查（诊断用、flag 关闭时零开销，543 单测全绿）；引擎调用约定未变，
+正确性证据沿用 P22 全量门禁（PASS 35,951 / +64 / **Hard Regressed 0** / Flips 0）。
+
 ### P22 命中 DeltaBlue 的 megamorphic 降级开关：扇出限流 6 → 16（deltablue −3~10%）
 
 **问题定位**：P21 的 IC census 显示 DeltaBlue 的 9 个热 invoke 站点（`output`/`execute`/`chooseMethod`/

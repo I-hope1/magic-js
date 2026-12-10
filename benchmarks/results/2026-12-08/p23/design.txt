@@ -1,0 +1,51 @@
+=== P23: boxDouble 定位 —— 只剩 8 个原生 double 实参站点，两条低成本修法都被实测否证 ===
+
+背景：P22 把扇出限流默认值 6 -> 16 后重测 DB profile：
+  megaInvoke0 包含度 34.2% -> 15.9%（10 个 invoke 站点从 mega 回到扁平直调表，符合预期）
+  megaInvoke1 20.5% -> 20.3%
+  ValueConversions.boxDouble 仍是应用线程自身耗时第一项：21.8% -> 17.0%
+  invokeBasic 6.9%、isExactShapePair 3.4%、isExactShape 2.3%、shapeIdSelector 1.5%
+
+因此本轮目标是 boxDouble。先加了签名普查（-Dmagic.js.abi.census=true，默认零开销）：
+DB 里"含 double 实参"的调用点只有 8 个：
+  invoke (Ljava/lang/Object;D)Ljava/lang/Object;                 6 个站点
+  new    (Ljava/lang/Object;Ljava/lang/Object;D)Ljava/lang/Object; 2 个站点
+（全部是 return Object，因此不走只有"返回 double 且全 double 实参"才会用的 getDirectFuncDoubleMH，
+ 而是回落 getDirectFuncMH(...).asType(site.type())，在 MH 适配器里由 ValueConversions.boxDouble 装箱。）
+
+--- 否证 1：调用点侧小整数 Double 缓存装箱 ---
+实现 JSOps.boxDoubleCached(d)（0..16 的精确整数复用静态缓存，用 raw bits 比较避开 -0.0），
+用 MethodHandles.filterArguments 在 invoke 快路径上替换 asType 装箱。实测（4 reps）：
+  db +2.5%、splay +0.5%、richards 噪声内
+即 DB 这 8 个站点的实参不是小整数（多为计算出的 double），缓存零命中而 filter 包装徒增开销。
+已回退（JSOps/JSLinker 相关改动全部撤销）。
+
+--- 否证 2（上一轮）：调用点先行 Double.valueOf 归一站点类型 ---
+boxDouble 从 21.8% 降到 <2.8%（确实搬进调用方字节码），但墙钟中性：分配没有减少，只是换了位置。
+
+--- 结论与下一轮设计（按用户建议的"按需生成原生重载入口"）---
+真正的修法必须让 double 实参以原生 double 进入函数体，且保留 Object 返回：
+  1) arity1 + 全 double 实参（6 个站点）：函数若为 numeric（isNumFunc）已有 call1Double(…,D)D 方法体，
+     只需再生成一个 Object 返回的桥接 call1DObject(cx,recv,D) -> Object（内部调 call1Double，返回装箱）；
+     非 numeric 函数则需"double 形参 + Object 返回"的独立方法体（primCtx 里 declareLocal(param, DOUBLE)、
+     ctx.isDoubleSpecializedMethod=false 即可让 return 走 ARETURN，不需要重写编译器）。
+  2) arity2 混合 (Object,Object,D)（2 个站点，new 构造器）：需要部分数值化方法体
+     （param2 声明为 DOUBLE，param1 保持 Object，返回 Object 模式），这需要每类签名各生成一份方法体。
+     这是下一轮的主要工作量。
+  3) 收益上限估计：这 8 个站点承担 17% 的 boxDouble 自身耗时；全部消除可省 1 次 16B 分配/调用。
+
+本轮净改动：仅新增 ABI 签名普查（默认零开销），不改任何调用约定。
+
+--- 否证 3（本轮真正尝试的原生 double ABI 入口，被门禁拦下）---
+实现：numeric 函数（isNumFunc）额外生成 Object 返回 + 全 double 实参的桥接
+      `callNDObject(cx, thisObj, D...)`（内部直接调 callNDouble 方法体、只对返回值装箱），
+      并在 JSLinker 的 proto-keyed invoke 快路径上，当站点 1..arity 形参全为 double 时优先绑定它。
+结果：Test262 全量门禁 **Hard Regressed 34**，全部集中在 built-ins/Array/prototype/entries|every 的
+      迭代器/回调用例，属于语义性破坏，已整体回退（编译器与 Linker 两侧）。
+根因判断（下一轮先验证再动手）：`LOOKUP.findVirtual(clazz, "callNDObject")` 会**沿继承链解析**；
+      生成函数类之间存在派生关系（嵌套函数/提升函数类），因此可能绑定到父类里"另一个函数"的同名方法，
+      用错误的函数体执行 —— 这正好解释数组回调用例的语义破坏。
+      => 下一轮改用 `clazz.getDeclaredMethod(...)` 并校验 declaringClass == func.getClass()（或
+         生成带函数唯一签名的入口名），确认只命中本函数体后再接入；接入后必须立即跑门禁。
+补充：本轮 callNDObject 的耗时 A/B 数据不可用——测量时 Test262 门禁在后台占用 CPU，
+      richards 同 jar 抖动达 3342~7512 ms；后续所有 A/B 必须确保宿主机无门禁/构建并行。

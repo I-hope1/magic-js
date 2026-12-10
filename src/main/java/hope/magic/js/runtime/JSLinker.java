@@ -388,6 +388,37 @@ public class JSLinker {
 		return site;
 	}
 
+	// ─── 诊断（P23）：按站点签名统计调用点形状，用于定位 boxDouble 的分配来源（默认零开销）───
+	static final boolean ABI_CENSUS = Boolean.getBoolean("magic.js.abi.census");
+	private static final java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.atomic.LongAdder> ABI_SIGS =
+	 ABI_CENSUS ? new java.util.concurrent.ConcurrentHashMap<>() : null;
+
+	static {
+		if (ABI_CENSUS) {
+			Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+				java.util.List<java.util.Map.Entry<String, java.util.concurrent.atomic.LongAdder>> es =
+				 new java.util.ArrayList<>(ABI_SIGS.entrySet());
+				es.sort((a, b) -> Long.compare(b.getValue().sum(), a.getValue().sum()));
+				System.err.println("=== ABI_CENSUS_BEGIN ===");
+				int shown = 0;
+				for (var e : es) {
+					if (shown++ >= 40) break;
+					System.err.printf("  %-58s %d%n", e.getKey(), e.getValue().sum());
+				}
+			}, "magic-abi-census"));
+		}
+	}
+
+	static void abiCensus(String kind, MethodType type) {
+		if (!ABI_CENSUS) return;
+		boolean boxy = false;
+		for (int i = 0; i < type.parameterCount(); i++) {
+			if (type.parameterType(i) == double.class) { boxy = true; break; }
+		}
+		if (!boxy) return;
+		ABI_SIGS.computeIfAbsent(kind + " " + type.toMethodDescriptorString(), k -> new java.util.concurrent.atomic.LongAdder()).increment();
+	}
+
 	public static CallSite bootstrapInvoke(
 	 MethodHandles.Lookup caller,
 	 String name,
@@ -396,6 +427,7 @@ public class JSLinker {
 	) {
 		MethodHandle megamorphic = MethodHandles.insertArguments(InvokeMH.INVOKE_GENERIC, 2, methodName)
 		 .asCollector(1, Object[].class, type.parameterCount() - 1);
+		abiCensus("invoke", type);
 		ChainedCallSite site = new ChainedCallSite(type, megamorphic);
 		site.setInvokeMethodName(methodName);
 		site.setOwnerClass(caller.lookupClass());
@@ -416,6 +448,7 @@ public class JSLinker {
 	) {
 		MethodHandle megamorphic = MethodHandles.insertArguments(InvokeMH.INVOKE_DOUBLE_GENERIC, 2, methodName)
 		 .asCollector(1, Object[].class, type.parameterCount() - 1);
+		abiCensus("invokeDouble", type);
 		ChainedCallSite site = new ChainedCallSite(type, megamorphic);
 		site.setInvokeMethodName(methodName);
 		site.setOwnerClass(caller.lookupClass());
@@ -434,6 +467,7 @@ public class JSLinker {
 	 String name,
 	 MethodType type
 	) {
+		abiCensus("new", type);
 		MethodHandle    megamorphic = InvokeMH.NEW_GENERIC.asCollector(1, Object[].class, type.parameterCount() - 1);
 		ChainedCallSite site        = new ChainedCallSite(type, megamorphic);
 		if (ChainedCallSite.CENSUS) site.setCensusTag("new", "new");
