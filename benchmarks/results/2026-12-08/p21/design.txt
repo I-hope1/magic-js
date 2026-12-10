@@ -13,3 +13,14 @@ DB（oct_deltablue）站点画像：sites=536
       说明"重编译放大"来自被这些站点内联的大方法（一次 setTarget 作废多个调用者），而不是站点数量本身。
       下一步应针对 getProp/setProp 的 flatPoly/offsetEqPoly 站点做"首次重链即装表"的定点实验，
       并用 relink 数与 not-entrant 数同时验收。
+
+=== 重链站点明细（43 个 relink=1，取自完整 census-db.txt）===
+按 kind 归纳：
+  * setProp 39 个：几乎全是 octane 运行器/框架的**一次性 setup 属性**（CountBenchmarks / RunSuites /
+    NotifyError / GeometricMean / Setup / TearDown / config / suites / version ...），state=unlinked depth=0，
+    属于冷路径，重链无害（只影响启动阶段）。
+  * invoke 9 个：`output`(6 次) / `execute` / `chooseMethod` / `markInputs` / `inputsKnown` /
+    `recalculate` / `satisfy` / `addConstraint` —— 全部是 DeltaBlue 的热方法调用点。
+结论：真正值得动的只有 **DeltaBlue 的 invoke 站点**（尤其 `output`，6 次重链），它们把内联了这些调用的
+      大函数（DeltaBlue 的 propagate/execute 链）反复作废，才是 548 次 made-not-entrant 的来源。
+下一步：只针对这些 invoke 站点做"首次重链即装扁平表/直接目标"的定点实验，冷站点保持现状。

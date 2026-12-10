@@ -15,3 +15,214 @@ RELINK_HIST={0=493, 1=43}
 JSPOLYGUARDS={adaptiveUnder64=29, adaptiveOver64Mega=0, polyGetMiss=0, polySetMiss=0, switchGetMiss=0, switchSetMiss=0, switchInvokeMiss=22}
 NOTABLE_SITES (count=107):
   getProp        determinedBy       state=mono         depth=1 poly=1 inv=0 offEq=false relink=0 shapes=[131:O@2]
+  getProp        determinedBy       state=mono         depth=1 poly=1 inv=0 offEq=false relink=0 shapes=[131:O@2]
+  getProp        determinedBy       state=mono         depth=1 poly=1 inv=0 offEq=false relink=0 shapes=[131:O@2]
+  getProp        myOutput           state=offsetEqPoly depth=1 poly=2 inv=0 offEq=true relink=0 shapes=[140:O@1,144:O@1]
+  getProp        myOutput           state=offsetEqPoly depth=1 poly=2 inv=0 offEq=true relink=0 shapes=[140:O@1,144:O@1]
+  getProp        myOutput           state=offsetEqPoly depth=1 poly=2 inv=0 offEq=true relink=0 shapes=[140:O@1,144:O@1]
+  getProp        myOutput           state=offsetEqPoly depth=1 poly=2 inv=0 offEq=true relink=0 shapes=[140:O@1,144:O@1]
+  getProp        myOutput           state=offsetEqPoly depth=1 poly=2 inv=0 offEq=true relink=0 shapes=[140:O@1,144:O@1]
+  getProp        myOutput           state=offsetEqPoly depth=1 poly=2 inv=0 offEq=true relink=0 shapes=[140:O@1,144:O@1]
+  getProp        myOutput           state=offsetEqPoly depth=1 poly=2 inv=0 offEq=true relink=0 shapes=[140:O@1,144:O@1]
+  getProp        satisfied          state=offsetEqPoly depth=1 poly=2 inv=0 offEq=true relink=0 shapes=[140:O@2,144:O@2]
+  getProp        strength           state=flatPoly     depth=1 poly=2 inv=0 offEq=false relink=0 shapes=[136:O@0,153:O@3]
+  getProp        strength           state=flatPoly     depth=1 poly=2 inv=0 offEq=false relink=0 shapes=[136:O@0,153:O@3]
+  getProp        strength           state=flatPoly     depth=1 poly=2 inv=0 offEq=false relink=0 shapes=[136:O@0,153:O@3]
+  getProp        strength           state=offsetEqPoly depth=1 poly=2 inv=0 offEq=true relink=0 shapes=[140:O@0,144:O@0]
+  getProp        v1                 state=flatPoly     depth=1 poly=2 inv=0 offEq=false relink=0 shapes=[136:O@1,153:O@4]
+  getProp        v1                 state=flatPoly     depth=1 poly=2 inv=0 offEq=false relink=0 shapes=[136:O@1,153:O@4]
+  getProp        v1                 state=flatPoly     depth=1 poly=2 inv=0 offEq=false relink=0 shapes=[136:O@1,153:O@4]
+  getProp        v1                 state=flatPoly     depth=1 poly=2 inv=0 offEq=false relink=0 shapes=[136:O@1,153:O@4]
+  getProp        v1                 state=flatPoly     depth=1 poly=2 inv=0 offEq=false relink=0 shapes=[136:O@1,153:O@4]
+  getProp        v1                 state=flatPoly     depth=1 poly=2 inv=0 offEq=false relink=0 shapes=[136:O@1,153:O@4]
+  getProp        v1                 state=flatPoly     depth=1 poly=2 inv=0 offEq=false relink=0 shapes=[136:O@1,153:O@4]
+  getProp        v1                 state=flatPoly     depth=1 poly=2 inv=0 offEq=false relink=0 shapes=[136:O@1,153:O@4]
+  getProp        v2                 state=flatPoly     depth=1 poly=2 inv=0 offEq=false relink=0 shapes=[136:O@2,153:O@5]
+  getProp        v2                 state=flatPoly     depth=1 poly=2 inv=0 offEq=false relink=0 shapes=[136:O@2,153:O@5]
+  getProp        v2                 state=flatPoly     depth=1 poly=2 inv=0 offEq=false relink=0 shapes=[136:O@2,153:O@5]
+  getProp        v2                 state=flatPoly     depth=1 poly=2 inv=0 offEq=false relink=0 shapes=[136:O@2,153:O@5]
+  getProp        v2                 state=flatPoly     depth=1 poly=2 inv=0 offEq=false relink=0 shapes=[136:O@2,153:O@5]
+  getProp        v2                 state=flatPoly     depth=1 poly=2 inv=0 offEq=false relink=0 shapes=[136:O@2,153:O@5]
+  invoke         addConstraint      state=mega         depth=1 poly=0 inv=1 offEq=false relink=0 invokeShapes=[140] caller=L605:UnaryConstraint
+  invoke         addConstraint      state=mega         depth=2 poly=0 inv=2 offEq=false relink=1 invokeShapes=[136,153] caller=L734:BinaryConstraint
+  invoke         addToGraph         state=flatPoly     depth=4 poly=0 inv=4 offEq=false relink=0 invokeShapes=[136,140,144,153] caller=L553:<anonymous>
+  invoke         chooseMethod       state=mega         depth=4 poly=0 inv=4 offEq=false relink=1 invokeShapes=[136,140,144,153] caller=L565:<anonymous>
+  invoke         execute            state=mega         depth=3 poly=0 inv=3 offEq=false relink=1 invokeShapes=[144,136,153] caller=L1166:<anonymous>
+  invoke         input              state=flatPoly     depth=2 poly=0 inv=2 offEq=false relink=0 invokeShapes=[136,153] caller=L790:<anonymous>
+  invoke         input              state=flatPoly     depth=2 poly=0 inv=2 offEq=false relink=0 invokeShapes=[136,153] caller=L827:<anonymous>
+  invoke         inputsKnown        state=mega         depth=3 poly=0 inv=3 offEq=false relink=1 invokeShapes=[144,136,153] caller=L1041:<anonymous>
+  invoke         isInput            state=flatPoly     depth=2 poly=0 inv=2 offEq=false relink=0 invokeShapes=[140,144] caller=L654:<anonymous>
+  invoke         isSatisfied        state=flatPoly     depth=2 poly=0 inv=2 offEq=false relink=0 invokeShapes=[140,153] caller=L1105:<anonymous>
+  invoke         isSatisfied        state=flatPoly     depth=2 poly=0 inv=2 offEq=false relink=0 invokeShapes=[140,153] caller=L1105:<anonymous>
+  invoke         isSatisfied        state=flatPoly     depth=3 poly=0 inv=3 offEq=false relink=0 invokeShapes=[136,140,153] caller=L1131:<anonymous>
+  invoke         isSatisfied        state=flatPoly     depth=4 poly=0 inv=4 offEq=false relink=0 invokeShapes=[136,140,144,153] caller=L565:<anonymous>
+  invoke         markInputs         state=mega         depth=4 poly=0 inv=4 offEq=false relink=1 invokeShapes=[136,140,144,153] caller=L565:<anonymous>
+  invoke         markUnsatisfied    state=flatPoly     depth=3 poly=0 inv=3 offEq=false relink=0 invokeShapes=[136,140,153] caller=L565:<anonymous>
+  invoke         output             state=mega         depth=3 poly=0 inv=3 offEq=false relink=1 invokeShapes=[144,136,153] caller=L1041:<anonymous>
+  invoke         output             state=mega         depth=3 poly=0 inv=3 offEq=false relink=1 invokeShapes=[144,136,153] caller=L1041:<anonymous>
+  invoke         output             state=mega         depth=3 poly=0 inv=3 offEq=false relink=1 invokeShapes=[144,136,153] caller=L1041:<anonymous>
+  invoke         output             state=mega         depth=4 poly=0 inv=4 offEq=false relink=1 invokeShapes=[136,140,144,153] caller=L1084:<anonymous>
+  invoke         output             state=mega         depth=4 poly=0 inv=4 offEq=false relink=1 invokeShapes=[136,140,144,153] caller=L1084:<anonymous>
+  invoke         output             state=mega         depth=4 poly=0 inv=4 offEq=false relink=1 invokeShapes=[136,140,144,153] caller=L565:<anonymous>
+  invoke         recalculate        state=mega         depth=3 poly=0 inv=3 offEq=false relink=1 invokeShapes=[136,140,144] caller=L1084:<anonymous>
+  invoke         satisfy            state=mega         depth=1 poly=0 inv=1 offEq=false relink=0 invokeShapes=[136] caller=L981:<anonymous>
+  invoke         satisfy            state=mega         depth=2 poly=0 inv=2 offEq=false relink=1 invokeShapes=[136,140] caller=L981:<anonymous>
+  new            new                state=mega         depth=6 poly=0 inv=0 offEq=false relink=0 
+  other                             state=flatPoly     depth=2 poly=0 inv=0 offEq=false relink=0 
+  other                             state=flatPoly     depth=2 poly=0 inv=0 offEq=false relink=0 
+  other                             state=flatPoly     depth=2 poly=0 inv=0 offEq=false relink=0 
+  other                             state=flatPoly     depth=2 poly=0 inv=0 offEq=false relink=0 
+  other                             state=flatPoly     depth=2 poly=0 inv=0 offEq=false relink=0 
+  other                             state=flatPoly     depth=2 poly=0 inv=0 offEq=false relink=0 
+  other                             state=flatPoly     depth=2 poly=0 inv=0 offEq=false relink=0 
+  propEq         determinedBy       state=mono         depth=1 poly=0 inv=0 offEq=false relink=0 
+  setProp        CountBenchmarks    state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        FormatScore        state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        GeometricMean      state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        GeometricMeanLatency state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        GeometricMeanTime  state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        NotifyError        state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        NotifyResult       state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        NotifySkipped      state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        NotifyStep         state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        ResetRNG           state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        RunSingleBenchmark state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        RunStep            state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        RunSuites          state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        Setup              state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        TearDown           state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        benchmarks         state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        config             state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        determinedBy       state=mono         depth=1 poly=0 inv=0 offEq=false relink=0 
+  setProp        determinedBy       state=mono         depth=1 poly=1 inv=0 offEq=false relink=0 shapes=[131:O@2]
+  setProp        determinedBy       state=mono         depth=1 poly=1 inv=0 offEq=false relink=0 shapes=[131:O@2]
+  setProp        determinedBy       state=mono         depth=1 poly=1 inv=0 offEq=false relink=0 shapes=[131:O@2]
+  setProp        deterministicIterations state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        direction          state=flatPoly     depth=1 poly=2 inv=0 offEq=false relink=0 shapes=[136:D@3,153:D@0]
+  setProp        direction          state=flatPoly     depth=1 poly=2 inv=0 offEq=false relink=0 shapes=[136:D@3,153:D@0]
+  setProp        direction          state=flatPoly     depth=1 poly=2 inv=0 offEq=false relink=0 shapes=[136:D@3,153:D@0]
+  setProp        doDeterministic    state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        doWarmup           state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        minIterations      state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        myOutput           state=flatPoly     depth=2 poly=0 inv=0 offEq=false relink=0 
+  setProp        name               state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        name               state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        now                state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        reference          state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        rmsResult          state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        run                state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        satisfied          state=flatPoly     depth=2 poly=0 inv=0 offEq=false relink=0 
+  setProp        satisfied          state=offsetEqPoly depth=1 poly=2 inv=0 offEq=true relink=0 shapes=[140:O@2,144:O@2]
+  setProp        satisfied          state=offsetEqPoly depth=1 poly=2 inv=0 offEq=true relink=0 shapes=[140:O@2,144:O@2]
+  setProp        satisfied          state=offsetEqPoly depth=1 poly=2 inv=0 offEq=true relink=0 shapes=[140:O@2,144:O@2]
+  setProp        strength           state=flatPoly     depth=4 poly=0 inv=0 offEq=false relink=0 
+  setProp        suites             state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        v1                 state=flatPoly     depth=2 poly=0 inv=0 offEq=false relink=0 
+  setProp        v2                 state=flatPoly     depth=2 poly=0 inv=0 offEq=false relink=0 
+  setProp        valueOf            state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+  setProp        version            state=unlinked     depth=0 poly=0 inv=0 offEq=false relink=1 
+=== IC_CENSUS_END ===
+=== FUNCTION_MAP_BEGIN (count=102) ===
+hope.magic.gen.MagicJSFunction_10 -> UnaryConstraint @ eval.js:605
+hope.magic.gen.MagicJSFunction_100 -> <anonymous> @ eval.js:1154
+hope.magic.gen.MagicJSFunction_101 -> <anonymous> @ eval.js:1158
+hope.magic.gen.MagicJSFunction_102 -> <anonymous> @ eval.js:1162
+hope.magic.gen.MagicJSFunction_103 -> <anonymous> @ eval.js:1166
+hope.magic.gen.MagicJSFunction_11 -> StayConstraint @ eval.js:686
+hope.magic.gen.MagicJSFunction_12 -> EditConstraint @ eval.js:704
+hope.magic.gen.MagicJSFunction_13 -> BinaryConstraint @ eval.js:734
+hope.magic.gen.MagicJSFunction_14 -> ScaleConstraint @ eval.js:848
+hope.magic.gen.MagicJSFunction_15 -> EqualityConstraint @ eval.js:907
+hope.magic.gen.MagicJSFunction_16 -> Variable @ eval.js:930
+hope.magic.gen.MagicJSFunction_17 -> Planner @ eval.js:963
+hope.magic.gen.MagicJSFunction_18 -> Plan @ eval.js:1150
+hope.magic.gen.MagicJSFunction_19 -> chainTest @ eval.js:1190
+hope.magic.gen.MagicJSFunction_2 -> Benchmark @ eval.js:50
+hope.magic.gen.MagicJSFunction_20 -> projectionTest @ eval.js:1224
+hope.magic.gen.MagicJSFunction_21 -> change @ eval.js:1255
+hope.magic.gen.MagicJSFunction_22 -> deltaBlue @ eval.js:1270
+hope.magic.gen.MagicJSFunction_23 -> <anonymous> @ eval.js:31
+hope.magic.gen.MagicJSFunction_24 -> <anonymous> @ eval.js:76
+hope.magic.gen.MagicJSFunction_25 -> <anonymous> @ eval.js:112
+hope.magic.gen.MagicJSFunction_26 -> <anonymous> @ eval.js:119
+hope.magic.gen.MagicJSFunction_27 -> <anonymous> @ eval.js:120
+hope.magic.gen.MagicJSFunction_28 -> <anonymous> @ eval.js:122
+hope.magic.gen.MagicJSFunction_29 -> <anonymous> @ eval.js:140
+hope.magic.gen.MagicJSFunction_3 -> <anonymous> @ eval.js:56
+hope.magic.gen.MagicJSFunction_30 -> RunStep @ eval.js:147
+hope.magic.gen.MagicJSFunction_31 -> <anonymous> @ eval.js:179
+hope.magic.gen.MagicJSFunction_32 -> <anonymous> @ eval.js:190
+hope.magic.gen.MagicJSFunction_33 -> <anonymous> @ eval.js:200
+hope.magic.gen.MagicJSFunction_34 -> <anonymous> @ eval.js:210
+hope.magic.gen.MagicJSFunction_35 -> <anonymous> @ eval.js:229
+hope.magic.gen.MagicJSFunction_36 -> <anonymous> @ eval.js:239
+hope.magic.gen.MagicJSFunction_37 -> <anonymous> @ eval.js:247
+hope.magic.gen.MagicJSFunction_38 -> <anonymous> @ eval.js:269
+hope.magic.gen.MagicJSFunction_39 -> <anonymous> @ eval.js:278
+hope.magic.gen.MagicJSFunction_4 -> <anonymous> @ eval.js:57
+hope.magic.gen.MagicJSFunction_40 -> <anonymous> @ eval.js:290
+hope.magic.gen.MagicJSFunction_41 -> Measure @ eval.js:299
+hope.magic.gen.MagicJSFunction_42 -> <anonymous> @ eval.js:340
+hope.magic.gen.MagicJSFunction_43 -> RunNextSetup @ eval.js:353
+hope.magic.gen.MagicJSFunction_44 -> RunNextBenchmark @ eval.js:367
+hope.magic.gen.MagicJSFunction_45 -> RunNextTearDown @ eval.js:378
+hope.magic.gen.MagicJSFunction_46 -> <anonymous> @ eval.js:441
+hope.magic.gen.MagicJSFunction_47 -> Inheriter @ eval.js:442
+hope.magic.gen.MagicJSFunction_48 -> <anonymous> @ eval.js:453
+hope.magic.gen.MagicJSFunction_49 -> <anonymous> @ eval.js:457
+hope.magic.gen.MagicJSFunction_5 -> BenchmarkResult @ eval.js:67
+hope.magic.gen.MagicJSFunction_50 -> <anonymous> @ eval.js:461
+hope.magic.gen.MagicJSFunction_51 -> <anonymous> @ eval.js:465
+hope.magic.gen.MagicJSFunction_52 -> <anonymous> @ eval.js:469
+hope.magic.gen.MagicJSFunction_53 -> <anonymous> @ eval.js:499
+hope.magic.gen.MagicJSFunction_54 -> <anonymous> @ eval.js:503
+hope.magic.gen.MagicJSFunction_55 -> <anonymous> @ eval.js:507
+hope.magic.gen.MagicJSFunction_56 -> <anonymous> @ eval.js:511
+hope.magic.gen.MagicJSFunction_57 -> <anonymous> @ eval.js:515
+hope.magic.gen.MagicJSFunction_58 -> <anonymous> @ eval.js:553
+hope.magic.gen.MagicJSFunction_59 -> <anonymous> @ eval.js:565
+hope.magic.gen.MagicJSFunction_6 -> BenchmarkSuite @ eval.js:85
+hope.magic.gen.MagicJSFunction_60 -> <anonymous> @ eval.js:583
+hope.magic.gen.MagicJSFunction_61 -> <anonymous> @ eval.js:593
+hope.magic.gen.MagicJSFunction_62 -> <anonymous> @ eval.js:617
+hope.magic.gen.MagicJSFunction_63 -> <anonymous> @ eval.js:626
+hope.magic.gen.MagicJSFunction_64 -> <anonymous> @ eval.js:634
+hope.magic.gen.MagicJSFunction_65 -> <anonymous> @ eval.js:638
+hope.magic.gen.MagicJSFunction_66 -> <anonymous> @ eval.js:645
+hope.magic.gen.MagicJSFunction_67 -> <anonymous> @ eval.js:654
+hope.magic.gen.MagicJSFunction_68 -> <anonymous> @ eval.js:663
+hope.magic.gen.MagicJSFunction_69 -> <anonymous> @ eval.js:667
+hope.magic.gen.MagicJSFunction_7 -> OrderedCollection @ eval.js:449
+hope.magic.gen.MagicJSFunction_70 -> <anonymous> @ eval.js:671
+hope.magic.gen.MagicJSFunction_71 -> <anonymous> @ eval.js:692
+hope.magic.gen.MagicJSFunction_72 -> <anonymous> @ eval.js:713
+hope.magic.gen.MagicJSFunction_73 -> <anonymous> @ eval.js:717
+hope.magic.gen.MagicJSFunction_74 -> <anonymous> @ eval.js:749
+hope.magic.gen.MagicJSFunction_75 -> <anonymous> @ eval.js:774
+hope.magic.gen.MagicJSFunction_76 -> <anonymous> @ eval.js:783
+hope.magic.gen.MagicJSFunction_77 -> <anonymous> @ eval.js:790
+hope.magic.gen.MagicJSFunction_78 -> <anonymous> @ eval.js:797
+hope.magic.gen.MagicJSFunction_79 -> <anonymous> @ eval.js:804
+hope.magic.gen.MagicJSFunction_8 -> Strength @ eval.js:494
+hope.magic.gen.MagicJSFunction_80 -> <anonymous> @ eval.js:813
+hope.magic.gen.MagicJSFunction_81 -> <anonymous> @ eval.js:823
+hope.magic.gen.MagicJSFunction_82 -> <anonymous> @ eval.js:827
+hope.magic.gen.MagicJSFunction_83 -> <anonymous> @ eval.js:832
+hope.magic.gen.MagicJSFunction_84 -> <anonymous> @ eval.js:860
+hope.magic.gen.MagicJSFunction_85 -> <anonymous> @ eval.js:866
+hope.magic.gen.MagicJSFunction_86 -> <anonymous> @ eval.js:872
+hope.magic.gen.MagicJSFunction_87 -> <anonymous> @ eval.js:880
+hope.magic.gen.MagicJSFunction_88 -> <anonymous> @ eval.js:893
+hope.magic.gen.MagicJSFunction_89 -> <anonymous> @ eval.js:916
+hope.magic.gen.MagicJSFunction_9 -> Constraint @ eval.js:546
+hope.magic.gen.MagicJSFunction_90 -> <anonymous> @ eval.js:944
+hope.magic.gen.MagicJSFunction_91 -> <anonymous> @ eval.js:951
+hope.magic.gen.MagicJSFunction_92 -> <anonymous> @ eval.js:981
+hope.magic.gen.MagicJSFunction_93 -> <anonymous> @ eval.js:999
+hope.magic.gen.MagicJSFunction_94 -> <anonymous> @ eval.js:1018
+hope.magic.gen.MagicJSFunction_95 -> <anonymous> @ eval.js:1041
+hope.magic.gen.MagicJSFunction_96 -> <anonymous> @ eval.js:1060
+hope.magic.gen.MagicJSFunction_97 -> <anonymous> @ eval.js:1084
+hope.magic.gen.MagicJSFunction_98 -> <anonymous> @ eval.js:1105
+hope.magic.gen.MagicJSFunction_99 -> <anonymous> @ eval.js:1131
+=== FUNCTION_MAP_END ===
