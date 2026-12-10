@@ -482,11 +482,9 @@ public class JSJavaInterop {
 			Class<?>[]   paramTypes = c.getParameterTypes();
 			int          arity      = paramTypes.length;
 			MethodHandle adapted    = mh;
-			for (int i = 0; i < paramTypes.length; i++) {
-				MethodHandle filter = getArgumentFilter(paramTypes[i]);
-				if (filter != null) {
-					adapted = MethodHandles.filterArguments(adapted, i, filter);
-				}
+			MethodHandle[] filters  = argumentFilters(paramTypes, 0);
+			if (filters != null) {
+				adapted = MethodHandles.filterArguments(adapted, 0, filters);
 			}
 			MethodHandle genericMh = adapted.asType(MethodType.genericMethodType(arity));
 			MethodHandle spreader  = genericMh.asSpreader(Object[].class, arity);
@@ -495,6 +493,25 @@ public class JSJavaInterop {
 		} catch (Throwable e) {
 			throw new RuntimeException(e);
 		}
+	}
+
+	/**
+	 * 构建参数过滤器数组（null 表示该位置不做转换），供单次
+	 * {@link MethodHandles#filterArguments(MethodHandle, int, MethodHandle[])} 使用：
+	 * 逐位套娃会为每个参数各生成一层 LambdaForm 适配器隐藏类，数组形式只生成一层。
+	 * 全部位置都无需转换时返回 null，调用方跳过过滤。
+	 */
+	static MethodHandle[] argumentFilters(Class<?>[] paramTypes, int unused) {
+		MethodHandle[] filters = new MethodHandle[paramTypes.length];
+		boolean        any     = false;
+		for (int i = 0; i < paramTypes.length; i++) {
+			MethodHandle filter = getArgumentFilter(paramTypes[i]);
+			if (filter != null) {
+				filters[i] = filter;
+				any        = true;
+			}
+		}
+		return any ? filters : null;
 	}
 
 	public static MethodHandle getConstructorSpreader(Class<?> clazz, int arity) {
@@ -717,11 +734,9 @@ public class JSJavaInterop {
 			MethodHandle mh         = Magic.lookup.unreflect(targetMethod);
 			MethodHandle adapted    = isStatic ? MethodHandles.dropArguments(mh, 0, Object.class) : mh;
 			Class<?>[]   paramTypes = targetMethod.getParameterTypes();
-			for (int i = 0; i < paramTypes.length; i++) {
-				MethodHandle filter = getArgumentFilter(paramTypes[i]);
-				if (filter != null) {
-					adapted = MethodHandles.filterArguments(adapted, 1 + i, filter);
-				}
+			MethodHandle[] filters  = argumentFilters(paramTypes, 0);
+			if (filters != null) {
+				adapted = MethodHandles.filterArguments(adapted, 1, filters);
 			}
 			if (targetMethod.getReturnType() == void.class) {
 				adapted = MethodHandles.filterReturnValue(adapted, MethodHandles.constant(Object.class, JSUndefined.INSTANCE));

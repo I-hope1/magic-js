@@ -1,0 +1,10 @@
+3038845:
+ClassLoader         Parent              CLD*               Classes   ChunkSz   BlockSz  Type
+0x000001e0001d8968  0x000001e0001d8e88  0x0000f2ae781278b0     409   2948096   2944664  jdk.internal.loader.ClassLoaders$AppClassLoader
+0x000001e0001d8e88  0x0000000000000000  0x0000f2ae781271c0       0         0         0  jdk.internal.loader.ClassLoaders$PlatformClassLoader
+0x000001e001051d80  0x000001e0001d8968  0x0000f2ae783c6b80      49    260096    240632  hope.magic.js.compiler.JSCompiler$ScriptClassLoader
+0x0000000000000000  0x0000000000000000  0x0000f2ae7811de60    1491   4456448   2194336  <boot class loader>
+                                                               395   1242112    779208   + hidden classes
+Total = 4                                                     2344   8906752   6158840  
+ChunkSz: Total size of all allocated metaspace chunks
+BlockSz: Total size of all allocated metaspace blocks (each chunk has several blocks)

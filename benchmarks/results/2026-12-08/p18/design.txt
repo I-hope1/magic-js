@@ -1,0 +1,38 @@
+=== P18: 常驻内存（Shape 数组/调用点记录数组）+ MH 适配器清理 ===
+
+按 jcmd 现场诊断（VM.classloader_stats / GC.class_histogram，交付运行时 -XX:+UseZGC
+-XX:+ZGenerational -XX:-UseCompressedOops 下跑 oct_deltablue / oct_splay_long）逐项处理：
+
+1) JSShape.PRECOMPUTED_SHAPES 定长 65536 预分配 -> 小容量起步 + 几何扩容（2x，上限 65536）
+   非压缩指针下单个 JSShape[65536] 就是 524,288 B，而实际只用到前几十项。
+   实测 GC.class_histogram 中 [Lhope.magic.js.runtime.JSShape;：
+     P17:  203 个数组 / 535,616 B（堆内第 5 名）
+     P18:   92 个数组 /   5,624 B（第 61 名）      => -530 KB（-99%）
+   （其余 91 个是真正记录过 shape 的 ChainedCallSite.recordedShapes）
+
+2) ChainedCallSite.recordedShapes / recordedEntries 惰性化
+   原先每个调用点固定分配 2 × JSShape[5]/long[5]（各 56B）；改为首次 recordShape 时才分配。
+
+3) 撤掉 adaptCallTarget（P15 引入）
+   它把 asType 的通用装箱适配器换成 filterArguments + 直接装箱句柄，但目标 JSFunction.callN 的形参仍是
+   Object，Double 照样要分配；稳态实测收益为 0，却会在每次站点安装时多生成一层 LambdaForm 适配器。
+   已恢复 callMh.asType(site.type()) / exactFuncCall.asType(site.type())。
+
+4) 参数过滤从「逐位套娃」改为「单次数组形 filterArguments(mh, startPos, filters[])」
+   涉及 JSLinker（Java 互操作参数适配）、JSJavaInterop（构造函数/方法 spreader 两处）、
+   MagicJIT（ctor invoker / direct ctor stub / direct method stub 三处），null 表示该位置恒等。
+   语义等价，但每处只生成一层适配器节点而不是每个参数一层。
+
+=== 实测 ===
+内存（jcmd GC.class_histogram，splay_long 运行中 2s 采样）：
+  [LJSShape;  535,616 B -> 5,624 B   （-99%，约 -530 KB 常驻）
+隐藏类 / Metaspace（同一时刻 VM.classloader_stats）：
+  hidden classes 398 -> 395，类总数 2345 -> 2344，Metaspace 8.95 MB -> 8.91 MB  => 基本持平
+  => 结论：这 500 个 hidden class 主要来自核心 MH 机制（Bsm + 守卫 LambdaForm），不是我们这几处
+     filterArguments 循环；C2 编译线程占比也基本不变（36.7% -> 36.4%）。要真正压低它，需要减少
+     BSM 调用形状的种类/数量（例如合并 site 类型、复用已适配句柄），留待后续。
+真实基准（同会话交错 A/B，5 reps 中位数，交付运行时）：
+  oct_splay_long    P17 3356 -> P18 3354 ms (-0.1%)
+  oct_deltablue     P17 6360 -> P18 6284 ms (-1.2%)
+  oct_richards_long P17 3396 -> P18 3388 ms (-0.2%)
+  => 吞吐中性（本轮目标是常驻内存与适配器结构，不是稳态吞吐）。

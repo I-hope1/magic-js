@@ -44,7 +44,10 @@ public final class JSShape {
 	// 语义化控制常量
 	@Deprecated
 	public static final int  BITMASK_MAX_SHAPES          = 64;
+	/** 预计算 shape 表的上限（仅作硬上限说明；实际数组按需几何扩容，避免 512KB 常驻预分配）。 */
 	public static final int  PRECOMPUTED_SHAPES_CAPACITY = 65536;
+	/** 初始容量：绝大多数脚本只注册几十个 shape，固定 65536 会在非压缩指针下单数组常驻 512KB。 */
+	private static final int PRECOMPUTED_SHAPES_INITIAL = 64;
 	public static final int  INLINE_PROPERTY_CAPACITY    = 8;
 	public static final int  TRANSITION_TYPE_SHIFT       = 6;
 	public static final int  TRANSITION_TYPE_MASK        = 0x3F;
@@ -62,7 +65,7 @@ public final class JSShape {
 	public static final byte FLAG_NOT_CONFIGURABLE = 1 << 5; // 0x20: 不可配置 (configurable: false)
 	public static final byte TYPE_MASK             = 0x03;   // 基础类型掩码
 
-	public static volatile JSShape[]     PRECOMPUTED_SHAPES = new JSShape[PRECOMPUTED_SHAPES_CAPACITY];
+	public static volatile JSShape[]     PRECOMPUTED_SHAPES = new JSShape[PRECOMPUTED_SHAPES_INITIAL];
 	private static final   AtomicInteger PRECOMPUTED_ID     = new AtomicInteger(0);
 
 	/** 返回预计算的Shape数组索引，确保并发安全发布 (JMM Safe Publication) */
@@ -70,7 +73,11 @@ public final class JSShape {
 		int       id  = PRECOMPUTED_ID.getAndIncrement();
 		JSShape[] arr = PRECOMPUTED_SHAPES;
 		if (id >= arr.length) {
-			arr = Arrays.copyOf(arr, Math.max(arr.length * 2, id + 1));
+			// 几何扩容（2x），上限 PRECOMPUTED_SHAPES_CAPACITY；只有真的注册了这么多 shape 才付出这份内存
+			arr = Arrays.copyOf(arr, Math.min(PRECOMPUTED_SHAPES_CAPACITY, Math.max(arr.length * 2, id + 1)));
+			if (id >= arr.length) {
+				throw new IllegalStateException("PRECOMPUTED_SHAPES capacity exceeded: " + PRECOMPUTED_SHAPES_CAPACITY);
+			}
 		}
 		arr[id] = shape;
 		PRECOMPUTED_SHAPES = arr; // 保证元素写入在 volatile 写 (Release 屏障) 之前完成

@@ -243,6 +243,34 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   `thisObj` 而不是函数，改造后运行时抛 `TypeError: Cannot cast JSObject to MagicJSFunction_N`；
   现有设计中函数实例只能动态绑定，此方向不可行（除非改调用站点的参数布局）。
 
+### P18 常驻内存：Shape 数组预分配与调用点记录数组（`[LJSShape;` 535 KB → 5.6 KB），MH 适配器清理
+
+按 `jcmd VM.classloader_stats / GC.class_histogram`（交付运行时：分代 ZGC + `-XX:-UseCompressedOops`）现场诊断逐项处理：
+
+1. **`JSShape.PRECOMPUTED_SHAPES` 定长 65536 预分配 → 小容量起步 + 2x 几何扩容**（上限仍是 65536）。
+   非压缩指针下单个 `JSShape[65536]` 就是 524,288 B，而实际只用到前几十项。
+   `[Lhope.magic.js.runtime.JSShape;`：**203 个数组 / 535,616 B（堆内第 5）→ 92 个数组 / 5,624 B（第 61），
+   -530 KB（-99%）**（其余是真正记录过 shape 的调用点数组）。
+2. **`ChainedCallSite.recordedShapes / recordedEntries` 惰性化**：原先每个调用点固定分配两个 5 槽位数组（各 56B），
+   改为首次 `recordShape` 时才分配。
+3. **撤掉 P15 的 `adaptCallTarget`**：它把 `asType` 的通用装箱适配器换成 `filterArguments` + 直接装箱句柄，但目标
+   `JSFunction.callN` 形参仍是 `Object`，`Double` 照样要分配；稳态收益为 0 而每次站点安装多一层 LambdaForm。
+   已恢复 `callMh.asType(site.type())`。
+4. **参数过滤从「逐位套娃」改为单次数组形 `filterArguments(mh, startPos, filters[])`**（null = 恒等）：
+   `JSLinker`（Java 互操作）、`JSJavaInterop`（构造函数/方法 spreader 两处）、`MagicJIT`（ctor invoker、
+   direct ctor stub、direct method stub 三处）。
+
+实测：
+- 内存（splay_long 运行中 jcmd 采样）：`[LJSShape;` **535,616 B → 5,624 B（-99%）**；
+- 隐藏类/Metaspace：398 → 395 个 hidden class、类总数 2345 → 2344、Metaspace 8.95 → 8.91 MB —— **基本持平**。
+  说明这 ~500 个 hidden class 主要来自核心 MH 机制（BSM + 守卫 LambdaForm），不是这几处 `filterArguments` 循环；
+  C2 编译线程采样占比同样持平（36.7% → 36.4%）。要真正压低它，需要减少 BSM 调用形状的种类/数量
+  （合并 site 类型、复用已适配句柄），留待后续。
+- 真实基准（同会话交错 A/B，5 reps 中位数）：splay 3356→3354 ms（-0.1%）、DB 6360→6284 ms（-1.2%）、
+  richards 3396→3388 ms（-0.2%）——本轮目标是常驻内存与适配器结构，吞吐中性。
+
+产物：`benchmarks/results/2026-12-08/p18/`（design、histogram/classloader 前后快照）。
+
 ### P17 对象瘦身 + prim 槽位 Unsafe 类型修复（splay -8.3%，不逃逸对象分配归零，EA 恢复）
 
 跨设备实测的两条结论都直接命中了引擎的真实缺陷：

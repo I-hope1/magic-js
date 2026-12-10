@@ -87,11 +87,6 @@ public class JSLinker {
 	public static final MethodHandle MH_CALL_OWN_METHOD3;
 	public static final MethodHandle MH_CALL_OWN_METHOD4;
 	public static final MethodHandle MH_CALL_OWN_METHOD_N;
-	// 原始值参数装箱器（直接方法句柄，C2 可内联；用于消除 asType 适配器里的 ValueConversions 装箱节点）
-	public static final MethodHandle MH_BOX_DOUBLE_ARG;
-	public static final MethodHandle MH_BOX_INT_ARG;
-	public static final MethodHandle MH_BOX_LONG_ARG;
-	public static final MethodHandle MH_BOX_BOOL_ARG;
 	public static final MethodHandle MH_IS_NULL_SCOPE;
 	public static final MethodHandle MH_IS_NULL_SCOPE_AND_CONTEXT;
 	public static final MethodHandle MH_GET_SCOPE_OR_GLOBAL_BOUND;
@@ -139,10 +134,6 @@ public class JSLinker {
 			MH_CALL_OWN_METHOD3 = LOOKUP.findStatic(JSLinker.class, "callOwnMethod3", MethodType.methodType(Object.class, int.class, Object.class, Object.class, Object.class, Object.class));
 			MH_CALL_OWN_METHOD4 = LOOKUP.findStatic(JSLinker.class, "callOwnMethod4", MethodType.methodType(Object.class, int.class, Object.class, Object.class, Object.class, Object.class, Object.class));
 			MH_CALL_OWN_METHOD_N = LOOKUP.findStatic(JSLinker.class, "callOwnMethodN", MethodType.methodType(Object.class, int.class, Object.class, Object[].class));
-			MH_BOX_DOUBLE_ARG = LOOKUP.findStatic(JSLinker.class, "boxDoubleArg", MethodType.methodType(Object.class, double.class));
-			MH_BOX_INT_ARG = LOOKUP.findStatic(JSLinker.class, "boxIntArg", MethodType.methodType(Object.class, int.class));
-			MH_BOX_LONG_ARG = LOOKUP.findStatic(JSLinker.class, "boxLongArg", MethodType.methodType(Object.class, long.class));
-			MH_BOX_BOOL_ARG = LOOKUP.findStatic(JSLinker.class, "boxBoolArg", MethodType.methodType(Object.class, boolean.class));
 			MH_IS_NULL_SCOPE = LOOKUP.findStatic(JSLinker.class, "isNullScope", MethodType.methodType(boolean.class, JSObject.class, JSContext.class));
 			MH_IS_NULL_SCOPE_AND_CONTEXT = LOOKUP.findStatic(JSLinker.class, "isNullScopeAndContext", MethodType.methodType(boolean.class, JSContext.class, JSObject.class, JSContext.class));
 			MH_GET_SCOPE_OR_GLOBAL_BOUND = LOOKUP.findStatic(JSLinker.class, "getScopeOrGlobalBound", MethodType.methodType(Object.class, String.class, int.class, JSObject.class, JSContext.class));
@@ -2213,34 +2204,6 @@ public class JSLinker {
 		return slowOwnMethod(obj, offset, null);
 	}
 
-	public static Object boxDoubleArg(double v) { return Double.valueOf(v); }
-	public static Object boxIntArg(int v) { return Integer.valueOf(v); }
-	public static Object boxLongArg(long v) { return Long.valueOf(v); }
-	public static Object boxBoolArg(boolean v) { return Boolean.valueOf(v); }
-
-	/**
-	 * 把「目标方法句柄」适配到「调用点类型」，原始值参数用直接装箱方法句柄包装（{@code filterArguments}），
-	 * 避免 {@code asType} 适配器里的 {@code ValueConversions.boxDouble} 通用装箱节点（实测占 DB 应用线程
-	 * 17% 的采样）。参数位置：0 为 receiver/offset 参数，其后与调用点参数一一对应。
-	 */
-	public static MethodHandle adaptCallTarget(MethodHandle target, MethodType siteType) {
-		MethodHandle mh = target;
-		int pc = siteType.parameterCount();
-		for (int i = 1; i < pc; i++) {
-			Class<?> p = siteType.parameterType(i);
-			if (p == double.class) {
-				mh = MethodHandles.filterArguments(mh, i, MH_BOX_DOUBLE_ARG);
-			} else if (p == int.class) {
-				mh = MethodHandles.filterArguments(mh, i, MH_BOX_INT_ARG);
-			} else if (p == long.class) {
-				mh = MethodHandles.filterArguments(mh, i, MH_BOX_LONG_ARG);
-			} else if (p == boolean.class) {
-				mh = MethodHandles.filterArguments(mh, i, MH_BOX_BOOL_ARG);
-			}
-		}
-		return mh.asType(siteType);
-	}
-
 	public static Object callOwnMethod1(int offset, Object target, Object a0) throws Throwable {
 		JSObject obj = (JSObject) target;
 		Object   raw = (offset < 8) ? obj.getRawObjectSlot(offset) : obj.getSlot(offset);
@@ -2653,7 +2616,7 @@ public class JSLinker {
 							}
 							exactFuncCall = getDirectFuncMH(func, arity, csEpoch >= 0);
 						}
-						installProtoInvokeGuard(site, jsObj, proto, ownOffset, ownEpoch, methodName, test, adaptCallTarget(exactFuncCall, site.type()), cs, csEpoch, func.getClass());
+						installProtoInvokeGuard(site, jsObj, proto, ownOffset, ownEpoch, methodName, test, exactFuncCall.asType(site.type()), cs, csEpoch, func.getClass());
 					}
 				} else if (/* ownOffset >= 0 &&  */(jsObj.shape.getSlotType(ownOffset) & JSShape.FLAG_ACCESSOR) == 0 && site.getChainDepth() < 3) {
 					int arity = args.length;
@@ -2673,7 +2636,7 @@ public class JSLinker {
 					if (!isTwoArgObjSite && site.type().parameterCount() > 1) {
 						test = MethodHandles.dropArguments(test, 1, site.type().parameterList().subList(1, site.type().parameterCount()));
 					}
-					site.installGuardOrSwitchMegamorphic(test, adaptCallTarget(callMh, site.type()));
+					site.installGuardOrSwitchMegamorphic(test, callMh.asType(site.type()));
 				}
 				JSObject arrProto = jsObj instanceof JSArray ? jsObj.getPrototype() : null;
 				if (jsObj instanceof JSArray jsArr && ownOffset < 0 && (arrProto != null && arrProto.realm != null ? arrProto.realm.isArrayProtoValid() : JSContext.isCurrentArrayProtoValid())) {
@@ -2836,14 +2799,20 @@ public class JSLinker {
 				MethodHandle mh      = Magic.lookup.unreflect(targetMethod);
 				MethodHandle adapted = isStatic ? MethodHandles.dropArguments(mh, 0, Object.class) : mh;
 
-				Class<?>[] paramTypes = targetMethod.getParameterTypes();
-				int        argOffset  = 1; // index 0 is receiver or dropped target
+				Class<?>[]     paramTypes = targetMethod.getParameterTypes();
+				int            argOffset  = 1; // index 0 is receiver or dropped target
+				MethodHandle[] filters    = new MethodHandle[paramTypes.length];
+				boolean        anyFilter  = false;
 				for (int i = 0; i < paramTypes.length; i++) {
-					Class<?>     pType  = paramTypes[i];
-					MethodHandle filter = getArgumentFilter(pType);
+					MethodHandle filter = getArgumentFilter(paramTypes[i]);
 					if (filter != null) {
-						adapted = MethodHandles.filterArguments(adapted, argOffset + i, filter);
+						filters[i]  = filter;
+						anyFilter   = true;
 					}
+				}
+				if (anyFilter) {
+					// 单次数组形式：只生成一层 LambdaForm 节点（逐位套娃会为每个参数各生成一层适配器隐藏类）
+					adapted = MethodHandles.filterArguments(adapted, argOffset, filters);
 				}
 
 				if (targetMethod.getReturnType() == void.class) {

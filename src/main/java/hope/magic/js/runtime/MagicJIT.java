@@ -596,14 +596,9 @@ public class MagicJIT implements Opcodes {
 		try {
 			MethodHandle ctorMh     = LOOKUP.unreflectConstructor(targetCtor);
 			Class<?>[]   paramTypes = targetCtor.getParameterTypes();
-			for (int i = 0; i < arity; i++) {
-				MethodHandle filter = JSLinker.getArgumentFilter(paramTypes[i]);
-				if (filter != null) {
-					if (filter.type().returnType() != paramTypes[i]) {
-						filter = filter.asType(filter.type().changeReturnType(paramTypes[i]));
-					}
-					ctorMh = MethodHandles.filterArguments(ctorMh, i, filter);
-				}
+			MethodHandle[] filters  = buildCoercedFilters(paramTypes);
+			if (filters != null) {
+				ctorMh = MethodHandles.filterArguments(ctorMh, 0, filters);
 			}
 			Class<?>[] genericParams = new Class<?>[arity];
 			Arrays.fill(genericParams, Object.class);
@@ -769,14 +764,34 @@ public class MagicJIT implements Opcodes {
 		return generateDirectConstructorStub(clazz, targetCtor);
 	}
 
+	/**
+	 * 参数过滤器数组（null 表示该位置恒等），并按照目标参数类型做返回值强制转换。
+	 * 单次数组型 {@code filterArguments} 只生成一层 LambdaForm 适配器隐藏类。
+	 */
+	private static MethodHandle[] buildCoercedFilters(Class<?>[] paramTypes) {
+		MethodHandle[] filters = new MethodHandle[paramTypes.length];
+		boolean        any     = false;
+		for (int i = 0; i < paramTypes.length; i++) {
+			MethodHandle filter = JSLinker.getArgumentFilter(paramTypes[i]);
+			if (filter != null) {
+				if (filter.type().returnType() != paramTypes[i]) {
+					filter = filter.asType(filter.type().changeReturnType(paramTypes[i]));
+				}
+				filters[i] = filter;
+				any        = true;
+			}
+		}
+		return any ? filters : null;
+	}
+
 	private static MethodHandle generateDirectConstructorStub(Class<?> clazz, Constructor<?> targetCtor) {
 		try {
 			targetCtor.setAccessible(true);
 			MethodHandle mh     = LOOKUP.unreflectConstructor(targetCtor);
 			Class<?>[]   pTypes = targetCtor.getParameterTypes();
-			for (int i = 0; i < pTypes.length; i++) {
-				MethodHandle filter = JSLinker.getArgumentFilter(pTypes[i]);
-				if (filter != null) mh = MethodHandles.filterArguments(mh, i, filter);
+			MethodHandle[] filters = buildCoercedFilters(pTypes);
+			if (filters != null) {
+				mh = MethodHandles.filterArguments(mh, 0, filters);
 			}
 			MethodHandle dropped       = MethodHandles.dropArguments(mh, 0, Object.class);
 			Class<?>[]   genericParams = new Class<?>[1 + pTypes.length];
@@ -805,14 +820,9 @@ public class MagicJIT implements Opcodes {
 			bound = MethodHandles.dropArguments(bound, 0, Object.class);
 		}
 
-		for (int i = 0; i < arity; i++) {
-			MethodHandle filter = JSLinker.getArgumentFilter(paramTypes[i]);
-			if (filter != null) {
-				if (filter.type().returnType() != paramTypes[i]) {
-					filter = filter.asType(filter.type().changeReturnType(paramTypes[i]));
-				}
-				bound = MethodHandles.filterArguments(bound, 1 + i, filter);
-			}
+		MethodHandle[] filters = buildCoercedFilters(paramTypes);
+		if (filters != null) {
+			bound = MethodHandles.filterArguments(bound, 1, filters);
 		}
 
 		if (retType == void.class) {

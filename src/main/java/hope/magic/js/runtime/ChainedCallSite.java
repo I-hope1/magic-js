@@ -21,8 +21,10 @@ public class ChainedCallSite extends MutableCallSite {
 	private final List<WeakReference<Class<?>>> recordedClasses = new ArrayList<>(4);
 
 	private volatile int       polyCount       = 0;
-	private final JSShape[] recordedShapes  = new JSShape[MAX_CHAIN_DEPTH];
-	private final long[]    recordedEntries = new long[MAX_CHAIN_DEPTH];
+	// 惰性分配：只有真正记录到 shape 的调用点才需要这两个数组（每个 5 槽位数组 ≈ 56B，
+	// 非压缩指针下 600+ 站点合计数十 KB，且与调用点数量成正比）。
+	private JSShape[] recordedShapes;
+	private long[]    recordedEntries;
 	public static long packCacheEntry(int shapeId, byte type, int offset) {
 		return ((long) shapeId << 32) | (((long) type & 0xFF) << 24) | (offset & 0xFFFFFFL);
 	}
@@ -544,9 +546,16 @@ public class ChainedCallSite extends MutableCallSite {
 	public synchronized void recordShape(JSShape shape, int offset, byte type) {
 		int shapeId = shape.id;
 
+		JSShape[] shapes  = this.recordedShapes;
+		long[]    entries = this.recordedEntries;
+		if (shapes == null) {
+			shapes = this.recordedShapes = new JSShape[MAX_CHAIN_DEPTH];
+			entries = this.recordedEntries = new long[MAX_CHAIN_DEPTH];
+		}
+
 		// 检查是否已经记录过该 shape
 		for (int i = 0; i < polyCount; i++) {
-			if (unpackShapeId(recordedEntries[i]) == shapeId) {
+			if (unpackShapeId(entries[i]) == shapeId) {
 				return; // 已经存在，不再重复处理
 			}
 		}
@@ -562,8 +571,8 @@ public class ChainedCallSite extends MutableCallSite {
 
 		// 记录到数组（仅保留前 MAX_CHAIN_DEPTH 个用于生成特化 GWT / TableSwitch）
 		if (polyCount < MAX_CHAIN_DEPTH) {
-			recordedShapes[polyCount] = shape;
-			recordedEntries[polyCount] = packCacheEntry(shapeId, type, offset);
+			shapes[polyCount] = shape;
+			entries[polyCount] = packCacheEntry(shapeId, type, offset);
 			polyCount++;
 			if (polyCount == 2 && NESTED_FANOUT_LIMIT > 0 && ownerClass != null && !isOffsetEquivalent()) {
 				notifyOwnerFanoutChanged(ownerClass);
@@ -595,7 +604,8 @@ public class ChainedCallSite extends MutableCallSite {
 
 	/** 返回已观测到的 Shape 数组（保持插入顺序）。 */
 	public synchronized JSShape[] getRecordedShapesArray() {
-		return Arrays.copyOf(recordedShapes, polyCount);
+		JSShape[] rs = this.recordedShapes;
+		return (rs == null) ? new JSShape[0] : Arrays.copyOf(rs, polyCount);
 	}
 	public synchronized int getPolyCount() {
 		return polyCount;
@@ -604,14 +614,16 @@ public class ChainedCallSite extends MutableCallSite {
 	/** 快照当前所有 (JSShape, offset) 对（插入顺序），用于构建 tableSwitch。 */
 	public synchronized PolySnapshot snapshotPoly() {
 		int       n       = polyCount;
+		JSShape[] src     = this.recordedShapes;
+		long[]    entries = this.recordedEntries;
 		JSShape[] shapes  = new JSShape[n];
 		int[]     offsets = new int[n];
 		byte[]    types   = new byte[n];
 
 		for (int i = 0; i < n; i++) {
-			shapes[i] = recordedShapes[i];
-			offsets[i] = unpackOffset(recordedEntries[i]);
-			types[i] = unpackType(recordedEntries[i]);
+			shapes[i] = src[i];
+			offsets[i] = unpackOffset(entries[i]);
+			types[i] = unpackType(entries[i]);
 		}
 		return new PolySnapshot(shapes, offsets, types, propId);
 	}
@@ -1008,8 +1020,10 @@ public class ChainedCallSite extends MutableCallSite {
 		if (this.polyInvokeTargetClasses != null) Arrays.fill(this.polyInvokeTargetClasses, null);
 		this.mruMegaEntry = null;
 		if (this.megaInvokeCache != null) Arrays.fill(this.megaInvokeCache, null);
-		Arrays.fill(recordedShapes, null);
-		Arrays.fill(recordedEntries, 0L);
+		JSShape[] rs = this.recordedShapes;
+		if (rs != null) Arrays.fill(rs, null);
+		long[] re = this.recordedEntries;
+		if (re != null) Arrays.fill(re, 0L);
 		if (initialFallback != null) {
 			setTarget(initialFallback.asType(type()));
 		}
