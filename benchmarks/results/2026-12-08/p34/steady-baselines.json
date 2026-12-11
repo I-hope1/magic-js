@@ -1,0 +1,14 @@
+{
+  "richards": {
+    "baseline": 210.0,
+    "band": 10.0
+  },
+  "deltablue": {
+    "baseline": 1420.0,
+    "band": 8.0
+  },
+  "splay": {
+    "baseline": 560.0,
+    "band": 25.0
+  }
+}
