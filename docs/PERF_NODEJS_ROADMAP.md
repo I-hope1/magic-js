@@ -243,6 +243,39 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   `thisObj` 而不是函数，改造后运行时抛 `TypeError: Cannot cast JSObject to MagicJSFunction_N`；
   现有设计中函数实例只能动态绑定，此方向不可行（除非改调用站点的参数布局）。
 
+### P25 验证"MH 机制占 40% richards"：那是预热假象，静态分发 IC 不值得做
+
+**迭代曲线**（把 richards 驱动循环改成每 500 次计时，共 12000 次）：BLOCK0 = 869ms（预热：JIT 编译+类生成）、
+BLOCK500 = 258ms、BLOCK1000 = 237ms，随后稳定在 230→224ms/500 次（≈0.45ms/次）。即预热约 900ms，
+占总 3.6s 的 25%；**稳态差距仍约 9x，不是纯预热问题**。
+
+**稳态 profile**（12000 次迭代）与 6000 次时结论完全不同——app 线程占比从 39.5% 升到 **76.0%**：
+
+| self | 占比 |
+|---|---|
+| `MagicJSFunction_44.call0`（生成的 JS 函数体） | **40.8%** |
+| `MethodHandle.invokeBasic` | 11.3% |
+| `JSObject.getOverflowDouble`（double 槽溢出读） | **10.4%** |
+| `MagicJSFunction_64.call1` | 7.8% |
+| `LambdaForm$MH.guard` | 4.9% |
+
+→ **MH 机制稳态只占约 16%**，不是 40%；最大头是生成的 JS 代码自身与 double 槽溢出访问。
+
+**PrintInlining** 证实 MH 未被常量折叠：`receiver not constant` 出现 **408 次**
+（`MethodHandle::invokeBasic`），另有 `MagicJSFunction_44::call0 (96 bytes) failed to inline:
+inlining prohibited by policy`。要让 MH 变常量需要站点 target 恒定，而 IC 在预热期反复 `setTarget`，
+只能对稳定后的单态站点做，收益上限即那 ~16% 的一小部分——**低于"收益 <10% 就停"的判据 → 静态分发 IC 不做**。
+
+两个快速否证：**(a)** prim 银行 4→8 彻底消除 double 槽溢出，但 rich +6.7% / db +9.0% / splay +15.5%
+（对象 +32B 的代价远大于溢出路径）→ 回退；**(b)** `@ForceInline` 标注溢出访问器：rich +0.3%（中性）、
+db −2.6%、splay −1.1%（噪声内）→ 不采纳。
+
+**下一轮**：转向"生成的 JS 代码质量"——dump `MagicJSFunction_44.call0` 字节码逐条审计（重复槽位加载、
+冗余掩码检查、装箱、未特化算术），针对性优化代码生成；用 richards（最差项）与 splay（最接近 Node、
+可验证通用性）双基准验收。
+
+本轮无引擎代码改动（两个实验均已回退），正确性沿用 P22 全量门禁。
+
 ### P24 先量化 boxDouble 天花板：1.5% 分配占比 → 放弃该线，转向 MethodHandle 机制开销
 
 按"先算值不值得做"的思路，用 async-profiler 的 alloc 事件（interval=1m）量化 DB 的分配构成：

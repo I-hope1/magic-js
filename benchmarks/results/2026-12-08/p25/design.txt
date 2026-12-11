@@ -1,0 +1,35 @@
+=== P25: 验证"MH 机制占 40%"是否可直接动手 —— 结论：那是预热假象，静态分发 IC 不值得做 ===
+
+【1. richards 预热 vs 稳态（迭代内分块计时，500 次/块，共 12000 次）】
+  BLOCK 0    869ms   <- 预热（JIT 编译/类生成）
+  BLOCK 500  258ms
+  BLOCK 1000 237ms
+  ...稳态 230~224ms/500 次（约 0.45ms/次，末尾仍有缓慢下降）
+  => 预热约 900ms / 总 3.6s = 25%；稳态差距依然是 ~9x，不是纯预热问题。
+
+【2. 稳态 profile（12000 次迭代，itimer 1ms）——与 6000 次时完全不同】
+  app 线程占 76.0%（6000 次时只有 39.5%，被预热稀释）
+  self: MagicJSFunction_44.call0 **40.8%** | MethodHandle.invokeBasic 11.3% |
+        JSObject.getOverflowDouble **10.4%** | MagicJSFunction_64.call1 7.8% |
+        LambdaForm$MH.guard 4.9% | getSlot3PureObject 1.7% | shapeIdSelector 1.7%
+  => MH 机制稳态只占 ~16%（invokeBasic 11.3 + guard 4.9），不是 40%；
+     最大头是生成的 JS 函数体自身（40.8%）与 double 槽溢出读（10.4%）。
+
+【3. PrintInlining 验证（richards）】
+  "receiver not constant" 出现 408 次（MethodHandle::invokeBasic），即大量 MH 调用无法常量折叠/内联；
+  另有 MagicJSFunction_44::call0 (96 bytes) "failed to inline: inlining prohibited by policy"。
+  但要变成"MH 常量"需要站点 target 恒定（ConstantCallSite），而 IC 在预热期会反复 setTarget，
+  只能对稳定后的单态站点做，收益上限就是上面那 ~16% 的一小部分。
+
+【4. 两个快速否证】
+  (a) prim 银行 4 -> 8（彻底消除 double 槽溢出）：rich +6.7% / db +9.0% / splay +15.5% —— 对象变大 32B
+      的代价远大于溢出路径，回退。
+  (b) @ForceInline 标注 getOverflowDouble/setDoubleSlotSlow/getOverflowObject：rich +0.3%（中性）/
+      db -2.6% / splay -1.1%（后两者在噪声内），不采纳（回退）。
+
+【结论 / 下一轮】
+  静态分发 IC 的收益上限 ~16% 应用线程时间（折算墙钟更低），低于"低于 10% 就停"的判据，且实现风险高
+  （callNDObject 已示范过一次 34 个语义回归）=> 不做。
+  真正的杠杆在"生成的 JS 代码质量"：MagicJSFunction_44.call0 自身占 40.8% + getOverflowDouble 10.4%。
+  下一轮：dump MagicJSFunction_44.call0 的字节码做逐条审计（重复槽位加载、冗余掩码检查、装箱、未特化
+  的算术），针对热点循环体做代码生成优化；用 richards（最差项）与 splay（最接近 Node，验证通用性）双基准。
