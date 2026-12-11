@@ -1,0 +1,31 @@
+=== P29: 零引擎改动测天花板 —— 字段前移让 richards 稳态快 12.7%（是原估算 6% 的两倍，值得做）===
+
+方法：只改 richards 的 JS 源码（不动引擎），把两个落在 offset=5 的热 double 字段的赋值挪到构造函数最前面，
+让它们自然落进 prim 银行 0..3：
+  - TaskControlBlock: this.state 移到最前（原在 5 个字段之后，offset 5 -> 0）
+  - Scheduler:        this.currentId 移到最前（原在 5 个字段之后，offset 5 -> 0）
+（census 早已点名：state=48.4M 次 SET、currentId=39.4M 次 SET，全部是 offset=5 的溢出 double。）
+
+测量：richards 稳态 BLOCK>=8000 的 ms/500 中位数，3~4 reps，同会话交错，每次运行 timeout 150s：
+  base (原版)            [215.0, 214.5, 212.0]                     中位 214.5
+  仅 TaskControlBlock    [189.0, 187.0, 190.0]                     中位 189.0   **-11.9%**
+  仅 Scheduler           [188.5, 187.0, 174.0]                     中位 187.0   **-12.8%**
+  两者都改               [185.5, 187.0, 186.0]                     中位 186.0   **-13.3%**
+  单独一次 4-reps 对比:  base 213.75 -> both 186.5 = **-12.7%**
+
+profile 交叉验证（优化版 richards）：getOverflowDouble / setOverflowDouble **完全消失**出 top 帧，
+app 自身耗时转移到 MagicJSFunction_44.call0（38.8%）与 MethodHandle.invokeBasic（19.3%）。
+即收益确实来自"双精度热字段从 overflow 回到 in-object prim 槽"，而非源码风格差异（两个字段单独前移都能拿到几乎全部收益，
+存在阈值效应：只要热循环里不再出现 overflow 读写通道，C2 的读写屏障/别名分析约束就解除了）。
+
+结论：bank-aware 分配的真实天花板 ≈ **12~13%**（远高于之前按采样占比推算的 6%），**值得做**。
+DB/splay 的 profile 里从未出现 getOverflowDouble 热点（DB top 是 boxDouble/invokeBasic/形状守卫，splay 是分配），
+所以预计收益是 richards 专属；但通用方案对 DB/splay 应保持零回归（对象字节数不变）。
+
+下一轮实施（按用户 Plan B）：
+  1) 把 overflowPrim/overflowObj 改成 private 并迁移所有访问点到唯一访问器（用编译器列出通道，不靠 grep）；
+  2) debug 一致性开关：写入后断言 prim 槽与 overflow 两侧一致，不一致立即抛异常（避免再出 20 分钟 hang）；
+  3) 只做"prim 借用"（保留现有 offset 编码），其余路径一律经过唯一访问器；
+  4) 压力开关把 prim 容量强制 0/1，跑全量 Test262，Hard Regressed 必须 0；
+  5) 新旧布局差分对拍；验收 richards 稳态 <197ms/500、DB/splay 退步 <3%；
+  6) 所有实验命令加 timeout。

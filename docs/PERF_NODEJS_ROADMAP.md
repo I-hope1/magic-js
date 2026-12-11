@@ -243,6 +243,33 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   `thisObj` 而不是函数，改造后运行时抛 `TypeError: Cannot cast JSObject to MagicJSFunction_N`；
   现有设计中函数实例只能动态绑定，此方向不可行（除非改调用站点的参数布局）。
 
+### P29 零引擎改动测天花板：热 double 字段前移可让 richards 稳态快 12.7%——bank-aware 值得做
+
+只改 richards 的 JS 源码（`TaskControlBlock.state`、`Scheduler.currentId` 的赋值挪到构造函数最前，使其从
+offset 5 的溢出槽回到 prim 0），richards 稳态（BLOCK≥8000 的 ms/500 中位数，3~4 reps 交错）：
+
+| 变体 | 中位 | 变化 |
+|---|---|---|
+| base（原版） | 214.5 | — |
+| 仅 TaskControlBlock | 189.0 | **−11.9%** |
+| 仅 Scheduler | 187.0 | **−12.8%** |
+| 两者都改 | 186.0 | **−13.3%** |
+
+profile 交叉验证：优化版里 `getOverflowDouble`/`setOverflowDouble` **完全消失**出 top 帧，app 自身耗时转移到
+生成的 JS 体与 `invokeBasic`。即收益确实来自"双精度热字段回到 in-object prim 槽"，且存在**阈值效应**——只要热
+循环里不再出现 overflow 读写通道，C2 的读写屏障/别名分析约束就解除，所以单个字段前移也能拿到几乎全部收益。
+
+**结论：bank-aware 分配的真实天花板 ≈12~13%，是之前按采样占比推算的 6% 的两倍 → 值得做。**
+DB/splay 的 profile 中从未出现 overflow 热点（DB top 是 boxDouble/invokeBasic/形状守卫，splay 是分配），
+预计收益为 richards 专属，但通用方案必须保持 DB/splay 零回归（对象字节数不变）。
+
+**下一轮实施（Plan B）**：① 把 `overflowPrim/overflowObj` 改 private，用编译器列出全部访问通道并收敛到唯一
+访问器（不靠 grep）；② 加 debug 一致性断言（写入后校验两侧一致，不一致立即抛异常，避免再出现 20 分钟 hang）；
+③ 只做 prim 借用、保留现有 offset 编码；④ 压力开关把 prim 容量强制 0/1 后跑全量门禁；⑤ 新旧布局差分对拍；
+⑥ 验收 richards <197ms/500、DB/splay 退步 <3%。所有实验命令加 timeout。
+
+本轮无引擎代码改动（只改临时 JS 基准副本），正确性沿用 P22 全量门禁。
+
 ### P28 溢出访问的代价不在"多一层数组"：内联溢出槽只值 2.3%
 
 按"多一次 `obj -> layout` 指针跳通常只慢 10~20%"的判断，先验证最简单的假设：把 `JSObject.Extra` 的
