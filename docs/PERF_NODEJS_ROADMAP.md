@@ -243,6 +243,26 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   `thisObj` 而不是函数，改造后运行时抛 `TypeError: Cannot cast JSObject to MagicJSFunction_N`；
   现有设计中函数实例只能动态绑定，此方向不可行（除非改调用站点的参数布局）。
 
+### P31 固定一对一映射可行，但"迁移点唯一"不成立 → 按止损规则停止该线
+
+**设计验证**：把映射从"按可借用集合排名"改为**固定一对一**（overflow offset `4+i` 只借 prim 槽 `i`，
+彼此独立）确实消除了 P30 的漂移：槽 `j` 翻转只影响 offset `4+j` 一位映射，其余不动，旧 shape 的对象
+继续用旧 shape。
+
+**但"迁移点必须唯一"在当前代码里不成立**：槽位类型变化入口 `JSShape.updatePropertyType(offset,newType)`
+在运行时被 **9 处**调用——`JSObject.java:853/964/972/997/1051/1091/1129` 与
+`JSLinker.java:1672`（setter 快路径直接改 shape）；此外 shape 还会被 `addProperty`/`delete`/
+`detachToRoot`/`preventExtensions` 替换。要让迁移可靠，得先把这 9 处 + JSLinker 旁路收敛成单一漏斗
+（`afterTypeChange(oldShape,newShape)` 内做 overflowPrimMap 差集迁移 + 断言），再做 fuzz、压力开关与门禁。
+
+**按约定止损**：收益仅 richards（P29 天花板 −12.7%，约 9x → 7.9x），DB/splay 预计零收益；而 `JSLinker:1672`
+这条"绕过访问器的旁路"正是约定里"再暴露一类新路径就停"的情形 → **停止引擎侧改动**，把结论固化为使用建议：
+**热点数值字段应声明/赋值在对象最前面**（落在 offset 0..3 的 prim 银行），richards 实测 −12.7%。
+若未来重启，正确顺序是"单一漏斗 + 迁移 + fuzz → 多尺寸 JSObject（一次分配、零溢出）"，而不是继续在
+现有 offset 编码上做借用。
+
+本轮无引擎代码改动，正确性沿用 P22 全量门禁。
+
 ### P30 按"建 shape 时一次定位"实现银行映射：类型翻转会漂移，烟雾测试当场抓住
 
 按 Plan B 改进版实现：`JSShape.overflowPrimMap`（offset 4..7 每槽 3 bit，值 = 借用的 prim 槽下标或 7 =

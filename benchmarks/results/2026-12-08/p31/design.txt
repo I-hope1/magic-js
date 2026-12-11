@@ -1,0 +1,29 @@
+=== P31: 固定一对一映射可行，但"迁移点必须唯一"在当前代码里不成立 —— 按止损规则停止该线 ===
+
+【1. 固定一对一映射（用户建议）分析：漂移问题确实消失】
+  规则：overflow offset 4+i 只借 prim 槽 i（当 offset i 的类型不是 DOUBLE 时），彼此独立。
+  - 槽 j (0..3) 从 OBJECT 翻成 DOUBLE 时，只影响 offset 4+j 这一位映射，其余不动；
+  - 旧 shape 的其他对象继续用旧 shape，不受影响（对象级一次性迁移即可）。
+  => 设计正确，P30 的"排名左移"漂移根因被消除。
+
+【2. 但"迁移点必须唯一"当前不成立 —— 这是本轮的关键发现】
+  槽位类型变化入口 `JSShape.updatePropertyType(offset, newType)` 在运行时被 **9 处**调用：
+    JSObject.java:853 / 964 / 972 / 997 / 1051 / 1091 / 1129
+    JSLinker.java:1672（setter 快路径直接改 shape）
+  另外 shape 还会被 addProperty / delete / detachToRoot / preventExtensions 等路径替换。
+  要让迁移可靠，必须先做"单一漏斗"：把 9 处收敛到 JSObject 的一个 `afterTypeChange(oldShape,newShape)`
+  辅助方法（内部做 overflowPrimMap 差集迁移 + 断言），并处理 JSLinker 快路径；这本身是中等规模改动，
+  且必须配合 fuzz + 压力开关 + 全量门禁才能合入。
+
+【3. 收益/风险核算（按用户给的止损规则）】
+  - 收益：仅 richards 有效（P29 天花板 -12.7%，即从 ~9x 到 ~7.9x），DB/splay 预计零收益；
+  - 成本：单一漏斗改造（9 处 + JSLinker）+ 迁移逻辑 + debug 断言 + fuzz 框架 + 压力开关 + 2 次全量门禁；
+  - 风险：P30 已经暴露"类型翻转导致位置漂移"这一类 bug，且当前代码里还有 JSLinker 直改 shape 的旁路；
+  - 按约定"fuzz 里再暴露一类新的漂移或绕过访问器的路径就停"——**JSLinker:1672 这条旁路已经构成该情形**，
+    故停止引擎侧改动，把结论固化为使用建议，不再继续改引擎。
+
+【4. 沉淀的可执行结论】
+  - 对 JS 代码/基准：把热点数值字段声明/赋值放在对象最前面（保证落在 offset 0..3 的 prim 银行），
+    richards 上实测 -12.7%；这条已是可写进文档的优化建议。
+  - 对引擎：若未来要做，正确顺序是"先单一漏斗 + 迁移 + fuzz，再做多尺寸 JSObject（1 次分配、0 溢出）"，
+    而不是继续在现有 offset 编码上做借用。
