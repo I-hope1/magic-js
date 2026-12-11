@@ -1,0 +1,47 @@
+=== P24: 先算 boxDouble 的天花板 —— 结论：不值得做（1.5% 分配占比 << 5% 阈值），转更大的杠杆 ===
+
+【1. boxDouble 天花板量化（async-profiler alloc，interval=1m，交付运行时）】
+DB 分配字节构成：
+  JSObject 36.2% | JSArray 29.2% | Object[] 15.7% | **Double 13.6%** | byte[] 2.0% | String 1.9%
+Double 13.6% 里，来自 MH 适配器 ValueConversions.boxDouble（也就是上一轮锁定的 8 个站点）的只有：
+  **1.5%**（其余：MagicJSFunction_98.call1 5.0%、jsArrayFastPush1 3.1%、MagicJSFunction_94.call0 1.5%、
+   JSObject.getBoxedDouble 0.7%、MagicJSFunction_19.call1 0.7%）
+=> callNDObject 最多只能消掉这 1.5%，且返回值仍要装箱，远低于"值得做"的 5% 门槛。
+   **决定：放弃 callNDObject 这条线**（用户判断正确）。真正的大头是函数体里编译器自发装箱
+   （call1 里 5.0%）与数组 push（3.1%），要动应改编译器装箱策略，而不是调用点 ABI。
+
+【2. 剩余 megaInvoke 站点盘点（P22 扇出限流 6->16 之后）】
+  TOTAL sites=536 | mono=423 | flatPoly=51 | offsetEqPoly=12 | mega=6 | unlinked=44 | RELINK_HIST={0=504,1=32}
+  剩余 6 个 mega：invoke addConstraint / chooseMethod / recalculate / satisfy×2（inv=1~4，relink=0~1）
+  以及 1 个 new 站点（depth=6，构造器站点超过 MAX_CHAIN_DEPTH 后没有扁平表路径，只能进 mega）。
+
+【3. GC / 压缩指针最终结论（干净宿主机，3 reps，2g/8g）】
+  config              db      splay   richards
+  zgc-gen(默认)      6528    3388    3418      <= 最优
+  parallel           7715    4470    3727
+  g1                 7459    3752    3591
+  shenandoah         7890    3113    5124
+  即：压缩指针带来的对象变小（168B->112B）完全被 GC 成本抵消；ZGC-gen 2g/8g 保持默认。
+
+【4. JIT 参数（inlining / tier / compiler 线程）全部无收益或负收益】
+  MaxInlineLevel=30（6 reps）: db +2.1% / rich -0.5% / splay +0.6% -> 中性偏负
+  CompileThresholdScaling=0.5: db -3.3% / splay -1.6% / **rich +14.9%**
+  Tier4InvocationThreshold=1500: **db +28%** / rich -3.8% / splay -1.8%
+  CICompilerCount=2: 全崩（db +35% / rich +102%）
+  => JIT 参数保持默认，不再调。
+
+【5. 自顶向下 profile（干净宿主机，itimer 1ms）】
+DB（app 线程占 52.7% 采样）自身耗时前 5：
+  ValueConversions.boxDouble 15.6% | MethodHandle.invokeBasic 10.4% | isExactShapePair 3.2% |
+  isExactShape 2.9% | JSArrayConstructor.call0 2.7%；shapeIdSelector 1.9%
+  包含度：megaInvoke1 19.2% / megaInvoke0 15.3% / newJSFunction2 20.1% / newJSFunctionN 11.9%
+richards（app 线程仅占 39.5%，**60% 采样在 C2 编译线程**）自身耗时前 6：
+  DirectMethodHandle$Holder.invokeStatic 15.5% | MethodHandle.invokeBasic 10.7% | LambdaForm$DMH.invokeStatic 2.7%+2.2%+2.0% |
+  LambdaForm$MH.guard 2.6% | DMH.invokeSpecial 1.6% | getSlot4PureObject 2.9%
+  => **MethodHandle 机制本身约占 richards 应用线程 40%**，是当前最大的可动杠杆。
+  编译画像：2209 次编译 / 158KB / not-entrant 352；jdk 1295 次(82KB)、core 409(50KB)、MH/LF 427(17.8KB)、
+  生成 JS 方法仅 78 次(8KB)。注意 StackMapGenerator::processBlock(2767B) 被反复编译 —— 运行时类生成成本高。
+
+【下一轮】按用户建议转向大杠杆：为单态站点实现"静态分发 IC"（单个静态方法内部做 shape 检查 +
+invokeinterface 直调函数体 + 内部慢路径），把 guardWithTest/bind/asType 的 MH 层去掉，目标压掉
+richards 那 40% 的 MH 机制开销；DB 同步看 invokeBasic + shape guard（约 8%）的收益。

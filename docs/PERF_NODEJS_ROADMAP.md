@@ -243,6 +243,42 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   `thisObj` 而不是函数，改造后运行时抛 `TypeError: Cannot cast JSObject to MagicJSFunction_N`；
   现有设计中函数实例只能动态绑定，此方向不可行（除非改调用站点的参数布局）。
 
+### P24 先量化 boxDouble 天花板：1.5% 分配占比 → 放弃该线，转向 MethodHandle 机制开销
+
+按"先算值不值得做"的思路，用 async-profiler 的 alloc 事件（interval=1m）量化 DB 的分配构成：
+
+| 类别 | 占比 |
+|---|---|
+| JSObject | 36.2% |
+| JSArray | 29.2% |
+| Object[] | 15.7% |
+| **Double（全部来源）** | **13.6%** |
+| byte[] / String | 2.0% / 1.9% |
+
+而 Double 的 13.6% 里，来自 MH 适配器 `ValueConversions.boxDouble`（上一轮锁定的 8 个 double 实参站点）
+的只有 **1.5%**；其余是函数体里编译器自发装箱（`MagicJSFunction_98.call1` 5.0%）、`jsArrayFastPush1` 3.1%、
+`MagicJSFunction_94.call0` 1.5%、`getBoxedDouble` 0.7%。**远低于 5% 的"值得做"门槛 → 放弃 `callNDObject` 这条线**；
+若要做装箱，应改编译器装箱策略（函数体/数组 push），不是调用点 ABI。
+
+**GC/压缩指针最终结论**（干净宿主机，3 reps，2g/8g）：ZGC-gen 6528/3388/3418（db/splay/richards）最优；
+Parallel 7715/4470/3727、G1 7459/3752/3591、Shenandoah 7890/3113/5124 —— 压缩指针的对象瘦身完全被 GC 成本抵消。
+
+**JIT 参数**：`MaxInlineLevel=30`（6 reps）中性偏负；`CompileThresholdScaling=0.5`、`Tier4InvocationThreshold=1500`、
+`CICompilerCount=2` 均有大幅负收益（如 t4=1500 使 db +28%）→ 全部保持默认。
+
+**自顶向下 profile**（itimer 1ms，干净宿主机）：
+- **DB**（app 采样占 52.7%）：`boxDouble` 15.6%、`invokeBasic` 10.4%、`isExactShapePair` 3.2%、
+  `isExactShape` 2.9%、`JSArrayConstructor.call0` 2.7%、`shapeIdSelector` 1.9%；包含度 megaInvoke1 19.2% /
+  megaInvoke0 15.3% / newJSFunction2 20.1%。
+- **richards**（app 采样仅 39.5%，**60% 在 C2 编译线程**；2209 次编译/158KB/352 not-entrant）：
+  `DMH.invokeStatic` 15.5%、`invokeBasic` 10.7%、LambdaForm DMH/MH 帧约 10%、`getSlot4PureObject` 2.9%
+  → **MethodHandle 机制约占 richards 应用线程 40%**，是当前最大的可动杠杆。
+
+剩余 mega 站点已降到 6 个（invoke 5 + 1 个 depth=6 的 new 站点；构造器站点没有扁平表路径）。
+
+**下一轮**：为单态站点实现"静态分发 IC"——单个静态方法内部完成 shape 检查 + `invokeinterface` 直调函数体 +
+内部慢路径，去掉 `guardWithTest`/`bind`/`asType` 的 MH 层，目标压掉 richards 那 40% 的 MH 机制开销。
+
 ### P23 boxDouble 定位：只剩 8 个 double 实参站点；三条低成本修法全部被否证
 
 P22 之后重测 DB profile（本机 4 核、交付运行时）：`megaInvoke0` 包含度 **34.2% → 15.9%**（10 个 invoke
