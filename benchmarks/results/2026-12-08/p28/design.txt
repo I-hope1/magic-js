@@ -1,0 +1,23 @@
+=== P28: 溢出访问的代价不是"数组多一跳" —— 内联溢出槽只值 2.3%（< 6% 验收线，未采纳）===
+
+假设（用户）：overflow 热路径慢，可能是 obj -> array -> element 的多级解引用 + ZGC 读屏障 + LICM 失效。
+做法：把 JSObject.Extra 的溢出存储从 long[]/Object[] 数组改为**对象内联字段**（op0..op3 / oo0..oo3，
+配 inlinePrimLen/inlineObjLen，>4 个仍走数组兜底），并同步改 getOverflowDouble/setOverflowDouble/
+getOverflowObject/setOverflowObject/clearPrimSlot/clearSlotSlow（共 7 处直读数组的路径全部收敛到 helper）。
+这样 offset 4..7 的 double 访问变成：obj.extra（1 跳）+ extra.opN（字段），去掉数组跳转和边界检查。
+
+测量（richards 稳态，BLOCK>=8000 的 ms/500 中位数，3 reps，同会话交错）：
+  base(数组)          [286, 215, 215]  中位 215.0
+  inline-extra        [280, 210, 200]  中位 210.0   **-2.3%**
+未达 6%（<197ms/500）验收线，且未验证 DB/splay 回归与门禁成本，故**不采纳、已回退**。
+
+结论：溢出路径的成本**主要不是多一层数组解引用**——去掉那层只值 2.3%。
+剩余差异更可能来自：
+  (a) ZGC 读屏障：内联 prim 槽路径 0 次引用加载，overflow 路径必须读 obj.extra → 触发读屏障；
+      C2 若因循环内其它 Unsafe 写入而无法把 extra 提出循环（LICM 失效），每次迭代都要过屏障；
+  (b) 内联槽 direct getter 是完全特化代码，overflow 走 getDoubleSlot 的通用分支（mask 检查 + 调用）；
+  (c) 真正解法是把热点对象**根本不放进 overflow**（多尺寸 JSObject / 字面量预分配尺寸 / slack tracking），
+      或把 JSLayout 拍平成 JSLayout8/16/32 内联字段（2 跳直达）。
+下一步（按用户三层次方案）：先验证 (a)——用 -XX:+PrintInlining 检查 hot 循环里 obj.extra 是否被 LICM
+提出、是否出现 "volatile"/barrier 相关失败；再评估多尺寸 JSObject（字面量静态属性数 -> 直接分配
+JSObject16/32）的可行性，这是把 9~32 属性对象拉回内联快车道的根治方案。

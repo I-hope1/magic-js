@@ -243,6 +243,27 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   `thisObj` 而不是函数，改造后运行时抛 `TypeError: Cannot cast JSObject to MagicJSFunction_N`；
   现有设计中函数实例只能动态绑定，此方向不可行（除非改调用站点的参数布局）。
 
+### P28 溢出访问的代价不在"多一层数组"：内联溢出槽只值 2.3%
+
+按"多一次 `obj -> layout` 指针跳通常只慢 10~20%"的判断，先验证最简单的假设：把 `JSObject.Extra` 的
+溢出存储从 `long[]/Object[]` 改成**对象内联字段**（`op0..op3`/`oo0..oo3` + `inlinePrimLen/inlineObjLen`，
+>4 个仍数组兜底），并把 7 处直读数组的路径（`getOverflowDouble`/`setOverflowDouble`/`getOverflowObject`/
+`setOverflowObject`/`clearPrimSlot`/`clearSlotSlow`）全部收敛到 helper。这样 offset 4..7 的 double 访问
+变成 `obj.extra`（1 跳）+ `extra.opN`（字段），去掉数组跳转与边界检查。
+
+richards 稳态（BLOCK≥8000 的 ms/500 中位数，3 reps 交错）：base `[286,215,215]` 中位 **215.0** →
+inline-extra `[280,210,200]` 中位 **210.0（−2.3%）**。未达 6%（<197ms/500）验收线 → **不采纳、已回退**。
+
+**结论**：溢出路径的成本主要不是多一层数组解引用。剩余差异更可能是：**(a) ZGC 读屏障**——内联 prim 槽
+路径 0 次引用加载，overflow 必须读 `obj.extra`，若 C2 无法把它提出循环（LICM 失效）则每迭代都过屏障；
+**(b)** overflow 走 `getDoubleSlot` 通用分支（mask 检查）而非完全特化的 direct getter；**(c)** 根治方案是
+让热点对象**根本不进 overflow**——多尺寸 JSObject（字面量静态属性数直接分配 `JSObject16/32`、构造函数
+slack tracking），或把 `JSLayout` 拍平成 `JSLayout8/16/32` 内联字段（2 跳直达）。
+
+下一步：先用 PrintInlining 验证 (a)（hot 循环里 `obj.extra` 是否被 LICM 提出），再评估多尺寸 JSObject。
+
+本轮无引擎代码改动（实验已回退），正确性沿用 P22 全量门禁。
+
 ### P27 溢出槽热字段点名 + 硬编码原型失败：offset 访问通道必须先盘点
 
 **上限估算**（先算再做）：溢出槽访问占 app 线程 12.3%、app 线程占总采样 76% → 墙钟上限约 **9.3%**；
