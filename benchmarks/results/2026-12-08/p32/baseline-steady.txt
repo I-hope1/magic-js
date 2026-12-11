@@ -1,0 +1,15 @@
+=== 三基准稳态基线（交付运行时 ZGC-gen 2g/8g，干净宿主机，稳态判定 = BLOCK>=8000 或等价）===
+richards  稳态 ≈ 209.5 ms / 500 次迭代（0.42ms/次）
+          （若按 6000 次总墙钟 ≈ 3400ms 计，含预热 ~900ms）
+DB        TOTAL_MS ≈ 6200~6300 ms（该基准预热占比小，可直接用总墙钟）
+splay     TOTAL_MS ≈ 3300~3400 ms
+
+=== 对比口径（重要）===
+必须用 **稳态 vs 稳态** 比较 Node：Node 侧同样跑分块计时，取同一 BLOCK 稳态段。
+用含预热总墙钟对比会把差距夸大约 25%（richards 预热 ~900ms / 3.4s）。
+P16 时的快照（含预热口径）：splay 3.70x / deltablue 14.42x / richards 10.01x / intCrypto 2.44x /
+polyDeltaBlue 3.50x / rayTrace 1.38x / navierDense 2.09x —— 该口径偏悲观，收口评估需重测稳态口径。
+
+=== 回归检查建议（3% 噪声带，宿主机必须干净：无门禁/构建/其它 benchmark 并行）===
+  richards: 稳态 ms/500 的中位数，5 reps，回归阈值 >3% 即红
+  deltablue / splay: TOTAL_MS 中位数，5 reps，阈值 >3%
