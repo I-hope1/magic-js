@@ -243,6 +243,25 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   `thisObj` 而不是函数，改造后运行时抛 `TypeError: Cannot cast JSObject to MagicJSFunction_N`；
   现有设计中函数实例只能动态绑定，此方向不可行（除非改调用站点的参数布局）。
 
+### P30 按"建 shape 时一次定位"实现银行映射：类型翻转会漂移，烟雾测试当场抓住
+
+按 Plan B 改进版实现：`JSShape.overflowPrimMap`（offset 4..7 每槽 3 bit，值 = 借用的 prim 槽下标或 7 =
+走 overflow 数组），只由不可变的 `slotTypes` 在建 shape 时算一次；`JSObject` 的 `getDoubleSlot`/
+`setDoubleSlotSlow`/`clearPrimSlot` 统一按该映射读写；`Extra.overflowPrim/overflowObj` 改 private。
+
+- 烟雾测试 1（4 个 object 槽 + 4 个 double 字段读写）：通过。
+- 烟雾测试 2（类型翻转）：`p.a=null ... p.x=1.5; p.y=2.5; p.a=9;` 之后 `p.x` 读到 2.5、`p.y` 读到 0（应为 1.5/2.5）。
+  根因：`null` 初始化的属性类型是 **TYPE_OBJECT**，随后赋数值会 **OBJECT→DOUBLE 翻转**（文档里的单调性只覆盖
+  UNKNOWN→DOUBLE/OBJECT）。翻转后"可借用集合"从 {0,1,2,3} 变成 {1,2,3}，借位整体左移，位置仍会漂移。
+- 已回退（1 秒内被烟雾测试抓住，没有再出现 20 分钟 hang）。
+
+**下一轮必需**：① 找到槽位类型变化的唯一集中点（`JSShape.withType` / 赋值换 shape 路径），在换 shape 时对新旧
+`overflowPrimMap` 做差集迁移，并加 debug 断言（不一致立即抛异常）；或 ② 只在 offset 0..3 全为真实对象值时借用，
+并加压力开关把可借用槽强制为 0 跑全量门禁。验收不变：richards <197ms/500、DB/splay 退步 <3%、
+Hard Regressed 0、新旧布局差分对拍。
+
+本轮无引擎代码改动（实验已回退），正确性沿用 P22 全量门禁。
+
 ### P29 零引擎改动测天花板：热 double 字段前移可让 richards 稳态快 12.7%——bank-aware 值得做
 
 只改 richards 的 JS 源码（`TaskControlBlock.state`、`Scheduler.currentId` 的赋值挪到构造函数最前，使其从

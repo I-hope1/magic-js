@@ -1,0 +1,27 @@
+=== P30: 按"建 shape 时一次定位"实现银行映射 —— 语义烟雾测试抓到类型翻转丢值，已回退 ===
+
+设计（用户 Plan B 改进版，去掉动态借用歧义）：
+  JSShape 新增 overflowPrimMap：offset 4..7 每槽 3 bit，值=借用的 prim 槽下标或 7(=走 overflow 数组)；
+  映射只由**不可变的 slotTypes** 决定（建 shape 时算一次），因此同一 (shape, offset) 位置恒定，
+  IC/clone/字典模式只要用 shape 的 offset 就一致。JSObject 的 getDoubleSlot/setDoubleSlotSlow/clearPrimSlot
+  三处统一按该映射读写；Extra.overflowPrim/overflowObj 改为 private（让编译器协助收敛访问点）。
+
+烟雾测试 1（自己写的 ovf_check.js）：通过 —— 4 个 object 槽 + 4 个 double 字段读写正确。
+烟雾测试 2（类型翻转场景）：
+    var p={}; p.a=null; p.b=null; p.c=null; p.d=null; p.x=1.5; p.y=2.5;
+    print("1:", p.x, p.y);      // 1.5  2.5   ✓
+    p.a=9;                      // 槽 0 从 OBJECT 翻成 DOUBLE
+    print("2:", p.x, p.y, p.a); // 2.5  0  9  ✗ 丢值！
+根因：null 初始化的属性类型是 TYPE_OBJECT，随后赋数值会 **OBJECT -> DOUBLE** 翻转（类型并非严格单向；
+      文档里的单调性只覆盖 UNKNOWN -> DOUBLE/OBJECT）。翻转后 offset 0..3 的"可借用集合"变化
+      （avail 从 {0,1,2,3} 变成 {1,2,3}），借位整体左移：x 从 prim0 -> prim1（读到 y 的旧值 2.5），
+      y 从 prim1 -> prim2（读 0）。即"位置只由 shape 决定"在没有迁移的情况下仍会漂移。
+已回退（避免带 bug 的布局进入代码库；这次是 1 秒内被烟雾测试抓住，没有再出现 20 分钟 hang）。
+
+结论 / 下一轮必需的两件事：
+  1) 找到**槽位类型变化的唯一集中点**（JSShape.withType / JSObject 赋值时换 shape 的路径），在换 shape 时
+     对新旧 overflowPrimMap 做差集迁移（被回收的借用槽 -> 重新分配到新槽或 overflow 数组），并加 debug
+     断言：迁移后两侧一致，否则立即抛异常；
+  2) 或者退一步：只在 **shape 中 offset 0..3 全部为"真实对象值"** 的场景借用（null 初始化是 UNKNOWN 风险源），
+     并加压力开关把可借用槽强制为 0 跑全量门禁。
+  验收不变：richards 稳态 <197ms/500、DB/splay 退步 <3%、Hard Regressed 0、新旧布局差分对拍。
