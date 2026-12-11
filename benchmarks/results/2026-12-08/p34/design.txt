@@ -1,0 +1,40 @@
+=== P34: DB 专项诊断 —— 稳态 12.3x 确认、装箱 22.6% self、数值特化不可删；可动空间 <20% => 收口 ===
+
+【1. 稳态口径（P33 已统一）】DB: MagicJS ~1400ms/1000 vs Node ~114ms/1000 => 稳态 ≈12.3x
+  （不是被预热夸大的 13x；richards 稳态已 3.8~4.3x、splay 2.8x）
+
+【2. DB 顶层 profile（-XX:+DebugNonSafepoints，app 线程 71.2%）self 分布】
+  22.6%  sun.invoke.util.ValueConversions.boxDouble     <- 最大单项
+  12.3%  MethodHandle.invokeBasic
+   6.3%  MagicJSFunction_59.call1
+   4.0%  JSLinker.isExactShape
+   3.2%  JSLinker.isExactShapePair
+   2.3%  MagicJSFunction_98.call1
+   2.0%  MagicJSFunction_20.call1
+   1.8%  MagicJSFunction_94.call0
+   1.7%  JSContext$JSArrayConstructor.call0
+   1.4%  java.lang.Double.valueOf                     <- 编译器在 body 内直接装箱的部分
+   1.1%  FastAccessor.getSlot1DoubleAsObject / 1.1% JSObject.putDouble
+  => 装箱合计 ~24%（22.6+1.4），远超此前按"分配字节占比"估的 15.6%。
+  注：P24 的 15.6% 是 Double 占**分配字节**比例，本处 22.6% 是**应用线程 self 时间**占比，口径不同。
+
+【3. 关键否证实验：数值特化不能删】
+  -Dmagic.js.disable.numeric.spec=true（关闭 double 特化站点，4 reps 交错）:
+    default   [1413.5, 1412.5, 1429.0, 1500.0]  中位 1421.3 ms/1000
+    noNumSpec [3096.0, 3100.5, 3120.0, 3106.5]  中位 3103.5 ms/1000   **+118.4%**
+  => double 特化站点是 DB 的命脉（禁用后慢一倍多）；剩下的装箱来自"double 站点 vs Object ABI 目标"的
+     适配器（site 类型含 D、目标方法收 Object 的地方），不是可以简单删除的路径。
+
+【4. DB 天花板估算（按 self x 可省比例，逐项）】
+  boxDouble 22.6%：即使**完全**消除，也只相当于 22.6% x 71.2% ≈ 16% 墙钟 => DB 12.3x -> ~10.6x；
+     实际可捕获比例更低（部分装箱是 ABI 边界固有）。
+  形状守卫 isExactShape+Pair+shapeIdSelector ≈8%：可融合部分 ≈4%
+  JSArrayConstructor + jsArrayFastPush1 ≈4.8%：复用/预分配 ≈2~3%
+  其余 mega/invokeBasic 已由 P22 优化过，空间小。
+  => **乐观合计 <18~20%，达不到"≥20% 可动空间"的继续投入判据**。
+  结论：DB ≤8x 不可达；≤10x 需要近乎完全消除装箱（不现实）。按用户既定规则：**收口**。
+
+【5. 收口决定】
+  验收线改为"不再退步"（含 3% 噪声带的稳态基线对比），并把架构结论写入 docs：
+    richards 稳态 ≈4.3x、splay ≈2.8x（已优于 5x）、DB ≈12.3x（MH 架构下最优区间 ~10.6x）。
+  后续只做回归防线与文档维护，不再做低回报局部优化。

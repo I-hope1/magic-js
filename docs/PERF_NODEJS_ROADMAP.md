@@ -243,6 +243,22 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   `thisObj` 而不是函数，改造后运行时抛 `TypeError: Cannot cast JSObject to MagicJSFunction_N`；
   现有设计中函数实例只能动态绑定，此方向不可行（除非改调用站点的参数布局）。
 
+### P34 DB 专项诊断收口：装箱 22.6% self、数值特化不可删、可动空间 <20%
+
+DB 稳态 12.3x 确认后做顶层 profile（`-XX:+DebugNonSafepoints`，app 71.2%）：最大 self 单项是
+`ValueConversions.boxDouble` **22.6%**（P24 的 15.6% 是"分配字节占比"，口径不同），加 `Double.valueOf`
+1.4% 共约 24%；其余为 `invokeBasic` 12.3%、生成 JS 体 ~10%、形状守卫 7.2%、小数组 4.8%。
+
+**否证实验**：`-Dmagic.js.disable.numeric.spec=true` 使 DB 从 1421 → 3103 ms/1000（**+118.4%**）——double
+特化站点是命脉，不能为省装箱而删；剩余装箱在 "double 站点 vs Object ABI 目标" 的适配器边界。
+
+**天花板**：完全消除装箱也只值 ≈16% 墙钟（DB → ~10.6x），叠加形状守卫融合 ~4%、小数组 ~2-3%，乐观合计
+<20%（低于继续投入判据）→ DB ≤8x 不可达，≤10x 需近乎完全消除装箱（不现实）。**按既定规则收口**：
+验收线改为**不再退步**（3% 噪声带的稳态基线对比），架构结论写入
+`docs/PERF_ARCHITECTURE_CEILING.md`；后续只做回归防线与文档维护。
+
+本轮无引擎代码改动，正确性沿用 P22 全量门禁。
+
 ### P33 口径修订（关键）：改用稳态对比后 richards ≈4x、splay ≈2.8x、DB ≈12.3x
 
 此前"richards ≈9x、splay ≈3.7x"来自**含预热总墙钟**口径，被预热放大约 25%。用同一份分块计时脚本

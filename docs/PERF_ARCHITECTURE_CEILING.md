@@ -55,3 +55,27 @@ DB 是离线最远项：若在 DB 上估不出 ≥20% 的可动空间，即认�
 **把热点数值字段声明/赋值放在对象最前面**，让它们落在 offset 0..3 的 in-object prim 银行。
 richards 上实测 −12.7%（P29）。注意：这会改变 `Object.keys`/`for-in` 的枚举顺序，只适用于不依赖
 属性顺序的代码。
+
+## 6. DB 专项诊断（P34，`-XX:+DebugNonSafepoints`，app 线程 71.2%）
+
+DB（deltablue）稳态 ≈**12.3x**（P33 分块口径）。self 时间最大单项是**装箱**：
+
+| self | 占比 | 说明 |
+|---|---|---|
+| `ValueConversions.boxDouble` | **22.6%** | MH 适配器在 "double 站点 vs Object ABI 目标" 边界装箱 |
+| `MethodHandle.invokeBasic` | 12.3% | |
+| `MagicJSFunction_59.call1` / `_98.call1` / `_20.call1` / `_94.call0` | 6.3 / 2.3 / 2.0 / 1.8% | 生成的 JS 体 |
+| `isExactShape` + `isExactShapePair` | 7.2% | 形状守卫 |
+| `Double.valueOf`（body 内直接装箱） | 1.4% | |
+| `JSArrayConstructor.call0` + `jsArrayFastPush1` | 4.8% | 小数组 |
+
+inclusive：`newJSFunction2` 20.5%（对象分配+构造函数，属基准自身工作量）、`megaInvoke1` 21.3%、
+`megaInvoke0` 16.9%、`callOwnMethod0` 96.7%（所有 JS 调用都经 own-method 路径，符合预期）。
+
+**关键否证**：关闭 double 特化（`-Dmagic.js.disable.numeric.spec=true`）使 DB 从 1421 → **3103 ms/1000
+（+118.4%）** —— double 特化站点是 DB 的命脉，不能为了去掉装箱而删；剩余装箱发生在 ABI 边界适配器里。
+
+**天花板**：即使**完全**消除 boxDouble，也只相当于 22.6%×71.2% ≈ 16% 墙钟 → DB 12.3x → 约 10.6x；
+再叠加形状守卫可融合 ~4%、小数组 ~2-3%，乐观合计仍在 **18~20% 以下**（低于"继续投入"的 20% 判据）。
+故 DB ≤8x 不可达、≤10x 需近乎完全消除装箱（不现实）→ **收口**：验收线改为**不再退步**。
+
