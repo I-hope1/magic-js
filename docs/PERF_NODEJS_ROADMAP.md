@@ -243,6 +243,41 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   `thisObj` 而不是函数，改造后运行时抛 `TypeError: Cannot cast JSObject to MagicJSFunction_N`；
   现有设计中函数实例只能动态绑定，此方向不可行（除非改调用站点的参数布局）。
 
+### P26 归属校准 + 溢出槽普查：热点是一个 slot offset=5 的 double 字段（2.12 亿次读）
+
+**归属校准**（加 `-XX:+DebugNonSafepoints`，richards 12000 次迭代）：上一轮"`MagicJSFunction_44.call0`
+self 40.8%"是错归属。真实稳态 self 分布：
+
+| self | 占比 |
+|---|---|
+| `MagicJSFunction_64.call1` | 10.9% |
+| `MagicJSFunction_52.call0` | 8.9% |
+| `JSObject.getOverflowDouble` | **8.3%** |
+| `LambdaForm$MH.guard` | 6.6% |
+| `getSlot4PureObject` / `isExactShape` / `shapeIdSelector` / `isMatchPropAndBaseTypeAtInline` | 5.1 / 5.1 / 4.9 / 4.5% |
+| `JSObject.setOverflowDouble` | **4.0%** |
+| `DMH.invokeSpecial` | 3.1% |
+
+即：形状守卫 + MH 机制 ≈21%，**double 溢出槽访问 8.3%+4.0%=12.3%**，生成的 JS 函数体 ≈20%。
+
+**MagicJSFunction_44.call0 不是巨方法**：dump 全部 67 个生成类后确认（最大 3090B），该类 2KB、
+`call0` 仅 34 条 JVM 指令（richards 主调度 while 循环，每迭代 6 个 indy 站点）；不存在 HugeMethodLimit
+问题，PrintInlining 失败原因是 "inlining prohibited by policy"/"already compiled into a big method"。
+
+**JIT 内联参数否证**：`-XX:FreqInlineSize=600 -XX:InlineSmallCode=4000` 使 richards 稳态
+（BLOCK>=8000 的 ms/500）从 209.5 → **306.5（+46.4%）**，明确负收益，弃。
+
+**溢出槽普查**（临时插桩，一次 richards 运行）：get **212,466,000** 次 / set 87,816,001 次，
+**100% 是整数值**，且**全部集中在 idx=1**（即 slot offset = 4+1 = **offset 5**）。
+根因不是槽位数量，而是**槽位按声明顺序分配**：对象属性先占了 offset 0..3 的 prim 槽（对 object 属性而言
+这些 long 槽是闲置的），把热 double 字段挤进溢出区，于是每迭代都走 `extra -> overflowPrim -> array` 三级访问。
+
+**下一轮方案**：银行感知槽位分配（bank-aware slots）——double 属性优先用 prim 槽 0..3、object 属性独立用
+obj 槽 0..7，offset 编码带银行信息（double 溢出用 8+idx 等），同步改 JSLayout/JSShape/JSObject 访问器与
+IC 的 offset 语义。验收：richards 稳态 ms/500 为主指标、DB/splay 回归 <3%、改布局后立即跑全量门禁。
+
+本轮无引擎代码改动（诊断插桩已回退），正确性沿用 P22 全量门禁。
+
 ### P25 验证"MH 机制占 40% richards"：那是预热假象，静态分发 IC 不值得做
 
 **迭代曲线**（把 richards 驱动循环改成每 500 次计时，共 12000 次）：BLOCK0 = 869ms（预热：JIT 编译+类生成）、

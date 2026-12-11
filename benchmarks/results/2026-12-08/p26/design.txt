@@ -1,0 +1,41 @@
+=== P26: 归属校准 + 溢出槽普查 —— 真正热点是一个 slot 偏移 5 的 double 字段（2.12 亿次读）===
+
+【1. 归属校准：DebugNonSafepoints 前后完全不同】
+  之前（无 -XX:+DebugNonSafepoints）: MagicJSFunction_44.call0 self 40.8%（假象，含内联/错归属）
+  现在（-XX:+DebugNonSafepoints，12000 次迭代）: app 71.2%
+    MagicJSFunction_64.call1              10.9%
+    MagicJSFunction_52.call0               8.9%
+    JSObject.getOverflowDouble             8.3%
+    LambdaForm$MH.guard                    6.6%
+    FastAccessor.getSlot4PureObject        5.1%
+    JSLinker.isExactShape                  5.1%
+    JSPolyGuards.shapeIdSelector           4.9%
+    JSPolyGuards.isMatchPropAndBaseTypeAtInline 4.5%
+    JSObject.setOverflowDouble             4.0%
+    DirectMethodHandle$Holder.invokeSpecial 3.1%
+  => 形状/守卫/MH 机制 ≈21%，double 溢出槽访问 8.3%+4.0%=12.3%，生成的 JS 函数体 ≈20%。
+
+【2. MagicJSFunction_44.call0 不是巨方法】
+  用 CLASS_DUMP_HOOK dump richards 的 67 个生成类：最大 3090B；MagicJSFunction_44 类 2KB，
+  call0 仅 34 条 JVM 指令（richards 的主调度 while 循环，每迭代 6 个 invokedynamic 站点）。
+  不存在 >8000 HugeMethodLimit 问题；PrintInlining 里它的失败原因是
+  "inlining prohibited by policy" / "already compiled into a big method"（热方法内联预算），不是体积。
+
+【3. JIT 内联参数（用户建议的便宜实验）—— 明确负收益，弃】
+  -XX:FreqInlineSize=600 -XX:InlineSmallCode=4000（4 reps，richards 稳态 BLOCK>=8000 的 ms/500）:
+    default: [202.5, 215.0, 204.0, 216.0] 中位 209.5
+    freq+small: [307.0, 319.0, 306.5, 306.0] 中位 306.5   => **+46.4%**，立刻放弃。
+
+【4. 溢出槽普查（临时插桩 -Dmagic.js.ovf.census=true，一次 richards 运行）】
+    get=212,466,000 次 | set=87,816,001 次 | **integral_get = 212,466,000（100% 都是整数值）**
+    按 idx 分布：idx=1 get=212,466,000 / set=87,816,000；idx=4 仅 1 次
+  => 全部溢出访问集中在**一个** double 字段上：slot offset = IN_OBJECT_PRIM_COUNT(4) + 1 = **offset 5**。
+     根因不是"槽位太少"，而是**槽位分配按声明顺序**：对象属性先占了 offset 0..3 的 prim 槽（这些槽对
+     object 属性来说是闲置的 long），把热 double 字段挤到了溢出区。richards 每迭代都在读写这个字段，
+     于是 12.3% 的应用线程时间花在 extra->overflowPrim->array 的三级读取和写入上。
+
+【下一轮方案】银行感知的槽位分配（bank-aware slots）：
+  维护两个游标——double 属性优先取 prim 槽 0..3（用满再用溢出），object 属性独立取 obj 槽 0..7；
+  offset 编码需要带上"银行"信息（避免 prim/obj 同 offset 冲突：例如 double 溢出用 offset 8+idx，
+  object 用 0..7），并同步改 JSLayout/JSShape/JSObject 的访问器与 IC 的 offset 语义。
+  验收：richards 稳态 ms/500 为主指标；DB、splay 回归 <3%；改布局后立即跑全量 Test262 门禁（Hard Regressed=0）。
