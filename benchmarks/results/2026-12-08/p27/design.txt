@@ -1,0 +1,33 @@
+=== P27: 算天花板 + 带属性名的普查 + 硬编码原型（原型失败：卡死 richards）===
+
+【1. 上限估算（用户要求先算清楚）】
+  溢出槽访问占 app 线程 12.3%；app 线程占总采样 76% => 墙钟上限 ≈ 9.3%。
+  新布局后读写仍要走 prim 槽守卫（isMatchPropAndBaseTypeAtInline 等），省不到 0，
+  实际收益预估 5%~7%。因此验收线定为：**richards 稳态 ms/500 从基线 209.5 降到 197 以下（约 6%）**，
+  低于该门槛就不并入（改动面覆盖 JSLayout/JSShape/JSObject/IC，风险大）。
+
+【2. 带属性名/Shape 的溢出普查（-Dmagic.js.ovf.census=true，一次 richards）】
+  SET shape=88  offset=5 type=1(dobule) name=state     48,378,000
+  SET shape=106 offset=5 type=1 name=currentId         39,438,000
+  SET shape=41  offset=8 type=1 name=minIterations              1
+  => 热点就是 richards 的 TaskControlBlock.state 与 Packet.currentId 两个 double 字段，都在 offset=5
+     （prim 银行只有 0..3，offset 4..7 的 double 必须进 overflow）。
+     这两个 shape 的 offset 0..3 被 object 属性占用，所以 prim0..3 的 long 是闲置的 —— 正是可借用的槽。
+
+【3. 硬编码原型：借用闲置 prim 槽（失败）】
+  实现思路：给 JSObject 增加 borrowedPrimIndex(offset)：当 offset 在 4..7 且 doubleFieldMask 的 0..3 位显示
+  prim 槽空闲时，按确定性映射把该 overflow double 存进空闲 prim 槽；getDoubleSlot / setDoubleSlotSlow /
+  clearPrimSlot 三处统一走该映射。目的：不改 offset 编码验证收益上限。
+  结果：richards 直接**卡死**——子 JVM 100% CPU 连续运行 20 分钟不结束（正常 7s），已 kill 并回退。
+  根因判断：**存在绕过 JSObject.getDoubleSlot/setDoubleSlot 的 overflowPrim 直读路径**（clone/copy/direct
+  getter/字典模式等），一侧写到 prim 槽、另一侧仍从 overflowPrim 读，状态不一致导致程序行为异常/死循环。
+  结论：这正好印证"offset 语义变更会波及所有读 offset 的地方"这条风险——**必须先完成全量 offset 通道清单**，
+  再谈通用方案；硬编码捷径在这个子系统里不成立。
+
+【下一轮】
+  1) 先 grep 出所有 offset/overflow 读取路径清单（内联缓存 direct getter、原型链 IC、dictionary 模式、
+     delete/defineProperty、freeze、JSON/clone、copyDoubleInObjectSlot、数组快路径等），逐个核对；
+  2) 再做 bank-aware 分配（double 属性优先 prim 0..3，object 独立 obj 0..7，offset 带银行标记）；
+  3) 加压力开关（prim 容量强制 0/1）让溢出路径也过全量门禁；
+  4) 新旧布局差分对拍（同一批脚本两种模式输出逐字节一致）；
+  5) 验收：richards 稳态 <197ms/500，DB/splay 退步 <3%，门禁 Hard Regressed 0。

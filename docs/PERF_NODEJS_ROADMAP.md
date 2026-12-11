@@ -243,6 +243,38 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   `thisObj` 而不是函数，改造后运行时抛 `TypeError: Cannot cast JSObject to MagicJSFunction_N`；
   现有设计中函数实例只能动态绑定，此方向不可行（除非改调用站点的参数布局）。
 
+### P27 溢出槽热字段点名 + 硬编码原型失败：offset 访问通道必须先盘点
+
+**上限估算**（先算再做）：溢出槽访问占 app 线程 12.3%、app 线程占总采样 76% → 墙钟上限约 **9.3%**；
+新布局后仍要走 prim 槽守卫，实际预估 5~7%。验收线因此定为 **richards 稳态 ms/500 从 209.5 降到 197 以下
+（约 6%）**，达不到就不并入（改动面覆盖 JSLayout/JSShape/JSObject/IC）。
+
+**带属性名的溢出普查**（`-Dmagic.js.ovf.census=true`，一次 richards）：
+
+| 访问 | shape | offset | 属性名 | 次数 |
+|---|---|---|---|---|
+| SET | 88 | 5 | **state** | 48,378,000 |
+| SET | 106 | 5 | **currentId** | 39,438,000 |
+| SET | 41 | 8 | minIterations | 1 |
+
+即热点是 richards 的 `TaskControlBlock.state` 与 `Packet.currentId`，都在 offset=5；这两个 shape 的
+offset 0..3 被 object 属性占用，prim0..3 的 long 闲置——正是可借用的槽位。
+
+**硬编码原型（借用闲置 prim 槽）失败**：给 `JSObject` 加 `borrowedPrimIndex(offset)`（offset 4..7 的
+overflow double 在 prim 槽空闲时按确定性映射存进 prim 槽），并在 `getDoubleSlot`/`setDoubleSlotSlow`/
+`clearPrimSlot` 三处统一走该映射。结果 **richards 直接卡死**（子 JVM 100% CPU 跑 20 分钟不结束，正常 7s），
+已 kill 并回退。根因判断：存在**绕过 `getDoubleSlot/setDoubleSlot` 直读 `overflowPrim` 的路径**
+（clone/copy、内联缓存 direct getter、字典模式等），一侧写 prim 槽、另一侧仍读 overflowPrim，状态不一致。
+这证实了"offset 语义变更会波及所有读 offset 的地方"这条风险——**必须先做全量 offset 通道盘点**，
+不能用硬编码捷径。
+
+**下一轮**：① grep 出全部 offset/overflow 读取路径清单（IC direct getter、原型链 IC、dictionary、delete/
+defineProperty、freeze、JSON/clone、`copyDoubleInObjectSlot`、数组快路径）逐项核对；② 再做 bank-aware 分配
+（double 优先 prim 0..3、object 独立 obj 0..7、offset 带银行标记）；③ 加压力开关（prim 容量强制 0/1）让溢出
+路径也过全量门禁；④ 新旧布局差分对拍；⑤ 验收 richards <197ms/500、DB/splay 退步 <3%、Hard Regressed 0。
+
+本轮无引擎代码改动（原型已回退），正确性沿用 P22 全量门禁。
+
 ### P26 归属校准 + 溢出槽普查：热点是一个 slot offset=5 的 double 字段（2.12 亿次读）
 
 **归属校准**（加 `-XX:+DebugNonSafepoints`，richards 12000 次迭代）：上一轮"`MagicJSFunction_44.call0`
