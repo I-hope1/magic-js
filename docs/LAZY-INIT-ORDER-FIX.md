@@ -1,0 +1,78 @@
+# Lazy 初始化顺序修复（a3bd553 遗留问题收口）
+
+## 1. 背景
+
+a3bd553 只切断了单线程下 `LazyObject.<clinit>` → `JSObjectIsFunction` → `currentObjectPrototype()` → `getObjectPrototype()`
+这一条重入环，但没有处理同一机制下的其余失败模式。审计（见 [A3BD553-AUDIT.md](A3BD553-AUDIT.md)）确认：
+
+1. **HEAD 上有可复现的 class-init 死锁**：0c3008a 给 `JSObjectConstructor.getPrototype()` 加了
+   `currentFunctionPrototype()` fallback 后，`LazyObject.<clinit>` 会反向触发 `LazyFunction.<clinit>`，
+   而 `LazyFunction.<clinit>` 又通过 `currentObjectPrototype()` 触发 `LazyObject.<clinit>`，形成环状 class-init 依赖。
+   两个线程分别首次访问 `getObjectPrototype()` / `getFunctionPrototype()`（或 `new JSObject()` / `currentFunctionPrototype()`）即互等死锁（实测 3/3）。
+2. **JVM 级静态默认被首个活动 realm 捕获**：Lazy* 的 static final 在某个 ctx 的 eval 内首次 clinit 时，
+   `currentObjectPrototype()/currentFunctionPrototype()` 会拿到该 realm 的 prototype，`JSBuiltinMethod.realm`
+   被钉死在该 ctx；`LazyArray.VALUES_FN` 还会被 `JSArguments` 跨 realm 共享（B 能看到 A 写入的属性、原型指向 A）。
+3. **共享同一 JSContext 的两线程首次初始化是 check-then-set**：`realm*` 字段非 volatile、getter 非同步，
+   可能产生同一 realm 两个 prototype / 构造器实例（guard 只防覆盖，不防重复创建）。
+4. **`Object.is` 的 [[Prototype]] 被 a3bd553 的 `super((JSObject) null)` 变成 null**（`getPrototypeOf(Object.is) !== Function.prototype`、
+   `typeof Object.is.call === 'undefined'`、`instanceof Function === false`）。
+
+## 2. 修复
+
+### 2.1 打破 class-init 环（JSContext.java）
+
+- `JSObjectConstructor` 新增 `constructing` 窗口：`createObjectConstructor` 装配期间 `getPrototype()` 直接返回原始原型，
+  **不得**解析 `currentFunctionPrototype()`；装配结束置 false。这样 `LazyObject.<clinit>` 不再依赖 `LazyFunction.<clinit>`。
+- `JSObjectIsFunction` 同样有 `constructing` 窗口，并新增 `getPrototype()` fallback 到 `currentFunctionPrototype()`，
+  使 `Object.is` 的 [[Prototype]] 正确指向 Function.prototype（与 `JSBuiltinMethod` / `JSBuiltinConstructor` 等同类一致）。
+
+### 2.2 静态默认 realm-neutral 初始化
+
+新增 `JSContext.ensureNeutralLazyInit(Class<?>)`：在 `CURRENT == null` 上下文中用
+`Class.forName(..., initialize=true)` 触发 Lazy* / JSRegExp / JSJSON 的 clinit。
+所有可能首次触发这些 clinit 的入口（per-realm getter 慢路径、`resolveLazyGlobal` 的 Function/Proxy/Reflect/Java、
+`getBuiltinEval`/`isBuiltinEval`、`makeTypeError/RangeError/Error/SyntaxError`、`JSOps.unwrapException`）都先经过它。
+于是 JVM 级静态默认永远在"无 realm"环境装配：原型链使用静态默认（neutral）、内置方法 `realm == null`。
+
+### 2.3 per-realm 初始化并发安全
+
+- 所有 `realm*` 实例字段改为 `volatile`；
+- 所有 per-realm getter 改为 double-checked locking（`synchronized (this)` 慢路径 + 快路径 volatile 读）：
+  Object/Function/Array、RegExp/Promise/Date/Boolean/Number/String/Symbol、Error 系列、Math/JSON/Console、
+  print/parseInt/... 等内置函数、`arguments[Symbol.iterator]` 的 values 函数；
+- `resolveLazyGlobal` 中直接创建 realm 对象的分支（Packages/Java/java/javax/Function/Proxy/Reflect）同样加 DCL；
+- `realmSymbolRegistry` 改为 `ConcurrentHashMap` + DCL。
+
+### 2.4 `arguments[Symbol.iterator]` per-realm
+
+`LazyArray.VALUES_FN` 保留为 neutral 静态默认，新增 `LazyArray.createValuesFn()`；
+`JSArguments` 改用 `JSContext.currentArrayValuesFn()`（每 realm 一个实例，`realm` 指向该 ctx），不再跨 realm 共享。
+
+## 3. 不变量（回归测试锁定）
+
+`src/test/java/hope/magic/js/test/LazyInitOrderRegressionTest.java` + `LazyInitDeadlockChild.java` 覆盖：
+
+1. `LazyObject.<clinit>` 不得初始化 `LazyFunction`（结构性无环，全新 JVM 子进程检查）；
+2. 两线程首次初始化不挂起（context/host/array/static 四种入口，全部全新 JVM，25s 超时）；
+3. JVM 级静态默认不捕获首个 realm（原型链、方法 realm、无 `__onlyA__` 泄漏）；
+4. `Object.getPrototypeOf(Object.is) === Function.prototype`、`instanceof Function`、`.call/.apply/.bind` 可读；
+5. `arguments[Symbol.iterator]` per-realm（不同实例、B 不继承 A 的改动、各自解析到本 realm 的 Function.prototype）；
+6. 同一 JSContext 两线程首次初始化：25 个 getter × 40 轮，必须返回同一实例；
+7. 17 种首访问顺序下 10 项 realm 内原型身份不变量全 true。
+
+## 4. 验证（本机 JDK 25 / Gradle 9.7.1，`--offline`）
+
+| 检查 | 结果 |
+|---|---|
+| `./gradlew :test --offline --rerun-tasks`（全量单测） | **PASS**（1m11s） |
+| `LazyInitOrderRegressionTest` + `ContextIsolationTest` | **PASS** |
+| 死锁探针 4 种入口（修复前 3/3 确定性死锁） | 全部不再挂起 |
+| 静态默认捕获 / 跨 realm VALUES_FN / Object.is 探针 | 全部转为期望值 |
+| `scripts/bench_steady.py --reps 2` | **PASS**：richards +2.9%（band 10%）、deltablue −1.4%（band 8%）、splay +9.3%（band 25%） |
+
+## 5. 边界
+
+- 同一 JSContext 的多线程并发 eval 仍不是文档承诺的用法（globals 等仍按单线程设计）；
+  本次仅把 per-realm builtin 懒初始化做成并发安全，不再产生重复实例/发布撕裂。
+- JVM 级 `BuiltinProtector` 保护器、`SymbolTable` 等共享状态语义未变（审计文档已列为未审计共享状态）。
+- 静态默认对象仍作为 `CURRENT == null` 时的 fallback 存在，但现在保证 realm-neutral。

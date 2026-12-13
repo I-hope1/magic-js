@@ -554,10 +554,27 @@ public class JSContext {
 	public static class JSObjectIsFunction extends JSObject implements JSFunction {
 		public static final JSObjectIsFunction INSTANCE = new JSObjectIsFunction();
 
+		/**
+		 * 构造/装配期间为 true：此时 getPrototype() 不得解析 currentFunctionPrototype()。
+		 * 否则 LazyObject.&lt;clinit&gt; 装配 Object 构造器时会反向触发 LazyFunction.&lt;clinit&gt;，
+		 * 与 LazyFunction.&lt;clinit&gt; → currentObjectPrototype() → LazyObject.&lt;clinit&gt; 形成
+		 * 环状类初始化依赖，两个线程分别首次初始化时互等 class-init 锁 → 死锁。
+		 */
+		private boolean constructing = true;
+
 		public JSObjectIsFunction() {
 			super((JSObject) null);
 			put("name", "is");
 			put("length", 2);
+			constructing = false;
+		}
+
+		@Override
+		public JSObject getPrototype() {
+			JSObject p = super.getPrototype();
+			if (p != null) return p;
+			// 内置函数（Object.is）的 [[Prototype]] 必须是 Function.prototype，与 JSBuiltinMethod 等同类一致。
+			return constructing ? null : currentFunctionPrototype();
 		}
 
 		@Override
@@ -589,6 +606,14 @@ public class JSContext {
 	}
 
 	public static class JSObjectConstructor extends JSObject implements JSFunction {
+		/**
+		 * createObjectConstructor 装配期间为 true：此时 getPrototype() 直接返回原始原型，不得解析
+		 * currentFunctionPrototype()。否则 LazyObject.&lt;clinit&gt; 内装配 Object 构造器（put → getPrototype）
+		 * 会反向触发 LazyFunction.&lt;clinit&gt;，与 LazyFunction.&lt;clinit&gt; → currentObjectPrototype() → LazyObject.&lt;clinit&gt;
+		 * 构成环状 class-init 依赖，并发首次初始化会死锁。
+		 */
+		boolean constructing = true;
+
 		public JSObjectConstructor(JSObject prototype) {
 			super(prototype);
 		}
@@ -600,6 +625,7 @@ public class JSContext {
 		@Override
 		public JSObject getPrototype() {
 			JSObject p = super.getPrototype();
+			if (constructing) return p;
 			return (p != null && !p.isObjectPrototype()) ? p : currentFunctionPrototype();
 		}
 
@@ -984,7 +1010,7 @@ public class JSContext {
 					put(String.valueOf(i), v != null ? v : JSUndefined.INSTANCE);
 				}
 			}
-			put(JSSymbol.ITERATOR, LazyArray.VALUES_FN);
+			put(JSSymbol.ITERATOR, JSContext.currentArrayValuesFn());
 		}
 	}
 
@@ -1659,6 +1685,7 @@ public class JSContext {
 
 		static JSObjectConstructor createObjectConstructor(JSObject proto, JSObject funcProto) {
 			JSObjectConstructor ctor  = new JSObjectConstructor(OBJECT_CTOR_SHAPE, funcProto != null ? funcProto : proto);
+			ctor.constructing = true;
 			proto.put("constructor", ctor);
 
 			// 固有属性 (Own Properties)
@@ -1919,6 +1946,7 @@ public class JSContext {
 			ctor.put("fromEntries", makeMethod("fromEntries", 1, (cx, thisObj, args) ->
 			 objectFromEntries(cx, args.length > 0 ? args[0] : JSUndefined.INSTANCE)));
 
+			ctor.constructing = false;
 			return ctor;
 		}
 
@@ -2490,7 +2518,12 @@ public class JSContext {
 		 (byte) (JSShape.TYPE_OBJECT | JSShape.FLAG_NOT_ENUMERABLE),
 		 };
 
-		static final JSObject           VALUES_FN       = makeMethod("values", 0, (cx, thisObj, args) -> new JSArrayIterator(toObject(thisObj)));
+		static final JSBuiltinMethod    VALUES_FN       = createValuesFn();
+
+		/** 每次调用返回新实例：per-realm 使用（arguments[Symbol.iterator] 不得跨 realm 共享）。 */
+		static JSBuiltinMethod createValuesFn() {
+			return JSContext.makeMethod("values", 0, (cx, thisObj, args) -> new JSArrayIterator(toObject(thisObj)));
+		}
 		private static final JSShape    ARRAY_PROTO_SHAPE = JSShape.createStaticPrototypeShape(ARRAY_PROTO_PROPS);
 		private static final JSShape    ARRAY_CTOR_SHAPE  = JSShape.createStaticPrototypeShape(ARRAY_CTOR_PROPS, ARRAY_CTOR_TYPES);
 		static final JSArray            ARRAY_PROTOTYPE = createArrayPrototype(LazyObject.OBJECT_PROTOTYPE);
@@ -4242,18 +4275,22 @@ public class JSContext {
 	}
 
 	public static JSOps.JSException makeTypeError(String message) {
+		ensureNeutralLazyInit(LazyErrors.class);
 		return new JSOps.JSException(LazyErrors.createErrorInstance(currentTypeErrorCtor(), message));
 	}
 
 	public static JSOps.JSException makeRangeError(String message) {
+		ensureNeutralLazyInit(LazyErrors.class);
 		return new JSOps.JSException(LazyErrors.createErrorInstance(currentRangeErrorCtor(), message));
 	}
 
 	public static JSOps.JSException makeError(String message) {
+		ensureNeutralLazyInit(LazyErrors.class);
 		return new JSOps.JSException(LazyErrors.createErrorInstance(currentErrorCtor(), message));
 	}
 
 	public static JSOps.JSException makeSyntaxError(String message) {
+		ensureNeutralLazyInit(LazyErrors.class);
 		return new JSOps.JSException(LazyErrors.createErrorInstance(currentSyntaxErrorCtor(), message));
 	}
 
@@ -7356,10 +7393,10 @@ public class JSContext {
 
 
 	// ==================== Per-JSContext Isolated Realm Built-ins (Lazy) ====================
-	private JSObject            realmObjectProto;
-	private JSObjectConstructor realmObjectCtor;
-	private JSObject            realmFunctionProto;
-	private JSObject            realmFunctionCtor;
+	private volatile JSObject            realmObjectProto;
+	private volatile JSObjectConstructor realmObjectCtor;
+	private volatile JSObject            realmFunctionProto;
+	private volatile JSObject            realmFunctionCtor;
 	private static final SwitchPoint INVALIDATED_SP;
 	static {
 		INVALIDATED_SP = new SwitchPoint();
@@ -7425,52 +7462,78 @@ public class JSContext {
 		return cx != null ? cx.isMathProtectorValid() : BuiltinProtector.isMathProtectorValid();
 	}
 
-	private JSArray             realmArrayProto;
-	private JSArrayConstructor  realmArrayCtor;
-	private JSObject            realmRegExpProto;
-	private JSObject            realmRegExpCtor;
-	private JSObject            realmPromiseProto;
-	private JSObject            realmPromiseCtor;
-	private JSObject            realmDateProto;
-	private JSObject            realmDateCtor;
-	private JSObject            realmBooleanProto;
-	private JSObject            realmBooleanCtor;
-	private JSObject            realmNumberProto;
-	private JSObject            realmNumberCtor;
-	private JSObject            realmStringProto;
-	private JSObject            realmStringCtor;
-	private JSObject            realmSymbolProto;
-	private JSObject            realmSymbolCtor;
-	private Map<String, JSSymbol> realmSymbolRegistry;
-	private JSObject            realmProxyCtor;
-	private JSObject            realmReflectObj;
-	private JSObject            realmMathObj;
-	private JSObject            realmJsonObj;
-	private JSObject            realmConsoleObj;
-	private JSObject            realmJavaObj;
-	private JSObject            realmPackagesObj;
-	private JSObject            realmJavaPkgObj;
-	private JSObject            realmJavaxPkgObj;
-	private JSObject            realmErrorCtor;
-	private JSObject            realmTypeErrorCtor;
-	private JSObject            realmRangeErrorCtor;
-	private JSObject            realmSyntaxErrorCtor;
-	private JSObject            realmReferenceErrorCtor;
-	private JSObject            realmUriErrorCtor;
-	private JSObject            realmEvalErrorCtor;
-	private JSBuiltinMethod     realmEvalFn;
-	private JSBuiltinMethod     realmParseIntFn;
-	private JSBuiltinMethod     realmParseFloatFn;
-	private JSBuiltinMethod     realmIsNaNFn;
-	private JSBuiltinMethod     realmIsFiniteFn;
-	private JSBuiltinMethod     realmPrintFn;
-	private JSBuiltinMethod     realmImportClassFn;
-	private JSBuiltinMethod     realmImportPackageFn;
-	private JSBuiltinMethod     realmQueueMicrotaskFn;
+	private volatile JSArray             realmArrayProto;
+	private volatile JSArrayConstructor  realmArrayCtor;
+	private volatile JSBuiltinMethod     realmArrayValuesFn;
+	private volatile JSObject            realmRegExpProto;
+	private volatile JSObject            realmRegExpCtor;
+	private volatile JSObject            realmPromiseProto;
+	private volatile JSObject            realmPromiseCtor;
+	private volatile JSObject            realmDateProto;
+	private volatile JSObject            realmDateCtor;
+	private volatile JSObject            realmBooleanProto;
+	private volatile JSObject            realmBooleanCtor;
+	private volatile JSObject            realmNumberProto;
+	private volatile JSObject            realmNumberCtor;
+	private volatile JSObject            realmStringProto;
+	private volatile JSObject            realmStringCtor;
+	private volatile JSObject            realmSymbolProto;
+	private volatile JSObject            realmSymbolCtor;
+	private volatile Map<String, JSSymbol> realmSymbolRegistry;
+	private volatile JSObject            realmProxyCtor;
+	private volatile JSObject            realmReflectObj;
+	private volatile JSObject            realmMathObj;
+	private volatile JSObject            realmJsonObj;
+	private volatile JSObject            realmConsoleObj;
+	private volatile JSObject            realmJavaObj;
+	private volatile JSObject            realmPackagesObj;
+	private volatile JSObject            realmJavaPkgObj;
+	private volatile JSObject            realmJavaxPkgObj;
+	private volatile JSObject            realmErrorCtor;
+	private volatile JSObject            realmTypeErrorCtor;
+	private volatile JSObject            realmRangeErrorCtor;
+	private volatile JSObject            realmSyntaxErrorCtor;
+	private volatile JSObject            realmReferenceErrorCtor;
+	private volatile JSObject            realmUriErrorCtor;
+	private volatile JSObject            realmEvalErrorCtor;
+	private volatile JSBuiltinMethod     realmEvalFn;
+	private volatile JSBuiltinMethod     realmParseIntFn;
+	private volatile JSBuiltinMethod     realmParseFloatFn;
+	private volatile JSBuiltinMethod     realmIsNaNFn;
+	private volatile JSBuiltinMethod     realmIsFiniteFn;
+	private volatile JSBuiltinMethod     realmPrintFn;
+	private volatile JSBuiltinMethod     realmImportClassFn;
+	private volatile JSBuiltinMethod     realmImportPackageFn;
+	private volatile JSBuiltinMethod     realmQueueMicrotaskFn;
+
+	/**
+	 * 触发 JVM 级静态默认类（Lazy* / JSRegExp / JSJSON）在“无 realm”环境（CURRENT==null）下完成类初始化。
+	 *
+	 * <p>静态默认对象是 JVM 级共享数据。若首次 clinit 发生在某个 JSContext 内，
+	 * {@code currentObjectPrototype()/currentFunctionPrototype()} 会把该 realm 的 prototype 永久捕获，
+	 * {@code JSBuiltinMethod} 也会把 realm 钉死，造成跨 realm 污染（且让首个 context 无法回收）。
+	 * 因此所有可能触发 Lazy* clinit 的首次访问入口，都必须先经过本方法以“无 realm”方式初始化。
+	 */
+	static void ensureNeutralLazyInit(Class<?> lazyClass) {
+		JSContext prev = CURRENT.get();
+		if (prev != null) CURRENT.set(null);
+		try {
+			// Class.forName(..., initialize=true) 触发 clinit；同线程已在 clinit 中时立即返回；已初始化时为快速 no-op。
+			Class.forName(lazyClass.getName(), true, JSContext.class.getClassLoader());
+		} catch (ClassNotFoundException e) {
+			throw new ExceptionInInitializerError(e);
+		} finally {
+			if (prev != null) CURRENT.set(prev);
+		}
+	}
 
 	public JSObject getObjectPrototype() {
 		JSObject p = realmObjectProto;
-		if (p == null) {
+		if (p != null) return p;
+		synchronized (this) {
+			p = realmObjectProto;
+			if (p != null) return p;
+			ensureNeutralLazyInit(LazyObject.class);
 			JSContext prev = CURRENT.get();
 			CURRENT.set(this);
 			try {
@@ -7487,13 +7550,17 @@ public class JSContext {
 			} finally {
 				CURRENT.set(prev);
 			}
+			return p;
 		}
-		return p;
 	}
 
 	public JSObject getFunctionPrototype() {
 		JSObject p = realmFunctionProto;
-		if (p == null) {
+		if (p != null) return p;
+		synchronized (this) {
+			p = realmFunctionProto;
+			if (p != null) return p;
+			ensureNeutralLazyInit(LazyFunction.class);
 			JSContext prev = CURRENT.get();
 			CURRENT.set(this);
 			try {
@@ -7509,13 +7576,17 @@ public class JSContext {
 			} finally {
 				CURRENT.set(prev);
 			}
+			return p;
 		}
-		return p;
 	}
 
 	public JSObjectConstructor getObjectCtor() {
 		JSObjectConstructor c = realmObjectCtor;
-		if (c == null) {
+		if (c != null) return c;
+		synchronized (this) {
+			c = realmObjectCtor;
+			if (c != null) return c;
+			ensureNeutralLazyInit(LazyObject.class);
 			JSContext prev = CURRENT.get();
 			CURRENT.set(this);
 			try {
@@ -7524,13 +7595,17 @@ public class JSContext {
 			} finally {
 				CURRENT.set(prev);
 			}
+			return c;
 		}
-		return c;
 	}
 
 	public JSArray getArrayPrototypeInstance() {
 		JSArray p = realmArrayProto;
-		if (p == null) {
+		if (p != null) return p;
+		synchronized (this) {
+			p = realmArrayProto;
+			if (p != null) return p;
+			ensureNeutralLazyInit(LazyArray.class);
 			JSContext prev = CURRENT.get();
 			CURRENT.set(this);
 			try {
@@ -7549,13 +7624,17 @@ public class JSContext {
 			} finally {
 				CURRENT.set(prev);
 			}
+			return p;
 		}
-		return p;
 	}
 
 	public JSArrayConstructor getArrayCtor() {
 		JSArrayConstructor c = realmArrayCtor;
-		if (c == null) {
+		if (c != null) return c;
+		synchronized (this) {
+			c = realmArrayCtor;
+			if (c != null) return c;
+			ensureNeutralLazyInit(LazyArray.class);
 			JSContext prev = CURRENT.get();
 			CURRENT.set(this);
 			try {
@@ -7565,351 +7644,569 @@ public class JSContext {
 			} finally {
 				CURRENT.set(prev);
 			}
+			return c;
 		}
-		return c;
 	}
 
 	public JSObject getRegExpPrototype() {
 		JSObject p = realmRegExpProto;
-		if (p == null) {
-			JSContext prev = CURRENT.get();
-			CURRENT.set(this);
-			try {
-				p = JSRegExp.createRegExpPrototype(getObjectPrototype());
-				realmRegExpProto = p;
-			} finally {
-				CURRENT.set(prev);
-			}
+		if (p != null) return p;
+		synchronized (this) {
+			p = realmRegExpProto;
+			if (p != null) return p;
+				ensureNeutralLazyInit(JSRegExp.class);
+				JSContext prev = CURRENT.get();
+				CURRENT.set(this);
+				try {
+					p = JSRegExp.createRegExpPrototype(getObjectPrototype());
+					realmRegExpProto = p;
+				} finally {
+					CURRENT.set(prev);
+				}
+			return p;
 		}
-		return p;
 	}
 
 	public JSObject getRegExpCtor() {
 		JSObject c = realmRegExpCtor;
-		if (c == null) {
-			JSContext prev = CURRENT.get();
-			CURRENT.set(this);
-			try {
-				c = LazyMisc.createRegExp(getRegExpPrototype());
-				realmRegExpCtor = c;
-			} finally {
-				CURRENT.set(prev);
-			}
+		if (c != null) return c;
+		synchronized (this) {
+			c = realmRegExpCtor;
+			if (c != null) return c;
+				ensureNeutralLazyInit(LazyMisc.class);
+				JSContext prev = CURRENT.get();
+				CURRENT.set(this);
+				try {
+					c = LazyMisc.createRegExp(getRegExpPrototype());
+					realmRegExpCtor = c;
+				} finally {
+					CURRENT.set(prev);
+				}
+			return c;
 		}
-		return c;
 	}
 
 	public JSObject getPromisePrototype() {
 		JSObject p = realmPromiseProto;
-		if (p == null) {
-			JSContext prev = CURRENT.get();
-			CURRENT.set(this);
-			try {
-				p = LazyPromise.createPromisePrototype();
-				realmPromiseProto = p;
-				if (realmPromiseCtor == null) {
-					realmPromiseCtor = LazyPromise.createPromiseConstructor(p);
+		if (p != null) return p;
+		synchronized (this) {
+			p = realmPromiseProto;
+			if (p != null) return p;
+				ensureNeutralLazyInit(LazyPromise.class);
+				JSContext prev = CURRENT.get();
+				CURRENT.set(this);
+				try {
+					p = LazyPromise.createPromisePrototype();
+					realmPromiseProto = p;
+					if (realmPromiseCtor == null) {
+						realmPromiseCtor = LazyPromise.createPromiseConstructor(p);
+					}
+				} finally {
+					CURRENT.set(prev);
 				}
-			} finally {
-				CURRENT.set(prev);
-			}
+			return p;
 		}
-		return p;
 	}
 
 	public JSObject getPromiseCtor() {
 		JSObject c = realmPromiseCtor;
-		if (c == null) {
-			JSContext prev = CURRENT.get();
-			CURRENT.set(this);
-			try {
-				c = LazyPromise.createPromiseConstructor(getPromisePrototype());
-				realmPromiseCtor = c;
-			} finally {
-				CURRENT.set(prev);
-			}
+		if (c != null) return c;
+		synchronized (this) {
+			c = realmPromiseCtor;
+			if (c != null) return c;
+				ensureNeutralLazyInit(LazyPromise.class);
+				JSContext prev = CURRENT.get();
+				CURRENT.set(this);
+				try {
+					c = LazyPromise.createPromiseConstructor(getPromisePrototype());
+					realmPromiseCtor = c;
+				} finally {
+					CURRENT.set(prev);
+				}
+			return c;
 		}
-		return c;
 	}
 
 	public JSObject getDatePrototype() {
 		JSObject p = realmDateProto;
-		if (p == null) {
-			JSContext prev = CURRENT.get();
-			CURRENT.set(this);
-			try {
-				p = LazyDate.createDatePrototype();
-				realmDateProto = p;
-			} finally {
-				CURRENT.set(prev);
-			}
+		if (p != null) return p;
+		synchronized (this) {
+			p = realmDateProto;
+			if (p != null) return p;
+				ensureNeutralLazyInit(LazyDate.class);
+				JSContext prev = CURRENT.get();
+				CURRENT.set(this);
+				try {
+					p = LazyDate.createDatePrototype();
+					realmDateProto = p;
+				} finally {
+					CURRENT.set(prev);
+				}
+			return p;
 		}
-		return p;
 	}
 
 	public JSObject getDateCtor() {
 		JSObject c = realmDateCtor;
-		if (c == null) {
-			JSContext prev = CURRENT.get();
-			CURRENT.set(this);
-			try {
-				c = LazyDate.createDateConstructor(getDatePrototype());
-				realmDateCtor = c;
-			} finally {
-				CURRENT.set(prev);
-			}
+		if (c != null) return c;
+		synchronized (this) {
+			c = realmDateCtor;
+			if (c != null) return c;
+				ensureNeutralLazyInit(LazyDate.class);
+				JSContext prev = CURRENT.get();
+				CURRENT.set(this);
+				try {
+					c = LazyDate.createDateConstructor(getDatePrototype());
+					realmDateCtor = c;
+				} finally {
+					CURRENT.set(prev);
+				}
+			return c;
 		}
-		return c;
 	}
 
 	public JSObject getBooleanPrototype() {
 		JSObject p = realmBooleanProto;
-		if (p == null) {
-			JSContext prev = CURRENT.get();
-			CURRENT.set(this);
-			try {
-				p = LazyPrimitiveConstructors.createBooleanPrototype();
-				realmBooleanProto = p;
-			} finally {
-				CURRENT.set(prev);
-			}
+		if (p != null) return p;
+		synchronized (this) {
+			p = realmBooleanProto;
+			if (p != null) return p;
+				ensureNeutralLazyInit(LazyPrimitiveConstructors.class);
+				JSContext prev = CURRENT.get();
+				CURRENT.set(this);
+				try {
+					p = LazyPrimitiveConstructors.createBooleanPrototype();
+					realmBooleanProto = p;
+				} finally {
+					CURRENT.set(prev);
+				}
+			return p;
 		}
-		return p;
 	}
 
 	public JSObject getBooleanCtor() {
 		JSObject c = realmBooleanCtor;
-		if (c == null) {
-			JSContext prev = CURRENT.get();
-			CURRENT.set(this);
-			try {
-				c = LazyPrimitiveConstructors.createBooleanConstructor(getBooleanPrototype());
-				realmBooleanCtor = c;
-			} finally {
-				CURRENT.set(prev);
-			}
+		if (c != null) return c;
+		synchronized (this) {
+			c = realmBooleanCtor;
+			if (c != null) return c;
+				ensureNeutralLazyInit(LazyPrimitiveConstructors.class);
+				JSContext prev = CURRENT.get();
+				CURRENT.set(this);
+				try {
+					c = LazyPrimitiveConstructors.createBooleanConstructor(getBooleanPrototype());
+					realmBooleanCtor = c;
+				} finally {
+					CURRENT.set(prev);
+				}
+			return c;
 		}
-		return c;
 	}
 
 	public JSObject getNumberPrototype() {
 		JSObject p = realmNumberProto;
-		if (p == null) {
-			JSContext prev = CURRENT.get();
-			CURRENT.set(this);
-			try {
-				p = LazyPrimitiveConstructors.createNumberPrototype();
-				realmNumberProto = p;
-			} finally {
-				CURRENT.set(prev);
-			}
+		if (p != null) return p;
+		synchronized (this) {
+			p = realmNumberProto;
+			if (p != null) return p;
+				ensureNeutralLazyInit(LazyPrimitiveConstructors.class);
+				JSContext prev = CURRENT.get();
+				CURRENT.set(this);
+				try {
+					p = LazyPrimitiveConstructors.createNumberPrototype();
+					realmNumberProto = p;
+				} finally {
+					CURRENT.set(prev);
+				}
+			return p;
 		}
-		return p;
 	}
 
 	public JSObject getNumberCtor() {
 		JSObject c = realmNumberCtor;
-		if (c == null) {
-			JSContext prev = CURRENT.get();
-			CURRENT.set(this);
-			try {
-				c = LazyPrimitiveConstructors.createNumberConstructor(getNumberPrototype());
-				realmNumberCtor = c;
-			} finally {
-				CURRENT.set(prev);
-			}
+		if (c != null) return c;
+		synchronized (this) {
+			c = realmNumberCtor;
+			if (c != null) return c;
+				ensureNeutralLazyInit(LazyPrimitiveConstructors.class);
+				JSContext prev = CURRENT.get();
+				CURRENT.set(this);
+				try {
+					c = LazyPrimitiveConstructors.createNumberConstructor(getNumberPrototype());
+					realmNumberCtor = c;
+				} finally {
+					CURRENT.set(prev);
+				}
+			return c;
 		}
-		return c;
 	}
 
 	public JSObject getStringPrototype() {
 		JSObject p = realmStringProto;
-		if (p == null) {
-			JSContext prev = CURRENT.get();
-			CURRENT.set(this);
-			try {
-				p = LazyPrimitiveConstructors.createStringPrototype();
-				realmStringProto = p;
-			} finally {
-				CURRENT.set(prev);
-			}
+		if (p != null) return p;
+		synchronized (this) {
+			p = realmStringProto;
+			if (p != null) return p;
+				ensureNeutralLazyInit(LazyPrimitiveConstructors.class);
+				JSContext prev = CURRENT.get();
+				CURRENT.set(this);
+				try {
+					p = LazyPrimitiveConstructors.createStringPrototype();
+					realmStringProto = p;
+				} finally {
+					CURRENT.set(prev);
+				}
+			return p;
 		}
-		return p;
 	}
 
 	public JSObject getStringCtor() {
 		JSObject c = realmStringCtor;
-		if (c == null) {
-			JSContext prev = CURRENT.get();
-			CURRENT.set(this);
-			try {
-				c = LazyPrimitiveConstructors.createStringConstructor(getStringPrototype());
-				realmStringCtor = c;
-			} finally {
-				CURRENT.set(prev);
-			}
+		if (c != null) return c;
+		synchronized (this) {
+			c = realmStringCtor;
+			if (c != null) return c;
+				ensureNeutralLazyInit(LazyPrimitiveConstructors.class);
+				JSContext prev = CURRENT.get();
+				CURRENT.set(this);
+				try {
+					c = LazyPrimitiveConstructors.createStringConstructor(getStringPrototype());
+					realmStringCtor = c;
+				} finally {
+					CURRENT.set(prev);
+				}
+			return c;
 		}
-		return c;
 	}
 
 	public JSObject getSymbolPrototype() {
 		JSObject p = realmSymbolProto;
-		if (p == null) {
-			JSContext prev = CURRENT.get();
-			CURRENT.set(this);
-			try {
-				p = LazySymbol.createSymbolPrototype();
-				realmSymbolProto = p;
-			} finally {
-				CURRENT.set(prev);
-			}
+		if (p != null) return p;
+		synchronized (this) {
+			p = realmSymbolProto;
+			if (p != null) return p;
+				ensureNeutralLazyInit(LazySymbol.class);
+				JSContext prev = CURRENT.get();
+				CURRENT.set(this);
+				try {
+					p = LazySymbol.createSymbolPrototype();
+					realmSymbolProto = p;
+				} finally {
+					CURRENT.set(prev);
+				}
+			return p;
 		}
-		return p;
 	}
 
 	public JSObject getSymbolCtor() {
 		JSObject c = realmSymbolCtor;
-		if (c == null) {
-			JSContext prev = CURRENT.get();
-			CURRENT.set(this);
-			try {
-				c = LazySymbol.createSymbolConstructor(getSymbolPrototype());
-				realmSymbolCtor = c;
-			} finally {
-				CURRENT.set(prev);
-			}
+		if (c != null) return c;
+		synchronized (this) {
+			c = realmSymbolCtor;
+			if (c != null) return c;
+				ensureNeutralLazyInit(LazySymbol.class);
+				JSContext prev = CURRENT.get();
+				CURRENT.set(this);
+				try {
+					c = LazySymbol.createSymbolConstructor(getSymbolPrototype());
+					realmSymbolCtor = c;
+				} finally {
+					CURRENT.set(prev);
+				}
+			return c;
 		}
-		return c;
 	}
 
 	public Map<String, JSSymbol> getSymbolRegistry() {
 		Map<String, JSSymbol> r = realmSymbolRegistry;
-		if (r == null) {
-			r = new HashMap<>();
-			realmSymbolRegistry = r;
+		if (r != null) return r;
+		synchronized (this) {
+			r = realmSymbolRegistry;
+			if (r == null) {
+				r = new java.util.concurrent.ConcurrentHashMap<>();
+				realmSymbolRegistry = r;
+			}
+			return r;
 		}
-		return r;
 	}
 
 	public JSObject getMathObj() {
 		JSObject m = realmMathObj;
-		if (m == null) {
-			JSContext prev = CURRENT.get();
-			CURRENT.set(this);
-			try {
-				m = LazyMath.createMath();
-				m.realm = this;
-				realmMathObj = m;
-			} finally {
-				CURRENT.set(prev);
-			}
+		if (m != null) return m;
+		synchronized (this) {
+			m = realmMathObj;
+			if (m != null) return m;
+				ensureNeutralLazyInit(LazyMath.class);
+				JSContext prev = CURRENT.get();
+				CURRENT.set(this);
+				try {
+					m = LazyMath.createMath();
+					m.realm = this;
+					realmMathObj = m;
+				} finally {
+					CURRENT.set(prev);
+				}
+			return m;
 		}
-		return m;
 	}
 
 	public JSObject getJsonObj() {
 		JSObject j = realmJsonObj;
-		if (j == null) {
-			JSContext prev = CURRENT.get();
-			CURRENT.set(this);
-			try {
-				j = JSJSON.createJSONObject(getObjectPrototype());
-				realmJsonObj = j;
-			} finally {
-				CURRENT.set(prev);
-			}
+		if (j != null) return j;
+		synchronized (this) {
+			j = realmJsonObj;
+			if (j != null) return j;
+				ensureNeutralLazyInit(JSJSON.class);
+				JSContext prev = CURRENT.get();
+				CURRENT.set(this);
+				try {
+					j = JSJSON.createJSONObject(getObjectPrototype());
+					realmJsonObj = j;
+				} finally {
+					CURRENT.set(prev);
+				}
+			return j;
 		}
-		return j;
 	}
 
 	public JSObject getConsoleObj() {
 		JSObject c = realmConsoleObj;
-		if (c == null) {
-			JSContext prev = CURRENT.get();
-			CURRENT.set(this);
-			try {
-				c = LazyConsole.createConsole(getPrintFn(), getObjectPrototype());
-				realmConsoleObj = c;
-			} finally {
-				CURRENT.set(prev);
-			}
+		if (c != null) return c;
+		synchronized (this) {
+			c = realmConsoleObj;
+			if (c != null) return c;
+				ensureNeutralLazyInit(LazyConsole.class);
+				JSContext prev = CURRENT.get();
+				CURRENT.set(this);
+				try {
+					c = LazyConsole.createConsole(getPrintFn(), getObjectPrototype());
+					realmConsoleObj = c;
+				} finally {
+					CURRENT.set(prev);
+				}
+			return c;
 		}
-		return c;
 	}
 
 	public JSObject getErrorCtor() {
 		JSObject c = realmErrorCtor;
-		if (c == null) {
-			JSContext prev = CURRENT.get();
-			CURRENT.set(this);
-			try { c = LazyErrors.createErrorConstructor("Error"); realmErrorCtor = c; } finally { CURRENT.set(prev); }
+		if (c != null) return c;
+		synchronized (this) {
+			c = realmErrorCtor;
+			if (c != null) return c;
+				ensureNeutralLazyInit(LazyErrors.class);
+				JSContext prev = CURRENT.get();
+				CURRENT.set(this);
+				try { c = LazyErrors.createErrorConstructor("Error"); realmErrorCtor = c; } finally { CURRENT.set(prev); }
+			return c;
 		}
-		return c;
 	}
 	public JSObject getTypeErrorCtor() {
 		JSObject c = realmTypeErrorCtor;
-		if (c == null) {
-			JSContext prev = CURRENT.get();
-			CURRENT.set(this);
-			try { c = LazyErrors.createErrorConstructor("TypeError"); realmTypeErrorCtor = c; } finally { CURRENT.set(prev); }
+		if (c != null) return c;
+		synchronized (this) {
+			c = realmTypeErrorCtor;
+			if (c != null) return c;
+				ensureNeutralLazyInit(LazyErrors.class);
+				JSContext prev = CURRENT.get();
+				CURRENT.set(this);
+				try { c = LazyErrors.createErrorConstructor("TypeError"); realmTypeErrorCtor = c; } finally { CURRENT.set(prev); }
+			return c;
 		}
-		return c;
 	}
 	public JSObject getRangeErrorCtor() {
 		JSObject c = realmRangeErrorCtor;
-		if (c == null) {
-			JSContext prev = CURRENT.get();
-			CURRENT.set(this);
-			try { c = LazyErrors.createErrorConstructor("RangeError"); realmRangeErrorCtor = c; } finally { CURRENT.set(prev); }
+		if (c != null) return c;
+		synchronized (this) {
+			c = realmRangeErrorCtor;
+			if (c != null) return c;
+				ensureNeutralLazyInit(LazyErrors.class);
+				JSContext prev = CURRENT.get();
+				CURRENT.set(this);
+				try { c = LazyErrors.createErrorConstructor("RangeError"); realmRangeErrorCtor = c; } finally { CURRENT.set(prev); }
+			return c;
 		}
-		return c;
 	}
 	public JSObject getSyntaxErrorCtor() {
 		JSObject c = realmSyntaxErrorCtor;
-		if (c == null) {
-			JSContext prev = CURRENT.get();
-			CURRENT.set(this);
-			try { c = LazyErrors.createErrorConstructor("SyntaxError"); realmSyntaxErrorCtor = c; } finally { CURRENT.set(prev); }
+		if (c != null) return c;
+		synchronized (this) {
+			c = realmSyntaxErrorCtor;
+			if (c != null) return c;
+				ensureNeutralLazyInit(LazyErrors.class);
+				JSContext prev = CURRENT.get();
+				CURRENT.set(this);
+				try { c = LazyErrors.createErrorConstructor("SyntaxError"); realmSyntaxErrorCtor = c; } finally { CURRENT.set(prev); }
+			return c;
 		}
-		return c;
 	}
 	public JSObject getReferenceErrorCtor() {
 		JSObject c = realmReferenceErrorCtor;
-		if (c == null) {
-			JSContext prev = CURRENT.get();
-			CURRENT.set(this);
-			try { c = LazyErrors.createErrorConstructor("ReferenceError"); realmReferenceErrorCtor = c; } finally { CURRENT.set(prev); }
+		if (c != null) return c;
+		synchronized (this) {
+			c = realmReferenceErrorCtor;
+			if (c != null) return c;
+				ensureNeutralLazyInit(LazyErrors.class);
+				JSContext prev = CURRENT.get();
+				CURRENT.set(this);
+				try { c = LazyErrors.createErrorConstructor("ReferenceError"); realmReferenceErrorCtor = c; } finally { CURRENT.set(prev); }
+			return c;
 		}
-		return c;
 	}
 	public JSObject getUriErrorCtor() {
 		JSObject c = realmUriErrorCtor;
-		if (c == null) {
-			JSContext prev = CURRENT.get();
-			CURRENT.set(this);
-			try { c = LazyErrors.createErrorConstructor("URIError"); realmUriErrorCtor = c; } finally { CURRENT.set(prev); }
+		if (c != null) return c;
+		synchronized (this) {
+			c = realmUriErrorCtor;
+			if (c != null) return c;
+				ensureNeutralLazyInit(LazyErrors.class);
+				JSContext prev = CURRENT.get();
+				CURRENT.set(this);
+				try { c = LazyErrors.createErrorConstructor("URIError"); realmUriErrorCtor = c; } finally { CURRENT.set(prev); }
+			return c;
 		}
-		return c;
 	}
 	public JSObject getEvalErrorCtor() {
 		JSObject c = realmEvalErrorCtor;
-		if (c == null) {
-			JSContext prev = CURRENT.get();
-			CURRENT.set(this);
-			try { c = LazyErrors.createErrorConstructor("EvalError"); realmEvalErrorCtor = c; } finally { CURRENT.set(prev); }
+		if (c != null) return c;
+		synchronized (this) {
+			c = realmEvalErrorCtor;
+			if (c != null) return c;
+				ensureNeutralLazyInit(LazyErrors.class);
+				JSContext prev = CURRENT.get();
+				CURRENT.set(this);
+				try { c = LazyErrors.createErrorConstructor("EvalError"); realmEvalErrorCtor = c; } finally { CURRENT.set(prev); }
+			return c;
 		}
-		return c;
 	}
 
-	public JSBuiltinMethod getPrintFn() { if (realmPrintFn == null) realmPrintFn = LazyMisc.createPrint(); return realmPrintFn; }
-	public JSBuiltinMethod getImportClassFn() { if (realmImportClassFn == null) realmImportClassFn = LazyMisc.createImportClass(); return realmImportClassFn; }
-	public JSBuiltinMethod getImportPackageFn() { if (realmImportPackageFn == null) realmImportPackageFn = LazyMisc.createImportPackage(); return realmImportPackageFn; }
-	public JSBuiltinMethod getParseIntFn() { if (realmParseIntFn == null) realmParseIntFn = LazyMisc.createParseInt(); return realmParseIntFn; }
-	public JSBuiltinMethod getParseFloatFn() { if (realmParseFloatFn == null) realmParseFloatFn = LazyMisc.createParseFloat(); return realmParseFloatFn; }
-	public JSBuiltinMethod getIsNaNFn() { if (realmIsNaNFn == null) realmIsNaNFn = LazyMisc.createIsNaN(); return realmIsNaNFn; }
-	public JSBuiltinMethod getIsFiniteFn() { if (realmIsFiniteFn == null) realmIsFiniteFn = LazyMisc.createIsFinite(); return realmIsFiniteFn; }
-	public JSBuiltinMethod getEvalFn() { if (realmEvalFn == null) realmEvalFn = LazyMisc.createEval(); return realmEvalFn; }
-	public JSBuiltinMethod getQueueMicrotaskFn() { if (realmQueueMicrotaskFn == null) realmQueueMicrotaskFn = makeMethod("queueMicrotask", 1, LazyPromise.QUEUE_MICROTASK); return realmQueueMicrotaskFn; }
+	public JSBuiltinMethod getPrintFn() {
+		JSBuiltinMethod f = realmPrintFn;
+		if (f != null) return f;
+		synchronized (this) {
+			f = realmPrintFn;
+			if (f != null) return f;
+			ensureNeutralLazyInit(LazyMisc.class);
+			realmPrintFn = f = LazyMisc.createPrint();
+			return f;
+		}
+	}
+	public JSBuiltinMethod getImportClassFn() {
+		JSBuiltinMethod f = realmImportClassFn;
+		if (f != null) return f;
+		synchronized (this) {
+			f = realmImportClassFn;
+			if (f != null) return f;
+			ensureNeutralLazyInit(LazyMisc.class);
+			realmImportClassFn = f = LazyMisc.createImportClass();
+			return f;
+		}
+	}
+	public JSBuiltinMethod getImportPackageFn() {
+		JSBuiltinMethod f = realmImportPackageFn;
+		if (f != null) return f;
+		synchronized (this) {
+			f = realmImportPackageFn;
+			if (f != null) return f;
+			ensureNeutralLazyInit(LazyMisc.class);
+			realmImportPackageFn = f = LazyMisc.createImportPackage();
+			return f;
+		}
+	}
+	public JSBuiltinMethod getParseIntFn() {
+		JSBuiltinMethod f = realmParseIntFn;
+		if (f != null) return f;
+		synchronized (this) {
+			f = realmParseIntFn;
+			if (f != null) return f;
+			ensureNeutralLazyInit(LazyMisc.class);
+			realmParseIntFn = f = LazyMisc.createParseInt();
+			return f;
+		}
+	}
+	public JSBuiltinMethod getParseFloatFn() {
+		JSBuiltinMethod f = realmParseFloatFn;
+		if (f != null) return f;
+		synchronized (this) {
+			f = realmParseFloatFn;
+			if (f != null) return f;
+			ensureNeutralLazyInit(LazyMisc.class);
+			realmParseFloatFn = f = LazyMisc.createParseFloat();
+			return f;
+		}
+	}
+	public JSBuiltinMethod getIsNaNFn() {
+		JSBuiltinMethod f = realmIsNaNFn;
+		if (f != null) return f;
+		synchronized (this) {
+			f = realmIsNaNFn;
+			if (f != null) return f;
+			ensureNeutralLazyInit(LazyMisc.class);
+			realmIsNaNFn = f = LazyMisc.createIsNaN();
+			return f;
+		}
+	}
+	public JSBuiltinMethod getIsFiniteFn() {
+		JSBuiltinMethod f = realmIsFiniteFn;
+		if (f != null) return f;
+		synchronized (this) {
+			f = realmIsFiniteFn;
+			if (f != null) return f;
+			ensureNeutralLazyInit(LazyMisc.class);
+			realmIsFiniteFn = f = LazyMisc.createIsFinite();
+			return f;
+		}
+	}
+	public JSBuiltinMethod getEvalFn() {
+		JSBuiltinMethod f = realmEvalFn;
+		if (f != null) return f;
+		synchronized (this) {
+			f = realmEvalFn;
+			if (f != null) return f;
+			ensureNeutralLazyInit(LazyMisc.class);
+			realmEvalFn = f = LazyMisc.createEval();
+			return f;
+		}
+	}
+	public JSBuiltinMethod getQueueMicrotaskFn() {
+		JSBuiltinMethod f = realmQueueMicrotaskFn;
+		if (f != null) return f;
+		synchronized (this) {
+			f = realmQueueMicrotaskFn;
+			if (f != null) return f;
+			ensureNeutralLazyInit(LazyPromise.class);
+			realmQueueMicrotaskFn = f = makeMethod("queueMicrotask", 1, LazyPromise.QUEUE_MICROTASK);
+			return f;
+		}
+	}
+
+	/** arguments[Symbol.iterator]：每个 realm 独立实例（不要共享 JVM 级 LazyArray.VALUES_FN，否则跨 realm 可见/可改）。 */
+	public JSBuiltinMethod getArrayValuesFn() {
+		JSBuiltinMethod f = realmArrayValuesFn;
+		if (f != null) return f;
+		synchronized (this) {
+			f = realmArrayValuesFn;
+			if (f != null) return f;
+			ensureNeutralLazyInit(LazyArray.class);
+			JSContext prev = CURRENT.get();
+			CURRENT.set(this);
+			try {
+				f = LazyArray.createValuesFn();
+				f.realm = this;
+				realmArrayValuesFn = f;
+			} finally {
+				CURRENT.set(prev);
+			}
+			return f;
+		}
+	}
+
+	public static JSBuiltinMethod currentArrayValuesFn() {
+		JSContext cx = CURRENT.get();
+		if (cx != null) return cx.getArrayValuesFn();
+		ensureNeutralLazyInit(LazyArray.class);
+		return LazyArray.VALUES_FN;
+	}
 
 	public static JSObject currentObjectPrototype() { JSContext cx = CURRENT.get(); return cx != null ? cx.getObjectPrototype() : LazyObject.OBJECT_PROTOTYPE; }
 	public static JSArray  currentArrayPrototype() { JSContext cx = CURRENT.get(); return cx != null ? cx.getArrayPrototypeInstance() : LazyArray.ARRAY_PROTOTYPE; }
@@ -7943,6 +8240,7 @@ public class JSContext {
 		if (fn == null) return false;
 		JSContext eff = cx != null ? cx : CURRENT.get();
 		if (eff != null && eff.realmEvalFn != null && fn == eff.realmEvalFn) return true;
+		ensureNeutralLazyInit(LazyMisc.class);
 		return fn == LazyMisc.EVAL;
 	}
 
@@ -7963,8 +8261,10 @@ public class JSContext {
 		} else if (slot == SLOT_IMPORT_CLASS) {
 			val = getImportClassFn();
 		} else if (slot == SLOT_PACKAGES) {
-			if (realmPackagesObj == null) realmPackagesObj = new LazyMisc.PackageObject("");
-			val = realmPackagesObj;
+			synchronized (this) {
+				if (realmPackagesObj == null) realmPackagesObj = new LazyMisc.PackageObject("");
+				val = realmPackagesObj;
+			}
 		} else if (slot == SLOT_REGEXP) {
 			val = getRegExpCtor();
 		} else if (slot == SLOT_OBJECT) {
@@ -7972,14 +8272,21 @@ public class JSContext {
 		} else if (slot == SLOT_ARRAY) {
 			val = getArrayCtor();
 		} else if (slot == SLOT_JAVA) {
-			if (realmJavaObj == null) realmJavaObj = LazyMisc.createJavaObject();
-			val = realmJavaObj;
+			ensureNeutralLazyInit(LazyMisc.class);
+			synchronized (this) {
+				if (realmJavaObj == null) realmJavaObj = LazyMisc.createJavaObject();
+				val = realmJavaObj;
+			}
 		} else if (slot == SLOT_JAVA_PKG) {
-			if (realmJavaPkgObj == null) realmJavaPkgObj = new LazyMisc.PackageObject("java");
-			val = realmJavaPkgObj;
+			synchronized (this) {
+				if (realmJavaPkgObj == null) realmJavaPkgObj = new LazyMisc.PackageObject("java");
+				val = realmJavaPkgObj;
+			}
 		} else if (slot == SLOT_JAVAX_PKG) {
-			if (realmJavaxPkgObj == null) realmJavaxPkgObj = new LazyMisc.PackageObject("javax");
-			val = realmJavaxPkgObj;
+			synchronized (this) {
+				if (realmJavaxPkgObj == null) realmJavaxPkgObj = new LazyMisc.PackageObject("javax");
+				val = realmJavaxPkgObj;
+			}
 		} else if (slot == SLOT_ERROR) {
 			val = getErrorCtor();
 		} else if (slot == SLOT_TYPE_ERROR) {
@@ -8001,14 +8308,23 @@ public class JSContext {
 		} else if (slot == SLOT_STRING) {
 			val = getStringCtor();
 		} else if (slot == SLOT_FUNCTION) {
-			if (realmFunctionCtor == null) realmFunctionCtor = LazyFunction.createFunctionConstructor(this);
-			val = realmFunctionCtor;
+			ensureNeutralLazyInit(LazyFunction.class);
+			synchronized (this) {
+				if (realmFunctionCtor == null) realmFunctionCtor = LazyFunction.createFunctionConstructor(this);
+				val = realmFunctionCtor;
+			}
 		} else if (slot == SLOT_PROXY) {
-			if (realmProxyCtor == null) realmProxyCtor = new ProxyConstructor();
-			val = realmProxyCtor;
+			ensureNeutralLazyInit(LazyProxy.class);
+			synchronized (this) {
+				if (realmProxyCtor == null) realmProxyCtor = new ProxyConstructor();
+				val = realmProxyCtor;
+			}
 		} else if (slot == SLOT_REFLECT) {
-			if (realmReflectObj == null) realmReflectObj = LazyReflect.createReflect();
-			val = realmReflectObj;
+			ensureNeutralLazyInit(LazyReflect.class);
+			synchronized (this) {
+				if (realmReflectObj == null) realmReflectObj = LazyReflect.createReflect();
+				val = realmReflectObj;
+			}
 		} else if (slot == SLOT_DATE) {
 			val = getDateCtor();
 		} else if (slot == SLOT_PROMISE) {
@@ -8237,6 +8553,7 @@ public class JSContext {
 	}
 
 	public static Object getBuiltinEval() {
+		ensureNeutralLazyInit(LazyMisc.class);
 		return LazyMisc.EVAL;
 	}
 

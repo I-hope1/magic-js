@@ -1514,6 +1514,8 @@ public class JSOps {
 		if (t != null && t.getCause() instanceof JSException jse) return jse.value;
 		if (t != null) {
 			String msg = t.getMessage();
+			// 静态默认 LazyErrors 必须在无 realm 环境下完成 clinit，避免被首个 realm 捕获。
+			JSContext.ensureNeutralLazyInit(JSContext.LazyErrors.class);
 			if (msg != null && msg.startsWith("TypeError: ")) {
 				return JSContext.LazyErrors.createErrorInstance(JSContext.currentTypeErrorCtor(), msg.substring(11));
 			}
