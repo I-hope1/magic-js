@@ -219,7 +219,9 @@ public class LazyInitOrderRegressionTest {
 			JSContext::getArrayValuesFn
 		);
 		for (Function<JSContext, Object> getter : getters) {
-			for (int i = 0; i < 40; i++) {
+			// 每个 round 用全新 JSContext，且只并发调用该 getter：确保异构建入口（尤其是 getObjectCtor）
+			// 的首次初始化竞态真实发生，不被同 ctx 里其它 getter 的顺序初始化掩盖。
+			for (int i = 0; i < 80; i++) {
 				JSContext cx = new JSContext();
 				CyclicBarrier bar = new CyclicBarrier(2);
 				Object[] out = new Object[2];

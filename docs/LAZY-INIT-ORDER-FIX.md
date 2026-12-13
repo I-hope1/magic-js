@@ -59,6 +59,9 @@ a3bd553 只切断了单线程下 `LazyObject.<clinit>` → `JSObjectIsFunction` 
   print/parseInt/... 等内置函数、`arguments[Symbol.iterator]` 的 values 函数；
 - `resolveLazyGlobal` 中直接创建 realm 对象的分支（Packages/Java/java/javax/Function/Proxy/Reflect）同样加 DCL；
 - `realmSymbolRegistry` 改为 `ConcurrentHashMap` + DCL。
+- **Object constructor 单一创建路径**：`getObjectPrototype()` 在装配 prototype 时一并创建并发布 `realmObjectCtor`；
+  `getObjectCtor()` 只触发/复用该实例，不再创建第二个后覆盖。否则并发 host getter 可能在窗口内通过
+  快路径读到"临时 ctor"，而发布被第二个 ctor 覆盖，导致同一 realm 暴露两个 Object 构造器（孤儿实例）。
 
 ### 2.4 `arguments[Symbol.iterator]` per-realm
 
@@ -77,7 +80,8 @@ a3bd553 只切断了单线程下 `LazyObject.<clinit>` → `JSObjectIsFunction` 
    逐一断言 LazyObject/LazyFunction/LazyArray/LazySymbol/LazyDate/JSRegExp/JSJSON 静态默认 neutral（B1/B2/B3 的直接回归锁）；
 5. `Object.getPrototypeOf(Object.is) === Function.prototype`、`instanceof Function`、`.call/.apply/.bind` 可读；
 6. `arguments[Symbol.iterator]` per-realm（不同实例、B 不继承 A 的改动、各自解析到本 realm 的 Function.prototype）；
-7. 同一 JSContext 两线程首次初始化：25 个 getter × 40 轮，必须返回同一实例；
+7. 同一 JSContext 两线程首次初始化：25 个 getter × 80 轮，每轮全新 ctx 且只并发调用该 getter
+   （避免其它 getter 的顺序初始化掩盖竞态；修复前 `getObjectCtor` 在隔离场景约 55% 复现孤儿实例）；
 8. 17 种首访问顺序下 10 项 realm 内原型身份不变量全 true。
 
 ## 4. 验证（本机 JDK 25 / Gradle 9.7.1，`--offline`）
@@ -89,6 +93,7 @@ a3bd553 只切断了单线程下 `LazyObject.<clinit>` → `JSObjectIsFunction` 
 | 死锁探针 4 种入口（修复前 3/3 确定性死锁） | 全部不再挂起 |
 | 静态默认捕获 / 跨 realm VALUES_FN / Object.is 探针 | 全部转为期望值 |
 | B1/B2 回归锁（捕获子进程测试在修复前对 `Array.from`/`Array.of`/`Reflect.construct`/`/x/` 必失败） | 修复后 12/12 PASS |
+| Object ctor 单实例回归（隔离跑 `sameContextFirstInitIsSerialized`，修复前约 55% flake；独立 2 万轮 getObjectCtor 竞态对照 7.5%→0） | 修复后连续隔离运行 3/3 PASS |
 | `scripts/bench_steady.py --reps 2` | **PASS**：richards +2.9%（band 10%）、deltablue −1.4%（band 8%）、splay +9.3%（band 25%） |
 
 ## 5. 边界

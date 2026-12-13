@@ -578,8 +578,10 @@ public class JSContext {
 			if (p != null) return p;
 			if (constructing) return null;  // 装配期不得解析 Function.prototype（避免 clinit 环）
 			// 内置函数（Object.is）的 [[Prototype]] 必须是其所属 realm 的 Function.prototype，
-			// 与 JSBuiltinMethod 等同类一致；realm==null 的静态默认保持中性默认。
-			return realm != null ? realm.getFunctionPrototype() : LazyFunction.FUNCTION_PROTOTYPE;
+			// 与 JSBuiltinMethod 等同类一致；realm==null 的静态默认走 currentFunctionPrototype()
+			// （CURRENT==null 时中性静态默认、CURRENT!=null 时该 realm 的 prototype），
+			// 既避免未 ensure 直接读 LazyFunction 静态字段，也与 JSBuiltinMethod 的 fallback 语义一致。
+			return realm != null ? realm.getFunctionPrototype() : currentFunctionPrototype();
 		}
 
 		@Override
@@ -7612,14 +7614,22 @@ public class JSContext {
 		synchronized (this) {
 			c = realmObjectCtor;
 			if (c != null) return c;
-			ensureNeutralLazyInit(LazyObject.class);
-			JSContext prev = CURRENT.get();
-			CURRENT.set(this);
-			try {
-				c = LazyObject.createObjectConstructor(getObjectPrototype(), getFunctionPrototype());
-				realmObjectCtor = c;
-			} finally {
-				CURRENT.set(prev);
+			// Object constructor 的唯一创建/发布路径在 getObjectPrototype() 里：创建 prototype 时一并装配
+			// 并发布 realmObjectCtor。这里只负责触发它并复用，避免"临时 ctor + 第二个 ctor 覆盖发布"导致
+			// 并发调用者拿到孤儿实例（同一 realm 暴露两个 Object 构造器）。
+			getObjectPrototype();
+			c = realmObjectCtor;
+			if (c == null) {
+				// 防御分支：正常不可达（getObjectPrototype 必装配 ctor；重入 guard 提前返回时也已装配）。
+				ensureNeutralLazyInit(LazyObject.class);
+				JSContext prev = CURRENT.get();
+				CURRENT.set(this);
+				try {
+					c = LazyObject.createObjectConstructor(getObjectPrototype(), null);
+					realmObjectCtor = c;
+				} finally {
+					CURRENT.set(prev);
+				}
 			}
 			return c;
 		}
