@@ -7670,15 +7670,22 @@ public class JSContext {
 		synchronized (this) {
 			c = realmArrayCtor;
 			if (c != null) return c;
-			ensureNeutralLazyInit(LazyArray.class);
-			JSContext prev = CURRENT.get();
-			CURRENT.set(this);
-			try {
-				c = LazyArray.createArrayConstructor(getArrayPrototypeInstance(), getFunctionPrototype());
-				c.realm = this;
-				realmArrayCtor = c;
-			} finally {
-				CURRENT.set(prev);
+			// Array constructor 的唯一创建/发布路径在 getArrayPrototypeInstance()；这里只触发并复用，
+			// 避免第二个 ctor 覆盖发布导致并发调用者拿到孤儿实例。
+			getArrayPrototypeInstance();
+			c = realmArrayCtor;
+			if (c == null) {
+				// 防御分支：正常不可达。
+				ensureNeutralLazyInit(LazyArray.class);
+				JSContext prev = CURRENT.get();
+				CURRENT.set(this);
+				try {
+					c = LazyArray.createArrayConstructor(getArrayPrototypeInstance(), getFunctionPrototype());
+					c.realm = this;
+					realmArrayCtor = c;
+				} finally {
+					CURRENT.set(prev);
+				}
 			}
 			return c;
 		}
@@ -7750,6 +7757,12 @@ public class JSContext {
 		synchronized (this) {
 			c = realmPromiseCtor;
 			if (c != null) return c;
+			// Promise constructor 的唯一创建/发布路径在 getPromisePrototype()；这里只触发并复用，
+			// 避免第二个 ctor 覆盖发布导致并发调用者拿到孤儿实例。
+			getPromisePrototype();
+			c = realmPromiseCtor;
+			if (c == null) {
+				// 防御分支：正常不可达。
 				ensureNeutralLazyInit(LazyPromise.class);
 				JSContext prev = CURRENT.get();
 				CURRENT.set(this);
@@ -7759,6 +7772,7 @@ public class JSContext {
 				} finally {
 					CURRENT.set(prev);
 				}
+			}
 			return c;
 		}
 	}
@@ -8351,7 +8365,24 @@ public class JSContext {
 		} else if (slot == SLOT_FUNCTION) {
 			ensureNeutralLazyInit(LazyFunction.class);
 			synchronized (this) {
-				if (realmFunctionCtor == null) realmFunctionCtor = LazyFunction.createFunctionConstructor(this);
+				// Function.prototype 的装配（getFunctionPrototype，CURRENT=this）是 realm Function ctor 的
+				// 唯一创建/发布路径。这里只触发并复用：若直接调用 createFunctionConstructor(this)，
+				// 其内部 super(currentFunctionPrototype()) 会跟随解析线程的 CURRENT（可能为 null），
+				// 得到 neutral/其它 realm 的 Function.prototype，并覆盖发布成第二个 ctor
+				//（Function.prototype.constructor !== Function）。
+				if (realmFunctionCtor == null) {
+					getFunctionPrototype();
+					if (realmFunctionCtor == null) {
+						// 防御分支：正常不可达；仍在 CURRENT=this 下创建，保证 [[Prototype]] 正确。
+						JSContext prev = CURRENT.get();
+						CURRENT.set(this);
+						try {
+							realmFunctionCtor = LazyFunction.createFunctionConstructor(this);
+						} finally {
+							CURRENT.set(prev);
+						}
+					}
+				}
 				val = realmFunctionCtor;
 			}
 		} else if (slot == SLOT_PROXY) {

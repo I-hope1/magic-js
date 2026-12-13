@@ -246,6 +246,57 @@ public class LazyInitOrderRegressionTest {
 		assertSame(cx.eval("Object"), ctor, "Object.prototype.constructor must be the realm Object constructor");
 	}
 
+	// ---------- 5c. host API 先解析 global ctor 时原型链接一致性 ----------
+
+	@Test
+	void hostResolvedGlobalCtorsKeepPrototypeConstructorLink() {
+		JSContext cx = new JSContext();
+		// host API 先行解析：可能触发 resolveLazyGlobal 的 ctor 创建路径，再 eval 检查链接。
+		cx.get("Function");
+		cx.get("Array");
+		cx.get("Promise");
+		assertEquals(Boolean.TRUE, cx.eval("Function.prototype.constructor === Function"),
+			"Function.prototype.constructor must be the global Function after host-first resolution");
+		assertEquals(Boolean.TRUE, cx.eval("[].constructor === Array"),
+			"Array.prototype.constructor must be the global Array after host-first resolution");
+		assertEquals(Boolean.TRUE, cx.eval("Promise.prototype.constructor === Promise"),
+			"Promise.prototype.constructor must be the global Promise after host-first resolution");
+		assertEquals(Boolean.TRUE, cx.eval("Object.getPrototypeOf(Function) === Function.prototype"));
+		assertEquals(Boolean.TRUE, cx.eval("Object.getPrototypeOf(Array) === Function.prototype"));
+	}
+
+	// ---------- 5b. proto/ctor 成对 getter 的首次初始化一致性 ----------
+
+	@Test
+	void ctorAndPrototypeFirstInitAreConsistent() throws Exception {
+		// 两个线程分别并发调用 ctor getter 与 prototype getter：prototype 的装配过程会发布 ctor，
+		// ctor getter 必须复用同一实例，而不是再创建一个（否则并发调用者可能拿到孤儿 ctor）。
+		raceCtorAgainstProto(JSContext::getObjectCtor, JSContext::getObjectPrototype);
+		raceCtorAgainstProto(JSContext::getArrayCtor, JSContext::getArrayPrototypeInstance);
+		raceCtorAgainstProto(JSContext::getPromiseCtor, JSContext::getPromisePrototype);
+	}
+
+	private void raceCtorAgainstProto(Function<JSContext, Object> ctorGetter,
+	                                  Function<JSContext, Object> protoGetter) throws Exception {
+		for (int i = 0; i < 80; i++) {
+			JSContext cx = new JSContext();
+			CyclicBarrier bar = new CyclicBarrier(2);
+			Object[] out = new Object[2];
+			Throwable[] err = new Throwable[2];
+			Thread t0 = new Thread(() -> { try { bar.await(); out[0] = ctorGetter.apply(cx); } catch (Throwable t) { err[0] = t; } });
+			Thread t1 = new Thread(() -> { try { bar.await(); out[1] = protoGetter.apply(cx); } catch (Throwable t) { err[1] = t; } });
+			t0.start();
+			t1.start();
+			t0.join();
+			t1.join();
+			assertNull(err[0], "iterator " + i + ": " + err[0]);
+			assertNull(err[1], "iterator " + i + ": " + err[1]);
+			JSObject proto = (JSObject) out[1];
+			assertSame(out[0], proto.get("constructor"),
+				"constructor getter must return the instance published on the prototype (iteration " + i + ")");
+		}
+	}
+
 	// ---------- 6. 首访问顺序矩阵：realm 内原型身份不变量 ----------
 
 	@Test
