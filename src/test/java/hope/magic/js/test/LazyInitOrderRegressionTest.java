@@ -326,6 +326,57 @@ public class LazyInitOrderRegressionTest {
 		}
 	}
 
+	// ---------- 5e. Object.prototype/ctor 发布顺序：不得暴露 constructing==true 的 ctor ----------
+
+	@Test
+	void objectPrototypePublicationNeverExposesConstructingCtor() throws Exception {
+		// 并发快路径的读者只能看到"完全装配好"的 Object.prototype/ctor：一旦 realmObjectProto 可见，
+		// 其 constructor 必须已存在且 constructing==false（即 createObjectConstructor 的 finally 已执行）。
+		java.lang.reflect.Field protoField = JSContext.class.getDeclaredField("realmObjectProto");
+		protoField.setAccessible(true);
+		java.lang.reflect.Field constructingField = JSContext.JSObjectConstructor.class.getDeclaredField("constructing");
+		constructingField.setAccessible(true);
+		for (int round = 0; round < 10000; round++) {
+			JSContext cx = new JSContext();
+			CyclicBarrier bar = new CyclicBarrier(2);
+			Throwable[] err = new Throwable[2];
+			Thread t1 = new Thread(() -> { try { bar.await(); cx.getObjectPrototype(); } catch (Throwable t) { err[0] = t; } });
+			Thread t2 = new Thread(() -> {
+				try {
+					bar.await();
+					while (readObjectProto(protoField, cx) == null) Thread.onSpinWait();
+					JSObject p = readObjectProto(protoField, cx);
+					Object ctor = p.get("constructor");
+					if (ctor == null || ctor == JSUndefined.INSTANCE) {
+						throw new AssertionError("published Object.prototype without constructor");
+					}
+					if (!(ctor instanceof JSObject)) {
+						throw new AssertionError("Object.prototype.constructor is not a JSObject");
+					}
+					if (constructingField.getBoolean(ctor)) {
+						throw new AssertionError("published Object constructor is still assembling (constructing==true)");
+					}
+				} catch (Throwable t) {
+					err[1] = t;
+				}
+			});
+			t1.start();
+			t2.start();
+			t1.join();
+			t2.join();
+			assertNull(err[0], "round " + round + ": " + err[0]);
+			assertNull(err[1], "round " + round + ": " + err[1]);
+		}
+	}
+
+	private static JSObject readObjectProto(java.lang.reflect.Field field, JSContext cx) {
+		try {
+			return (JSObject) field.get(cx);
+		} catch (IllegalAccessException e) {
+			throw new RuntimeException(e);
+		}
+	}
+
 	// ---------- 6. 首访问顺序矩阵：realm 内原型身份不变量 ----------
 
 	@Test

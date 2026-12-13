@@ -36,6 +36,21 @@ a3bd553 只切断了单线程下 `LazyObject.<clinit>` → `JSObjectIsFunction` 
   （`realm==null` 的静态默认保持中性默认），使 `Object.is` 的 [[Prototype]] 语义与 `JSBuiltinMethod` 等同类一致，
   且跨 realm 观察时不会被观察者线程的 CURRENT 改写。
 
+### 2.1b Object.prototype / Object 构造器的安全发布顺序
+
+`JSObjectConstructor.constructing` 是非 volatile 字段，其可见性依赖"发布它的 volatile 字段写"或
+`<clinit>` 完成建立 Happens-Before。因此 `getObjectPrototype()` 必须满足：
+
+- **先** `LazyObject.createObjectConstructor(created, null)` 走完（其 `finally` 已把 `constructing` 置 false、
+  `Object.prototype.constructor` 已链接），**然后**才写 `realmObjectProto` / `realmObjectCtor` 两个 volatile 字段；
+- 不能在 ctor 装配前把 `created` 提前发布到 `realmObjectProto`，否则无锁快路径读到已发布 prototype 后，
+  通过 `prototype.constructor` 可拿到 `constructing == true` 的 ctor，`getPrototype()` 会瞬时错误返回 raw
+  `Object.prototype` 而不是 realm 的 `Function.prototype`。
+
+实现上另加一个**非发布**的同线程重入守卫字段 `realmObjectProtoBuilding`（只在 `synchronized(this)` 内读写、
+快路径不读），这样即使未来 `createObjectPrototype/Constructor` 内部再引入 `currentObjectPrototype()` 调用，
+也不会递归重入创建第二个 prototype，同时不会把半装配对象暴露给其他线程。
+
 ### 2.2 静态默认 realm-neutral 初始化
 
 新增 `JSContext.ensureNeutralLazyInit(Class<?>)`：在 `CURRENT == null` 上下文中用
@@ -95,7 +110,10 @@ a3bd553 只切断了单线程下 `LazyObject.<clinit>` → `JSObjectIsFunction` 
 10. host API 先解析 global ctor（`cx.get("Function")` 等）后再 eval：`Function.prototype.constructor === Function`、
     `[].constructor === Array`、`Promise.prototype.constructor === Promise`、`Object.getPrototypeOf(Function/Array) === Function.prototype` 全 true。
 11. ctor getter 并发首次初始化不暴露孤儿实例：两线程并发调用同一 ctor getter（Object 2000 轮、Array/Promise 各 10000 轮），
-    必须返回同一实例；该用例在修复前 Object 约 6%/轮、Array/Promise 约 0.05~0.1%/轮 必失败（对应 2 万轮复现器的 pre-fix 失败证据）。
+    必须返回同一实例；该用例在修复前 Object 约 6%/轮、Array/Promise 约 0.05~0.1%/轮 必失败（对应 2 万轮复现器的 pre-fix 失败证据）；
+12. Object.prototype/ctor 安全发布顺序：并发读者一旦从 volatile `realmObjectProto` 看到 prototype，其
+    `constructor` 必须已存在且 `constructing == false`（10000 轮，pre-fix 在第 1 轮即失败：
+    "published Object constructor is still assembling (constructing==true)"）。
 
 ## 4. 验证（本机 JDK 25 / Gradle 9.7.1，`--offline`）
 
@@ -109,6 +127,7 @@ a3bd553 只切断了单线程下 `LazyObject.<clinit>` → `JSObjectIsFunction` 
 | Object/Array/Promise/Function ctor 单实例回归（隔离跑 `sameContextFirstInitIsSerialized`，修复前约 55% flake；独立 2 万轮 getObjectCtor 竞态对照 7.5%→0；Array/Promise 2 万轮对照 1e-3 量级→0） | 修复后连续隔离运行 3/3 PASS |
 | host-first global 解析：`Function.prototype.constructor === Function` 等链接 | 修复前 FAIL（Function 断言 false）→ 修复后 PASS |
 | ctor getter 并发单实例强回归（Object 2000 / Array 10000 / Promise 10000 轮） | 修复前对应 2 万轮复现器 object 6%、array/promise 0.05~0.1% → 修复后 PASS（用例约 3~4s） |
+| Object.prototype/ctor 安全发布顺序（10000 轮并发读者） | 修复前第 1 轮 FAIL（constructing==true 暴露）→ 修复后 PASS |
 | `scripts/bench_steady.py --reps 2` | **PASS**：richards +2.9%（band 10%）、deltablue −1.4%（band 8%）、splay +9.3%（band 25%） |
 
 ## 5. 边界

@@ -7405,6 +7405,11 @@ public class JSContext {
 
 	// ==================== Per-JSContext Isolated Realm Built-ins (Lazy) ====================
 	private volatile JSObject            realmObjectProto;
+	/**
+	 * 仅在 getObjectPrototype() 的 monitor 内读写：装配 Object.prototype 期间（ctor 尚未完成）用于同线程重入守卫。
+	 * 不是发布字段（不 volatile、快路径不读），跨线程不可见，因此不会把 constructing==true 的 ctor 暴露出去。
+	 */
+	private JSObject                     realmObjectProtoBuilding;
 	private volatile JSObjectConstructor realmObjectCtor;
 	private volatile JSObject            realmFunctionProto;
 	private volatile JSObject            realmFunctionCtor;
@@ -7561,6 +7566,9 @@ public class JSContext {
 		synchronized (this) {
 			p = realmObjectProto;
 			if (p != null) return p;
+			// 同线程重入守卫：仅在装配期有效（其他线程拿不到 monitor，读不到该非发布字段）。
+			JSObject building = realmObjectProtoBuilding;
+			if (building != null) return building;
 			ensureNeutralLazyInit(LazyObject.class);
 			JSContext prev = CURRENT.get();
 			CURRENT.set(this);
@@ -7569,12 +7577,22 @@ public class JSContext {
 				if (realmObjectProto != null) {
 					return realmObjectProto;
 				}
-				p = created;
-				realmObjectProto = p;
-				if (realmObjectCtor == null) {
-					JSObjectConstructor ctor = LazyObject.createObjectConstructor(p, null);
+				realmObjectProtoBuilding = created;
+				try {
+					JSObjectConstructor ctor = realmObjectCtor;
+					if (ctor == null) {
+						ctor = LazyObject.createObjectConstructor(created, null);
+					}
+					// 发布顺序要求：必须等 createObjectConstructor 走完（finally 已把 constructing 置 false）
+					// 之后，才把这些对象写入 volatile 字段。否则无锁快路径可能读到"已发布但仍在装配"的
+					// Object.prototype / Object 构造器（proto.constructor 指向 constructing==true 的 ctor，
+					// getPrototype() 会错误返回 raw proto 而不是 Function.prototype）。
+					realmObjectProto = created;
 					realmObjectCtor = ctor;
+				} finally {
+					realmObjectProtoBuilding = null;
 				}
+				p = created;
 			} finally {
 				CURRENT.set(prev);
 			}
