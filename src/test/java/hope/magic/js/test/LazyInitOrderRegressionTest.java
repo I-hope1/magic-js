@@ -246,6 +246,35 @@ public class LazyInitOrderRegressionTest {
 		assertSame(cx.eval("Object"), ctor, "Object.prototype.constructor must be the realm Object constructor");
 	}
 
+	// ---------- 5d. ctor getter 并发首次初始化不得暴露孤儿实例（pre-fix 必失败） ----------
+
+	@Test
+	void ctorGettersNeverExposeOrphanInstances() throws Exception {
+		// 两个线程并发调用同一个 ctor getter：修复前 prototype getter 会先发布 ctor#1，ctor getter 再创建
+		// ctor#2 覆盖，快路径可读到孤儿（Object 约 6%/轮，Array/Promise 约 0.05~0.1%/轮，故轮数不同）。
+		raceSameCtorGetter(JSContext::getObjectCtor, 2000);
+		raceSameCtorGetter(JSContext::getArrayCtor, 10000);
+		raceSameCtorGetter(JSContext::getPromiseCtor, 10000);
+	}
+
+	private void raceSameCtorGetter(Function<JSContext, Object> getter, int rounds) throws Exception {
+		for (int i = 0; i < rounds; i++) {
+			JSContext cx = new JSContext();
+			CyclicBarrier bar = new CyclicBarrier(2);
+			Object[] out = new Object[2];
+			Throwable[] err = new Throwable[2];
+			Thread t0 = new Thread(() -> { try { bar.await(); out[0] = getter.apply(cx); } catch (Throwable t) { err[0] = t; } });
+			Thread t1 = new Thread(() -> { try { bar.await(); out[1] = getter.apply(cx); } catch (Throwable t) { err[1] = t; } });
+			t0.start();
+			t1.start();
+			t0.join();
+			t1.join();
+			assertNull(err[0], getter + " iteration " + i + ": " + err[0]);
+			assertNull(err[1], getter + " iteration " + i + ": " + err[1]);
+			assertSame(out[0], out[1], "same realm must expose exactly one constructor instance for " + getter + " (iteration " + i + ")");
+		}
+	}
+
 	// ---------- 5c. host API 先解析 global ctor 时原型链接一致性 ----------
 
 	@Test

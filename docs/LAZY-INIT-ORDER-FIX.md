@@ -94,6 +94,8 @@ a3bd553 只切断了单线程下 `LazyObject.<clinit>` → `JSObjectIsFunction` 
    `constructor`（80 轮 ×3 对）；
 10. host API 先解析 global ctor（`cx.get("Function")` 等）后再 eval：`Function.prototype.constructor === Function`、
     `[].constructor === Array`、`Promise.prototype.constructor === Promise`、`Object.getPrototypeOf(Function/Array) === Function.prototype` 全 true。
+11. ctor getter 并发首次初始化不暴露孤儿实例：两线程并发调用同一 ctor getter（Object 2000 轮、Array/Promise 各 10000 轮），
+    必须返回同一实例；该用例在修复前 Object 约 6%/轮、Array/Promise 约 0.05~0.1%/轮 必失败（对应 2 万轮复现器的 pre-fix 失败证据）。
 
 ## 4. 验证（本机 JDK 25 / Gradle 9.7.1，`--offline`）
 
@@ -106,6 +108,7 @@ a3bd553 只切断了单线程下 `LazyObject.<clinit>` → `JSObjectIsFunction` 
 | B1/B2 回归锁（捕获子进程测试在修复前对 `Array.from`/`Array.of`/`Reflect.construct`/`/x/` 必失败） | 修复后 12/12 PASS |
 | Object/Array/Promise/Function ctor 单实例回归（隔离跑 `sameContextFirstInitIsSerialized`，修复前约 55% flake；独立 2 万轮 getObjectCtor 竞态对照 7.5%→0；Array/Promise 2 万轮对照 1e-3 量级→0） | 修复后连续隔离运行 3/3 PASS |
 | host-first global 解析：`Function.prototype.constructor === Function` 等链接 | 修复前 FAIL（Function 断言 false）→ 修复后 PASS |
+| ctor getter 并发单实例强回归（Object 2000 / Array 10000 / Promise 10000 轮） | 修复前对应 2 万轮复现器 object 6%、array/promise 0.05~0.1% → 修复后 PASS（用例约 3~4s） |
 | `scripts/bench_steady.py --reps 2` | **PASS**：richards +2.9%（band 10%）、deltablue −1.4%（band 8%）、splay +9.3%（band 25%） |
 
 ## 5. 边界
