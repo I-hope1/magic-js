@@ -2,6 +2,7 @@ package hope.magic.js.test;
 
 import hope.magic.js.runtime.JSContext;
 import hope.magic.js.runtime.JSObject;
+import hope.magic.js.runtime.JSUndefined;
 import org.junit.jupiter.api.Test;
 
 import java.io.BufferedReader;
@@ -35,6 +36,26 @@ public class LazyInitOrderRegressionTest {
 	@Test
 	void noCircularClinitBetweenLazyObjectAndLazyFunction() throws Exception {
 		runChild("edge");
+	}
+
+	@Test
+	void staticDefaultsStayNeutralForEveryReachableFirstEval() throws Exception {
+		// 修复前这些"首个 eval"会把 LazySymbol/LazyDate/JSRegExp 的 JVM 级静态默认捕获到该 realm。
+		for (String expr : List.of(
+			"Array.from([1])",
+			"Array.of(1,2)",
+			"Reflect.construct(function(){},[])",
+			"/x/",
+			"Symbol('x')",
+			"new Date()",
+			"Promise.resolve(1)",
+			"JSON",
+			"({})",
+			"[]",
+			"(function(){})",
+			"new Error('x')")) {
+			runChild("capture:" + expr);
+		}
 	}
 
 	@Test
@@ -87,6 +108,7 @@ public class LazyInitOrderRegressionTest {
 			var a = [1]; a.push(2);
 			var f = Function; var p = Promise.resolve(1); var d = new Date(); var s = Symbol('x');
 			var e = new Error('x'); var j = JSON; var m = Math; var r = /x/; var rf = Reflect;
+			Array.from([1]); Array.of(1, 2); Reflect.construct(function(){}, []);
 			""");
 		Object aObjProto = ctxA.eval("Object.prototype");
 		Object aFnProto = ctxA.eval("Function.prototype");
@@ -105,6 +127,22 @@ public class LazyInitOrderRegressionTest {
 			"static default Function.prototype must keep the neutral default Object.prototype");
 		assertSame(staticFnProto, ((JSObject) staticArray).getPrototype(),
 			"static default Array must keep the neutral default Function.prototype");
+
+		// 复审 B1/B2 覆盖：LazySymbol / LazyDate / JSRegExp 的静态默认同样必须 realm-neutral。
+		Class<?> lazySymbol = Class.forName("hope.magic.js.runtime.JSContext$LazySymbol");
+		Class<?> lazyDate = Class.forName("hope.magic.js.runtime.JSContext$LazyDate");
+		Class<?> jsRegExp = Class.forName("hope.magic.js.runtime.JSRegExp");
+		JSObject symbolProto = (JSObject) staticField(lazySymbol, "SYMBOL_PROTOTYPE");
+		JSObject dateProto = (JSObject) staticField(lazyDate, "DATE_PROTOTYPE");
+		JSObject regexpProto = (JSObject) staticField(jsRegExp, "REGEXP_PROTOTYPE");
+		assertSame(staticObjProto, symbolProto.getPrototype(), "static default Symbol.prototype must keep the neutral Object.prototype");
+		assertSame(staticObjProto, dateProto.getPrototype(), "static default Date.prototype must keep the neutral Object.prototype");
+		assertNull(assertBuiltinMethod(symbolProto, "toString").realm, "static default Symbol.prototype.toString must not belong to a realm");
+		assertNull(assertBuiltinMethod(dateProto, "getTime").realm, "static default Date.prototype.getTime must not belong to a realm");
+		assertNull(assertBuiltinMethod(regexpProto, "test").realm, "static default RegExp.prototype.test must not belong to a realm");
+		assertSame(JSUndefined.INSTANCE, symbolProto.get("__onlyA__"), "static default Symbol.prototype must not see realm A writes");
+		assertSame(JSUndefined.INSTANCE, dateProto.get("__onlyA__"), "static default Date.prototype must not see realm A writes");
+		assertSame(JSUndefined.INSTANCE, regexpProto.get("__onlyA__"), "static default RegExp.prototype must not see realm A writes");
 
 		// 静态默认上的内置方法也不得绑定 realm A。
 		Object hasOwnProperty = ((JSObject) staticObjProto).get("hasOwnProperty");
@@ -244,6 +282,12 @@ public class LazyInitOrderRegressionTest {
 				"""));
 			assertEquals(expected, actual, "prototype identity invariants broke when first access = " + entry);
 		}
+	}
+
+	private static JSContext.JSBuiltinMethod assertBuiltinMethod(JSObject obj, String name) {
+		Object v = obj.get(name);
+		assertInstanceOf(JSContext.JSBuiltinMethod.class, v, name + " should be a builtin method");
+		return (JSContext.JSBuiltinMethod) v;
 	}
 
 	private static Object staticField(Class<?> cls, String name) throws Exception {

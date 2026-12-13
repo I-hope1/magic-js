@@ -53,7 +53,7 @@ public class JSRegExp extends JSObject {
 		return proto;
 	}
 
-	public static final JSObject REGEXP_PROTOTYPE = createRegExpPrototype(null);
+	public static final JSObject REGEXP_PROTOTYPE = JSContext.createNeutralRegExpPrototype();
 
 	private String pattern;
 	private String flags;

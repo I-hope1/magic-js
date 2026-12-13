@@ -564,6 +564,9 @@ public class JSContext {
 
 		public JSObjectIsFunction() {
 			super((JSObject) null);
+			// 与 JSBuiltinMethod 一致：[[Prototype]] 解析用创建时 realm，而不是读取线程的 CURRENT，
+			// 否则跨 realm 观察 Object.is 时会错误解析到观察者 realm 的 Function.prototype。
+			realm = CURRENT.get();
 			put("name", "is");
 			put("length", 2);
 			constructing = false;
@@ -573,8 +576,10 @@ public class JSContext {
 		public JSObject getPrototype() {
 			JSObject p = super.getPrototype();
 			if (p != null) return p;
-			// 内置函数（Object.is）的 [[Prototype]] 必须是 Function.prototype，与 JSBuiltinMethod 等同类一致。
-			return constructing ? null : currentFunctionPrototype();
+			if (constructing) return null;  // 装配期不得解析 Function.prototype（避免 clinit 环）
+			// 内置函数（Object.is）的 [[Prototype]] 必须是其所属 realm 的 Function.prototype，
+			// 与 JSBuiltinMethod 等同类一致；realm==null 的静态默认保持中性默认。
+			return realm != null ? realm.getFunctionPrototype() : LazyFunction.FUNCTION_PROTOTYPE;
 		}
 
 		@Override
@@ -1686,267 +1691,271 @@ public class JSContext {
 		static JSObjectConstructor createObjectConstructor(JSObject proto, JSObject funcProto) {
 			JSObjectConstructor ctor  = new JSObjectConstructor(OBJECT_CTOR_SHAPE, funcProto != null ? funcProto : proto);
 			ctor.constructing = true;
-			proto.put("constructor", ctor);
+			try {
+				proto.put("constructor", ctor);
 
-			// 固有属性 (Own Properties)
-			ctor.put("name", "Object");
-			ctor.put("length", 1);
-			ctor.put("prototype", proto);
-			ctor.put("is", new JSObjectIsFunction());
+				// 固有属性 (Own Properties)
+				ctor.put("name", "Object");
+				ctor.put("length", 1);
+				ctor.put("prototype", proto);
+				ctor.put("is", new JSObjectIsFunction());
 
-			// 元编程静态方法
-			ctor.put("getPrototypeOf", makeMethod("getPrototypeOf", 1, (cx, thisObj, args) -> {
-				if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
-					throw new RuntimeException("TypeError: Cannot convert undefined or null to object");
-				}
-				Object target = args[0];
-				if (target instanceof JSObject jsObj) {
-					return jsObj.getPrototype();
-				}
-				// ES2015 19.1.2.9: ToObject(O) 后取 [[Prototype]]，因此原生字符串/数字/布尔/符号
-				// 分别返回对应 realm 的包装原型。
-				if (target instanceof CharSequence) return currentStringPrototype();
-				if (target instanceof Number) return currentNumberPrototype();
-				if (target instanceof Boolean) return currentBooleanPrototype();
-				if (target instanceof JSSymbol) return currentSymbolPrototype();
-				return null;
-			}));
+				// 元编程静态方法
+				ctor.put("getPrototypeOf", makeMethod("getPrototypeOf", 1, (cx, thisObj, args) -> {
+					if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
+						throw new RuntimeException("TypeError: Cannot convert undefined or null to object");
+					}
+					Object target = args[0];
+					if (target instanceof JSObject jsObj) {
+						return jsObj.getPrototype();
+					}
+					// ES2015 19.1.2.9: ToObject(O) 后取 [[Prototype]]，因此原生字符串/数字/布尔/符号
+					// 分别返回对应 realm 的包装原型。
+					if (target instanceof CharSequence) return currentStringPrototype();
+					if (target instanceof Number) return currentNumberPrototype();
+					if (target instanceof Boolean) return currentBooleanPrototype();
+					if (target instanceof JSSymbol) return currentSymbolPrototype();
+					return null;
+				}));
 
-			ctor.put("setPrototypeOf", makeMethod("setPrototypeOf", 2, (cx, thisObj, args) -> {
-				if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
-					throw makeTypeError("Object.setPrototypeOf called on null or undefined");
-				}
-				if (args.length < 2) {
-					throw makeTypeError("Object prototype may only be an Object or null: undefined");
-				}
-				Object p = args[1];
-				if (p != null && p != JSUndefined.INSTANCE && !(p instanceof JSObject)) {
-					throw makeTypeError("Object prototype may only be an Object or null");
-				}
-				if (!(args[0] instanceof JSObject jsObj)) {
-					// ES2015 19.1.2.18 step 4: Type(O) 不是 Object 时直接返回 O
+				ctor.put("setPrototypeOf", makeMethod("setPrototypeOf", 2, (cx, thisObj, args) -> {
+					if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
+						throw makeTypeError("Object.setPrototypeOf called on null or undefined");
+					}
+					if (args.length < 2) {
+						throw makeTypeError("Object prototype may only be an Object or null: undefined");
+					}
+					Object p = args[1];
+					if (p != null && p != JSUndefined.INSTANCE && !(p instanceof JSObject)) {
+						throw makeTypeError("Object prototype may only be an Object or null");
+					}
+					if (!(args[0] instanceof JSObject jsObj)) {
+						// ES2015 19.1.2.18 step 4: Type(O) 不是 Object 时直接返回 O
+						return args[0];
+					}
+					JSObject newProto = p == null || p == JSUndefined.INSTANCE ? null : (JSObject) p;
+					if (!jsObj.setPrototypeOfChecked(newProto)) {
+						throw makeTypeError("Cannot set prototype of non-extensible object to a different prototype");
+					}
 					return args[0];
-				}
-				JSObject newProto = p == null || p == JSUndefined.INSTANCE ? null : (JSObject) p;
-				if (!jsObj.setPrototypeOfChecked(newProto)) {
-					throw makeTypeError("Cannot set prototype of non-extensible object to a different prototype");
-				}
-				return args[0];
-			}));
+				}));
 
-			ctor.put("create", makeMethod("create", 2, (cx, thisObj, args) -> {
-				if (args.length == 0) throw makeTypeError("Object.create requires at least 1 argument");
-				Object p = args[0];
-				if (p != null && !(p instanceof JSObject)) {
-					throw makeTypeError("Object prototype may only be an Object or null");
-				}
-				JSObject res = new JSObject(p == null ? null : (JSObject) p);
-				if (args.length > 1 && args[1] != JSUndefined.INSTANCE) {
-					if (args[1] == null) {
+				ctor.put("create", makeMethod("create", 2, (cx, thisObj, args) -> {
+					if (args.length == 0) throw makeTypeError("Object.create requires at least 1 argument");
+					Object p = args[0];
+					if (p != null && !(p instanceof JSObject)) {
+						throw makeTypeError("Object prototype may only be an Object or null");
+					}
+					JSObject res = new JSObject(p == null ? null : (JSObject) p);
+					if (args.length > 1 && args[1] != JSUndefined.INSTANCE) {
+						if (args[1] == null) {
+							throw makeTypeError("Cannot convert undefined or null to object");
+						}
+						if (args[1] instanceof JSObject props) {
+							for (String k : props.keys()) {
+								definePropertyCore(cx, res, k, props.get(k));
+							}
+						}
+					}
+					return res;
+				}));
+
+				ctor.put("getOwnPropertyNames", makeMethod("getOwnPropertyNames", 1, (cx, thisObj, args) -> {
+					if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
 						throw makeTypeError("Cannot convert undefined or null to object");
 					}
-					if (args[1] instanceof JSObject props) {
+					if (args[0] instanceof JSObject jsObj) {
+						JSArray arr = new JSArray();
+						for (String k : jsObj.getOwnPropertyNames()) {
+							arr.push(k);
+						}
+						return arr;
+					}
+					return new JSArray();
+				}));
+
+				ctor.put("keys", makeMethod("keys", 1, (cx, thisObj, args) -> {
+					if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
+						throw makeTypeError("Cannot convert undefined or null to object");
+					}
+					if (args[0] instanceof JSObject jsObj) {
+						JSArray arr = new JSArray();
+						for (String k : jsObj.keys()) {
+							arr.push(k);
+						}
+						return arr;
+					}
+					return new JSArray();
+				}));
+
+				ctor.put("defineProperty", makeMethod("defineProperty", 3, (cx, thisObj, args) -> {
+					Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+					Object prop   = args.length > 1 ? args[1] : JSUndefined.INSTANCE;
+					Object desc   = args.length > 2 ? args[2] : JSUndefined.INSTANCE;
+					return definePropertyCore(cx, target, prop, desc);
+				}));
+
+				ctor.put("defineProperties", makeMethod("defineProperties", 2, (cx, thisObj, args) -> {
+					if (args.length == 0 || !(args[0] instanceof JSObject || args[0] instanceof JSBridgedObject)) {
+						throw makeTypeError("Object.defineProperties called on non-object");
+					}
+					Object target   = args[0];
+					Object propsObj = args.length > 1 ? args[1] : JSUndefined.INSTANCE;
+					if (propsObj == null || propsObj == JSUndefined.INSTANCE) {
+						throw makeTypeError("Cannot convert undefined or null to object");
+					}
+					if (propsObj instanceof JSObject props) {
 						for (String k : props.keys()) {
-							definePropertyCore(cx, res, k, props.get(k));
+							definePropertyCore(cx, target, k, props.get(k));
 						}
 					}
-				}
-				return res;
-			}));
+					return target;
+				}));
 
-			ctor.put("getOwnPropertyNames", makeMethod("getOwnPropertyNames", 1, (cx, thisObj, args) -> {
-				if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
-					throw makeTypeError("Cannot convert undefined or null to object");
-				}
-				if (args[0] instanceof JSObject jsObj) {
-					JSArray arr = new JSArray();
-					for (String k : jsObj.getOwnPropertyNames()) {
-						arr.push(k);
+				ctor.put("getOwnPropertyDescriptor", makeMethod("getOwnPropertyDescriptor", 2, (cx, thisObj, args) -> {
+					Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+					Object prop   = args.length > 1 ? args[1] : JSUndefined.INSTANCE;
+					return getOwnPropertyDescriptorCore(cx, target, prop);
+				}));
+
+				ctor.put("getOwnPropertyDescriptors", makeMethod("getOwnPropertyDescriptors", 1, (cx, thisObj, args) -> {
+					if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
+						throw makeTypeError("Cannot convert undefined or null to object");
 					}
-					return arr;
-				}
-				return new JSArray();
-			}));
-
-			ctor.put("keys", makeMethod("keys", 1, (cx, thisObj, args) -> {
-				if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
-					throw makeTypeError("Cannot convert undefined or null to object");
-				}
-				if (args[0] instanceof JSObject jsObj) {
-					JSArray arr = new JSArray();
-					for (String k : jsObj.keys()) {
-						arr.push(k);
-					}
-					return arr;
-				}
-				return new JSArray();
-			}));
-
-			ctor.put("defineProperty", makeMethod("defineProperty", 3, (cx, thisObj, args) -> {
-				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
-				Object prop   = args.length > 1 ? args[1] : JSUndefined.INSTANCE;
-				Object desc   = args.length > 2 ? args[2] : JSUndefined.INSTANCE;
-				return definePropertyCore(cx, target, prop, desc);
-			}));
-
-			ctor.put("defineProperties", makeMethod("defineProperties", 2, (cx, thisObj, args) -> {
-				if (args.length == 0 || !(args[0] instanceof JSObject || args[0] instanceof JSBridgedObject)) {
-					throw makeTypeError("Object.defineProperties called on non-object");
-				}
-				Object target   = args[0];
-				Object propsObj = args.length > 1 ? args[1] : JSUndefined.INSTANCE;
-				if (propsObj == null || propsObj == JSUndefined.INSTANCE) {
-					throw makeTypeError("Cannot convert undefined or null to object");
-				}
-				if (propsObj instanceof JSObject props) {
-					for (String k : props.keys()) {
-						definePropertyCore(cx, target, k, props.get(k));
-					}
-				}
-				return target;
-			}));
-
-			ctor.put("getOwnPropertyDescriptor", makeMethod("getOwnPropertyDescriptor", 2, (cx, thisObj, args) -> {
-				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
-				Object prop   = args.length > 1 ? args[1] : JSUndefined.INSTANCE;
-				return getOwnPropertyDescriptorCore(cx, target, prop);
-			}));
-
-			ctor.put("getOwnPropertyDescriptors", makeMethod("getOwnPropertyDescriptors", 1, (cx, thisObj, args) -> {
-				if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
-					throw makeTypeError("Cannot convert undefined or null to object");
-				}
-				Object target = args[0];
-				JSObject jsObj = (target instanceof JSBridgedObject bridged)
-				 ? bridged.getJSObject()
-				 : (target instanceof JSObject obj ? obj : null);
-				JSObject res = new JSObject();
-				if (jsObj != null) {
-					for (String k : jsObj.getOwnPropertyNames()) {
-						Object d = getOwnPropertyDescriptorCore(cx, target, k);
-						if (d != JSUndefined.INSTANCE) {
-							res.put(k, d);
+					Object target = args[0];
+					JSObject jsObj = (target instanceof JSBridgedObject bridged)
+					 ? bridged.getJSObject()
+					 : (target instanceof JSObject obj ? obj : null);
+					JSObject res = new JSObject();
+					if (jsObj != null) {
+						for (String k : jsObj.getOwnPropertyNames()) {
+							Object d = getOwnPropertyDescriptorCore(cx, target, k);
+							if (d != JSUndefined.INSTANCE) {
+								res.put(k, d);
+							}
+						}
+						for (JSSymbol sym : jsObj.getOwnPropertySymbols()) {
+							Object d = getOwnPropertyDescriptorCore(cx, target, sym);
+							if (d != JSUndefined.INSTANCE) {
+								res.put(sym.getKey(), d);
+							}
 						}
 					}
-					for (JSSymbol sym : jsObj.getOwnPropertySymbols()) {
-						Object d = getOwnPropertyDescriptorCore(cx, target, sym);
-						if (d != JSUndefined.INSTANCE) {
-							res.put(sym.getKey(), d);
+					return res;
+				}));
+
+				ctor.put("getOwnPropertySymbols", makeMethod("getOwnPropertySymbols", 1, (cx, thisObj, args) -> {
+					if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
+						throw makeTypeError("Cannot convert undefined or null to object");
+					}
+					Object target = args[0];
+					JSObject jsObj = (target instanceof JSBridgedObject bridged)
+					 ? bridged.getJSObject()
+					 : (target instanceof JSObject obj ? obj : null);
+					JSArray res = new JSArray();
+					if (jsObj != null) {
+						for (JSSymbol sym : jsObj.getOwnPropertySymbols()) {
+							res.push(sym);
 						}
 					}
-				}
-				return res;
-			}));
+					return res;
+				}));
 
-			ctor.put("getOwnPropertySymbols", makeMethod("getOwnPropertySymbols", 1, (cx, thisObj, args) -> {
-				if (args.length == 0 || args[0] == null || args[0] == JSUndefined.INSTANCE) {
-					throw makeTypeError("Cannot convert undefined or null to object");
-				}
-				Object target = args[0];
-				JSObject jsObj = (target instanceof JSBridgedObject bridged)
-				 ? bridged.getJSObject()
-				 : (target instanceof JSObject obj ? obj : null);
-				JSArray res = new JSArray();
-				if (jsObj != null) {
-					for (JSSymbol sym : jsObj.getOwnPropertySymbols()) {
-						res.push(sym);
+				ctor.put("preventExtensions", makeMethod("preventExtensions", 1, (cx, thisObj, args) -> {
+					Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+					if (target instanceof JSBridgedObject bridged) {
+						JSObject jsObj = bridged.getJSObject();
+						if (jsObj != null && !jsObj.preventExtensionsChecked()) {
+							throw makeTypeError("Cannot prevent extensions");
+						}
+						return target;
 					}
-				}
-				return res;
-			}));
-
-			ctor.put("preventExtensions", makeMethod("preventExtensions", 1, (cx, thisObj, args) -> {
-				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
-				if (target instanceof JSBridgedObject bridged) {
-					JSObject jsObj = bridged.getJSObject();
-					if (jsObj != null && !jsObj.preventExtensionsChecked()) {
-						throw makeTypeError("Cannot prevent extensions");
+					if (target instanceof JSObject jsObj) {
+						if (!jsObj.preventExtensionsChecked()) throw makeTypeError("Cannot prevent extensions");
 					}
 					return target;
-				}
-				if (target instanceof JSObject jsObj) {
-					if (!jsObj.preventExtensionsChecked()) throw makeTypeError("Cannot prevent extensions");
-				}
-				return target;
-			}));
+				}));
 
-			ctor.put("isExtensible", makeMethod("isExtensible", 1, (cx, thisObj, args) -> {
-				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
-				if (target instanceof JSBridgedObject bridged) {
-					JSObject jsObj = bridged.getJSObject();
-					return jsObj != null && jsObj.isExtensible() ? Boolean.TRUE : Boolean.FALSE;
-				}
-				if (target instanceof JSObject jsObj) {
-					return jsObj.isExtensible() ? Boolean.TRUE : Boolean.FALSE;
-				}
-				return Boolean.FALSE;
-			}));
+				ctor.put("isExtensible", makeMethod("isExtensible", 1, (cx, thisObj, args) -> {
+					Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+					if (target instanceof JSBridgedObject bridged) {
+						JSObject jsObj = bridged.getJSObject();
+						return jsObj != null && jsObj.isExtensible() ? Boolean.TRUE : Boolean.FALSE;
+					}
+					if (target instanceof JSObject jsObj) {
+						return jsObj.isExtensible() ? Boolean.TRUE : Boolean.FALSE;
+					}
+					return Boolean.FALSE;
+				}));
 
-			ctor.put("seal", makeMethod("seal", 1, (cx, thisObj, args) -> {
-				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
-				if (target instanceof JSBridgedObject bridged) {
-					JSObject jsObj = bridged.getJSObject();
-					if (jsObj != null) jsObj.seal();
+				ctor.put("seal", makeMethod("seal", 1, (cx, thisObj, args) -> {
+					Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+					if (target instanceof JSBridgedObject bridged) {
+						JSObject jsObj = bridged.getJSObject();
+						if (jsObj != null) jsObj.seal();
+						return target;
+					}
+					if (target instanceof JSObject jsObj) {
+						jsObj.seal();
+					}
 					return target;
-				}
-				if (target instanceof JSObject jsObj) {
-					jsObj.seal();
-				}
-				return target;
-			}));
+				}));
 
-			ctor.put("freeze", makeMethod("freeze", 1, (cx, thisObj, args) -> {
-				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
-				if (target instanceof JSBridgedObject bridged) {
-					JSObject jsObj = bridged.getJSObject();
-					if (jsObj != null) jsObj.freeze();
+				ctor.put("freeze", makeMethod("freeze", 1, (cx, thisObj, args) -> {
+					Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+					if (target instanceof JSBridgedObject bridged) {
+						JSObject jsObj = bridged.getJSObject();
+						if (jsObj != null) jsObj.freeze();
+						return target;
+					}
+					if (target instanceof JSObject jsObj) {
+						jsObj.freeze();
+					}
 					return target;
-				}
-				if (target instanceof JSObject jsObj) {
-					jsObj.freeze();
-				}
-				return target;
-			}));
+				}));
 
-			ctor.put("isSealed", makeMethod("isSealed", 1, (cx, thisObj, args) -> {
-				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
-				if (target instanceof JSBridgedObject bridged) {
-					JSObject jsObj = bridged.getJSObject();
-					return (jsObj == null || jsObj.isSealed()) ? Boolean.TRUE : Boolean.FALSE;
-				}
-				if (target instanceof JSObject jsObj) {
-					return jsObj.isSealed() ? Boolean.TRUE : Boolean.FALSE;
-				}
-				return Boolean.TRUE;
-			}));
+				ctor.put("isSealed", makeMethod("isSealed", 1, (cx, thisObj, args) -> {
+					Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+					if (target instanceof JSBridgedObject bridged) {
+						JSObject jsObj = bridged.getJSObject();
+						return (jsObj == null || jsObj.isSealed()) ? Boolean.TRUE : Boolean.FALSE;
+					}
+					if (target instanceof JSObject jsObj) {
+						return jsObj.isSealed() ? Boolean.TRUE : Boolean.FALSE;
+					}
+					return Boolean.TRUE;
+				}));
 
-			ctor.put("isFrozen", makeMethod("isFrozen", 1, (cx, thisObj, args) -> {
-				Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
-				if (target instanceof JSBridgedObject bridged) {
-					JSObject jsObj = bridged.getJSObject();
-					return (jsObj == null || jsObj.isFrozen()) ? Boolean.TRUE : Boolean.FALSE;
-				}
-				if (target instanceof JSObject jsObj) {
-					return jsObj.isFrozen() ? Boolean.TRUE : Boolean.FALSE;
-				}
-				return Boolean.TRUE;
-			}));
+				ctor.put("isFrozen", makeMethod("isFrozen", 1, (cx, thisObj, args) -> {
+					Object target = args.length > 0 ? args[0] : JSUndefined.INSTANCE;
+					if (target instanceof JSBridgedObject bridged) {
+						JSObject jsObj = bridged.getJSObject();
+						return (jsObj == null || jsObj.isFrozen()) ? Boolean.TRUE : Boolean.FALSE;
+					}
+					if (target instanceof JSObject jsObj) {
+						return jsObj.isFrozen() ? Boolean.TRUE : Boolean.FALSE;
+					}
+					return Boolean.TRUE;
+				}));
 
-			ctor.put("hasOwn", makeMethod("hasOwn", 2, (cx, thisObj, args) ->
-			 objectHasOwn(args.length > 0 ? args[0] : JSUndefined.INSTANCE, args.length > 1 ? args[1] : JSUndefined.INSTANCE)));
-			ctor.put("assign", makeMethod("assign", 2, (cx, thisObj, args) -> {
-				if (args.length == 0) throw makeTypeError("Cannot convert undefined or null to object");
-				Object[] sources = args.length > 1 ? java.util.Arrays.copyOfRange(args, 1, args.length) : new Object[0];
-				return objectAssign(cx, args[0], sources);
-			}));
-			ctor.put("entries", makeMethod("entries", 1, (cx, thisObj, args) ->
-			 objectEntries(args.length > 0 ? args[0] : JSUndefined.INSTANCE)));
-			ctor.put("values", makeMethod("values", 1, (cx, thisObj, args) ->
-			 objectValues(args.length > 0 ? args[0] : JSUndefined.INSTANCE)));
-			ctor.put("fromEntries", makeMethod("fromEntries", 1, (cx, thisObj, args) ->
-			 objectFromEntries(cx, args.length > 0 ? args[0] : JSUndefined.INSTANCE)));
+				ctor.put("hasOwn", makeMethod("hasOwn", 2, (cx, thisObj, args) ->
+				 objectHasOwn(args.length > 0 ? args[0] : JSUndefined.INSTANCE, args.length > 1 ? args[1] : JSUndefined.INSTANCE)));
+				ctor.put("assign", makeMethod("assign", 2, (cx, thisObj, args) -> {
+					if (args.length == 0) throw makeTypeError("Cannot convert undefined or null to object");
+					Object[] sources = args.length > 1 ? java.util.Arrays.copyOfRange(args, 1, args.length) : new Object[0];
+					return objectAssign(cx, args[0], sources);
+				}));
+				ctor.put("entries", makeMethod("entries", 1, (cx, thisObj, args) ->
+				 objectEntries(args.length > 0 ? args[0] : JSUndefined.INSTANCE)));
+				ctor.put("values", makeMethod("values", 1, (cx, thisObj, args) ->
+				 objectValues(args.length > 0 ? args[0] : JSUndefined.INSTANCE)));
+				ctor.put("fromEntries", makeMethod("fromEntries", 1, (cx, thisObj, args) ->
+				 objectFromEntries(cx, args.length > 0 ? args[0] : JSUndefined.INSTANCE)));
 
-			ctor.constructing = false;
+			} finally {
+				// 异常路径也必须退出装配窗口，避免 constructing 永久为 true 导致 getPrototype 不再解析 Function.prototype。
+				ctor.constructing = false;
+			}
 			return ctor;
 		}
 
@@ -7514,12 +7523,29 @@ public class JSContext {
 	 * {@code JSBuiltinMethod} 也会把 realm 钉死，造成跨 realm 污染（且让首个 context 无法回收）。
 	 * 因此所有可能触发 Lazy* clinit 的首次访问入口，都必须先经过本方法以“无 realm”方式初始化。
 	 */
+	/**
+	 * JSRegExp 的静态默认必须在无 realm 上下文中装配：正则字面量在 eval 内首次执行时，JVM 会先因
+	 * {@code new JSRegExp} 字节码触发 {@code JSRegExp.<clinit>}；若此刻 CURRENT 是某个 realm，
+	 * 静态 REGEXP_PROTOTYPE 的内置方法会被钉在该 realm（realm 捕获）。静态字段的初始化式通过本方法
+	 * 在 CURRENT=null 下创建，保证静态默认始终 realm-neutral。
+	 */
+	static JSObject createNeutralRegExpPrototype() {
+		JSContext prev = CURRENT.get();
+		if (prev != null) CURRENT.set(null);
+		try {
+			return JSRegExp.createRegExpPrototype(null);
+		} finally {
+			if (prev != null) CURRENT.set(prev);
+		}
+	}
+
 	static void ensureNeutralLazyInit(Class<?> lazyClass) {
 		JSContext prev = CURRENT.get();
 		if (prev != null) CURRENT.set(null);
 		try {
 			// Class.forName(..., initialize=true) 触发 clinit；同线程已在 clinit 中时立即返回；已初始化时为快速 no-op。
-			Class.forName(lazyClass.getName(), true, JSContext.class.getClassLoader());
+			ClassLoader      loader = lazyClass.getClassLoader();
+			Class.forName(lazyClass.getName(), true, loader);
 		} catch (ClassNotFoundException e) {
 			throw new ExceptionInInitializerError(e);
 		} finally {
@@ -8228,12 +8254,17 @@ public class JSContext {
 		if (ctor == null) return false;
 		JSContext cx = CURRENT.get();
 		if (cx != null && cx.realmDateCtor != null && ctor == cx.realmDateCtor) return true;
+		// 静态默认比较只在无 realm 上下文中成立；先中性 clinit，避免首个 realm 捕获 LazyDate
+		// （可达路径：Array.from/of、Reflect.construct、spread-new、new 慢路径 → JSLinker.newGeneric）。
+		ensureNeutralLazyInit(LazyDate.class);
 		return ctor == LazyDate.DATE;
 	}
 	public static boolean  isBuiltinSymbolCtor(Object ctor) {
 		if (ctor == null) return false;
 		JSContext cx = CURRENT.get();
 		if (cx != null && cx.realmSymbolCtor != null && ctor == cx.realmSymbolCtor) return true;
+		// 同 isBuiltinDateCtor：静态默认比较前先中性 clinit，避免 LazySymbol 静态默认被首个 realm 捕获。
+		ensureNeutralLazyInit(LazySymbol.class);
 		return ctor == LazySymbol.SYMBOL;
 	}
 	public static boolean  isBuiltinEval(JSContext cx, Object fn) {

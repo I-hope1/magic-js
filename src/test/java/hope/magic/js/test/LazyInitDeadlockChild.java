@@ -2,6 +2,9 @@ package hope.magic.js.test;
 
 import hope.magic.js.runtime.JSContext;
 import hope.magic.js.runtime.JSObject;
+import hope.magic.js.runtime.JSUndefined;
+
+import java.util.Set;
 
 import java.util.concurrent.CyclicBarrier;
 
@@ -21,6 +24,10 @@ public final class LazyInitDeadlockChild {
 		String variant = args.length > 0 ? args[0] : "context";
 		if ("edge".equals(variant)) {
 			checkNoInitCycle();
+			return;
+		}
+		if (variant.startsWith("capture:")) {
+			checkCapture(variant.substring("capture:".length()));
 			return;
 		}
 		CyclicBarrier bar = new CyclicBarrier(2);
@@ -68,6 +75,90 @@ public final class LazyInitDeadlockChild {
 		}
 		System.out.println("PASS variant=" + variant);
 		System.exit(0);
+	}
+
+	/**
+	 * 静态默认 realm-neutral 回归：在全新 JVM 中用给定的"首个 eval 表达式"触发懒加载，然后检查
+	 * LazyObject/LazyFunction/LazyArray/LazySymbol/LazyDate/LazyPromise/LazyErrors/JSJSON/JSRegExp
+	 * 的 JVM 级静态默认没有被首个 realm 捕获（内置方法 realm 必须为 null，原型链必须是中性默认链，
+	 * 且不携带首个 realm 写入的哨兵属性）。
+	 *
+	 * <p>覆盖的已知捕获入口：Array.from/Array.of/Reflect.construct/spread new/new 慢路径 →
+	 * JSJavaInterop.isBuiltinSymbolCtor/isBuiltinDateCtor；正则字面量 → JSCompiler 生成 new JSRegExp。
+	 */
+	private static void checkCapture(String expr) throws Exception {
+		JSContext cx = new JSContext();
+		cx.eval("Object.prototype.__onlyA__ = 1; Function.prototype.__fnOnlyA__ = 1;");
+		cx.eval(expr);
+
+		StringBuilder problems = new StringBuilder();
+		JSObject objProto = (JSObject) staticField("hope.magic.js.runtime.JSContext$LazyObject", "OBJECT_PROTOTYPE");
+		JSObject fnProto = (JSObject) staticField("hope.magic.js.runtime.JSContext$LazyFunction", "FUNCTION_PROTOTYPE");
+		JSObject array = (JSObject) staticField("hope.magic.js.runtime.JSContext$LazyArray", "ARRAY");
+		JSObject arrayProto = (JSObject) staticField("hope.magic.js.runtime.JSContext$LazyArray", "ARRAY_PROTOTYPE");
+		JSObject symbolProto = (JSObject) staticField("hope.magic.js.runtime.JSContext$LazySymbol", "SYMBOL_PROTOTYPE");
+		JSObject symbol = (JSObject) staticField("hope.magic.js.runtime.JSContext$LazySymbol", "SYMBOL");
+		JSObject dateProto = (JSObject) staticField("hope.magic.js.runtime.JSContext$LazyDate", "DATE_PROTOTYPE");
+		JSObject date = (JSObject) staticField("hope.magic.js.runtime.JSContext$LazyDate", "DATE");
+		JSObject regexpProto = (JSObject) staticField("hope.magic.js.runtime.JSRegExp", "REGEXP_PROTOTYPE");
+		JSObject json = (JSObject) staticField("hope.magic.js.runtime.JSJSON", "JSON");
+
+		if (fnProto.getPrototype() != objProto) problems.append("FUNCTION_PROTOTYPE.proto!=neutral OBJECT_PROTOTYPE; ");
+		if (array.getPrototype() != fnProto) problems.append("ARRAY.proto!=neutral FUNCTION_PROTOTYPE; ");
+		if (arrayProto.getPrototype() != objProto) problems.append("ARRAY_PROTOTYPE.proto!=neutral OBJECT_PROTOTYPE; ");
+		if (symbolProto.getPrototype() != objProto) problems.append("SYMBOL_PROTOTYPE.proto!=neutral OBJECT_PROTOTYPE; ");
+		if (dateProto.getPrototype() != objProto) problems.append("DATE_PROTOTYPE.proto!=neutral OBJECT_PROTOTYPE; ");
+		if (symbol.getPrototype() != fnProto) problems.append("SYMBOL.proto!=neutral FUNCTION_PROTOTYPE; ");
+		if (date.getPrototype() != fnProto) problems.append("DATE.proto!=neutral FUNCTION_PROTOTYPE; ");
+
+		checkNeutral("OBJECT_PROTOTYPE", objProto, problems);
+		checkNeutral("FUNCTION_PROTOTYPE", fnProto, problems);
+		checkNeutral("ARRAY_PROTOTYPE", arrayProto, problems);
+		checkNeutral("SYMBOL_PROTOTYPE", symbolProto, problems);
+		checkNeutral("DATE_PROTOTYPE", dateProto, problems);
+		checkNeutral("REGEXP_PROTOTYPE", regexpProto, problems);
+		checkNeutral("JSON", json, problems);
+
+		if (problems.length() > 0) {
+			System.out.println("CAPTURE variant=" + expr + " problems=" + problems);
+			System.exit(5);
+		}
+		System.out.println("PASS variant=capture:" + expr);
+		System.exit(0);
+	}
+
+	private static void checkNeutral(String label, JSObject obj, StringBuilder problems) {
+		Set<String> keys;
+		try {
+			keys = obj.getOwnPropertyNames();
+		} catch (Throwable t) {
+			problems.append(label).append(".keys:").append(t).append("; ");
+			return;
+		}
+		for (String key : keys) {
+			Object v;
+			try {
+				v = obj.get(key);
+			} catch (Throwable t) {
+				continue;
+			}
+			if (v instanceof JSContext.JSBuiltinMethod m && m.realm != null) {
+				problems.append(label).append('.').append(key).append(".realm!=null; ");
+			}
+			if (v instanceof JSObject jo) {
+				if (jo.get("__onlyA__") != JSUndefined.INSTANCE) problems.append(label).append('.').append(key).append(" sees __onlyA__; ");
+				if (jo.get("__fnOnlyA__") != JSUndefined.INSTANCE) problems.append(label).append('.').append(key).append(" sees __fnOnlyA__; ");
+			}
+		}
+		if (obj.get("__onlyA__") != JSUndefined.INSTANCE) problems.append(label).append(" sees __onlyA__; ");
+		if (obj.get("__fnOnlyA__") != JSUndefined.INSTANCE) problems.append(label).append(" sees __fnOnlyA__; ");
+	}
+
+	private static Object staticField(String className, String fieldName) throws Exception {
+		Class<?> c = Class.forName(className, true, LazyInitDeadlockChild.class.getClassLoader());
+		java.lang.reflect.Field f = c.getDeclaredField(fieldName);
+		f.setAccessible(true);
+		return f.get(null);
 	}
 
 	/**
