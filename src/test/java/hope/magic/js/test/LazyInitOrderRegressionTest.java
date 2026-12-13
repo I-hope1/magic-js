@@ -166,6 +166,15 @@ public class LazyInitOrderRegressionTest {
 		assertEquals("function", cx.eval("typeof Object.is.apply").toString());
 		assertEquals("function", cx.eval("typeof Object.is.bind").toString());
 		assertEquals(Boolean.TRUE, cx.eval("Object.is.call(null, 1, 1)"));
+
+		// 跨 realm 观察 Object.is 时，[[Prototype]] 必须仍解析到其所属 realm 的 Function.prototype。
+		JSContext a = new JSContext();
+		JSContext b = new JSContext();
+		Object isA = a.eval("Object.is");
+		Object aFnProto = a.eval("Function.prototype");
+		b.set("isA", isA);
+		Object protoInB = b.eval("Object.getPrototypeOf(isA)");
+		assertSame(aFnProto, protoInB, "cross-realm getPrototypeOf(Object.is) must resolve to the owning realm's Function.prototype");
 	}
 
 	// ---------- 4. arguments[Symbol.iterator] 必须 per-realm ----------
