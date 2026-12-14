@@ -185,6 +185,9 @@ public class ChainedCallSite extends MutableCallSite {
 		}
 	}
 
+	private static final java.util.concurrent.atomic.AtomicInteger STABLE_ID_SEQ = new java.util.concurrent.atomic.AtomicInteger();
+	private int                stableSiteId = -1;
+
 	private String             censusKind;
 	private String             censusName;
 	private String             invokeMethodName;
@@ -541,6 +544,12 @@ public class ChainedCallSite extends MutableCallSite {
 
 	public MethodHandle getInitialFallback() {
 		return initialFallback;
+	}
+
+	/** P40：站点稳定 id（同一次运行内唯一；用于把反馈精确归属到调用点）。 */
+	public synchronized int stableSiteId() {
+		if (stableSiteId < 0) stableSiteId = STABLE_ID_SEQ.getAndIncrement();
+		return stableSiteId;
 	}
 
 	public boolean isMegamorphic() {

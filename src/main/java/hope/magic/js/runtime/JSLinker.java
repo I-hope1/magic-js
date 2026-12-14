@@ -1302,8 +1302,9 @@ public class JSLinker {
 	}
 
 		public static Object getPropFallback(ChainedCallSite site, Object target, String propName) {
+		String recvPre = Feedback.ENABLED ? Feedback.preTargetDesc(target) : null;
 		Object v = getPropFallback0(site, target, propName);
-		if (Feedback.ENABLED) Feedback.getProp(site, propName, target, v);
+		if (Feedback.ENABLED) Feedback.getProp(site, propName, recvPre, v);
 		return v;
 	}
 
@@ -1624,8 +1625,9 @@ public class JSLinker {
 	}
 
 		public static void setPropFallback(ChainedCallSite site, Object target, Object value, String propName) {
+		String recvPre = Feedback.ENABLED ? Feedback.preTargetDesc(target) : null;
 		setPropFallback0(site, target, value, propName);
-		if (Feedback.ENABLED) Feedback.setProp(site, propName, target, value);
+		if (Feedback.ENABLED) Feedback.setProp(site, propName, recvPre, value);
 	}
 
 
@@ -1927,8 +1929,9 @@ public class JSLinker {
 	}
 
 		public static void setPropDoubleFallback(ChainedCallSite site, Object target, double value, String propName) {
+		String recvPre = Feedback.ENABLED ? Feedback.preTargetDesc(target) : null;
 		setPropDoubleFallback0(site, target, value, propName);
-		if (Feedback.ENABLED) Feedback.setPropD(site, propName, target, value);
+		if (Feedback.ENABLED) Feedback.setPropD(site, propName, recvPre, value);
 	}
 
 
@@ -2305,8 +2308,9 @@ public class JSLinker {
 
 		public static double invokeDoubleFallback(ChainedCallSite site, Object target, Object[] args, String methodName)
 	 throws Throwable {
+		String recvPre = Feedback.ENABLED ? Feedback.preTargetDesc(target) : null;
 		double ret = invokeDoubleFallback0(site, target, args, methodName);
-		if (Feedback.ENABLED) Feedback.invokeD(site, methodName, target, args, ret);
+		if (Feedback.ENABLED) Feedback.invokeD(site, methodName, recvPre, args, ret);
 		return ret;
 	}
 
@@ -2516,8 +2520,9 @@ public class JSLinker {
 	/** 返回第一次调用结果，并设置site的target */
 		public static Object invokeFallback(ChainedCallSite site, Object target, Object[] args, String methodName)
 	 throws Throwable {
+		String recvPre = Feedback.ENABLED ? Feedback.preTargetDesc(target) : null;
 		Object ret = invokeFallback0(site, target, args, methodName);
-		if (Feedback.ENABLED) Feedback.invoke(site, methodName, target, args, ret);
+		if (Feedback.ENABLED) Feedback.invoke(site, methodName, recvPre, args, ret);
 		return ret;
 	}
 
@@ -3910,8 +3915,9 @@ public class JSLinker {
 	}
 
 		public static double getPropDoubleFallback(ChainedCallSite site, Object target, String propName) {
+		String recvPre = Feedback.ENABLED ? Feedback.preTargetDesc(target) : null;
 		double v = getPropDoubleFallback0(site, target, propName);
-		if (Feedback.ENABLED) Feedback.getPropD(site, propName, target, v);
+		if (Feedback.ENABLED) Feedback.getPropD(site, propName, recvPre, v);
 		return v;
 	}
 

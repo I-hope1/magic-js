@@ -13,6 +13,11 @@ import java.util.concurrent.atomic.LongAdder;
  * 形状/目标变化时才会走到），不进入生成的 JS 热路径，因此开启后开销应当很小（实测见 docs/
  * benchmarks results）。</p>
  *
+ * <p><b>语义警告（P40）：这里的计数是"冷路径解析次数"，不是调用热度。</b>一个执行上亿次的单态站点
+ * 可能只计 1 次；一个执行几百次的多态站点可能计十几次。因此本采集只能用于<b>发现类型/形状候选</b>，
+ * 不能估算动态命中率；热度请用 {@code magic.js.feedback.funcs} / {@code magic.js.feedback.loops}。
+ * 接收者在 fallback 返回后可能已被调用修改 shape，所以接收者形态在<b>进入 fallback 之前</b>快照。</p>
+ *
  * <p>记录内容：站点种类、方法名、站点 MethodType 描述符、接收者形态（JSObject → shape id/属性数；
  * 生成函数 → 类名）、实参类型、返回值类型。退出时按次数排序打印 {@code === FEEDBACK_BEGIN ===}，
  * 供后续"热点函数/站点特化重编译"挑选目标与设计守卫。</p>
@@ -46,12 +51,13 @@ public final class Feedback {
 
 	static String targetDesc(Object target) {
 		if (target == null) return "null";
+		if (target == JSUndefined.INSTANCE) return "undefined";
+		// 注意：JSCallableObject extends JSObject，必须先判函数，否则 fn: 分支永远不可达（P40 修复）
+		if (target instanceof JSCallableObject c) return "fn:" + c.getClass().getSimpleName();
 		if (target instanceof JSObject o) {
 			JSShape sh = o.shape;
 			return "obj:" + (sh == null ? "?" : (sh.id + "/pc" + sh.propertyCount));
 		}
-		if (target instanceof JSCallableObject c) return "fn:" + c.getClass().getSimpleName();
-		if (target == JSUndefined.INSTANCE) return "undefined";
 		return "cls:" + target.getClass().getName();
 	}
 
@@ -80,30 +86,39 @@ public final class Feedback {
 		return sb.append(')').toString();
 	}
 
-	public static void invoke(ChainedCallSite site, String name, Object target, Object[] args, Object ret) {
-		add("invoke|" + name + "|" + siteDesc(site) + "|recv=" + targetDesc(target)
+	/** 在 fallback 调用<b>之前</b>快照接收者形态（调用过程中接收者 shape 可能变化）。 */
+	public static String preTargetDesc(Object target) {
+		return targetDesc(target);
+	}
+
+	private static String siteId(ChainedCallSite site) {
+		return site == null ? "?" : ("s" + site.stableSiteId());
+	}
+
+	public static void invoke(ChainedCallSite site, String name, String recvPre, Object[] args, Object ret) {
+		add("invoke|" + name + "|" + siteId(site) + "|" + siteDesc(site) + "|recvPre=" + recvPre
 		    + "|args=" + argsDesc(args) + "|ret=" + argDesc(ret));
 	}
 
-	public static void invokeD(ChainedCallSite site, String name, Object target, Object[] args, double ret) {
-		add("invokeDouble|" + name + "|" + siteDesc(site) + "|recv=" + targetDesc(target)
+	public static void invokeD(ChainedCallSite site, String name, String recvPre, Object[] args, double ret) {
+		add("invokeDouble|" + name + "|" + siteId(site) + "|" + siteDesc(site) + "|recvPre=" + recvPre
 		    + "|args=" + argsDesc(args) + "|ret=D");
 	}
 
-	public static void getProp(ChainedCallSite site, String name, Object target, Object value) {
-		add("getProp|" + name + "|" + siteDesc(site) + "|recv=" + targetDesc(target) + "|val=" + argDesc(value));
+	public static void getProp(ChainedCallSite site, String name, String recvPre, Object value) {
+		add("getProp|" + name + "|" + siteId(site) + "|" + siteDesc(site) + "|recvPre=" + recvPre + "|val=" + argDesc(value));
 	}
 
-	public static void getPropD(ChainedCallSite site, String name, Object target, double value) {
-		add("getPropDouble|" + name + "|" + siteDesc(site) + "|recv=" + targetDesc(target) + "|val=D");
+	public static void getPropD(ChainedCallSite site, String name, String recvPre, double value) {
+		add("getPropDouble|" + name + "|" + siteId(site) + "|" + siteDesc(site) + "|recvPre=" + recvPre + "|val=D");
 	}
 
-	public static void setProp(ChainedCallSite site, String name, Object target, Object value) {
-		add("setProp|" + name + "|" + siteDesc(site) + "|recv=" + targetDesc(target) + "|val=" + argDesc(value));
+	public static void setProp(ChainedCallSite site, String name, String recvPre, Object value) {
+		add("setProp|" + name + "|" + siteId(site) + "|" + siteDesc(site) + "|recvPre=" + recvPre + "|val=" + argDesc(value));
 	}
 
-	public static void setPropD(ChainedCallSite site, String name, Object target, double value) {
-		add("setPropDouble|" + name + "|" + siteDesc(site) + "|recv=" + targetDesc(target) + "|val=D");
+	public static void setPropD(ChainedCallSite site, String name, String recvPre, double value) {
+		add("setPropDouble|" + name + "|" + siteId(site) + "|" + siteDesc(site) + "|recvPre=" + recvPre + "|val=D");
 	}
 
 	// ── P37 第二步：循环回边计数（-Dmagic.js.feedback.loops=true 时由编译器在回边插入 loopHit）──

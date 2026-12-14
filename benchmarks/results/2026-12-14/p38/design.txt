@@ -36,3 +36,59 @@
 
 【回退】实现已从 main 移除；补丁与源码保留在本目录，供后续"编译期特化"参考访问器识别逻辑。
   默认配置行为不变（融合开关全关时不发射任何字节码/不安装任何目标）。
+
+===========================================================================================
+【P39 复核更正（2026-12-14，外部 audit + 本机复现）】P38 报告的两条归因作废
+===========================================================================================
+
+一、语义错误：外部 audit 指出的 3 个例子在本机完全复现（P38 实验版 jar：OFF=无融合 flag，ON=开启）
+    测试 probe.js（Node / OFF / ON）：
+      Node       : 77 88 undefined（4 轮一致）
+      Fusion OFF : 77 88 undefined（4 轮一致）
+      Fusion ON  : 首轮 77 88 undefined，之后 3 3 2（debug: installs=4 fast=9 slow=0）
+    根因（与 audit 一致）：
+      1) 外层/内层只从 getPrototype() 解析方法，漏掉实例自身覆盖（a.size=..., b.v.size=...）；
+      2) CHAIN_CALL 的 argc 在安装时不校验外层实参转发（bad() 无参调用 at() 仍走 argc=1 融合）。
+    结论：任何后续特化必须显式定义"语义守卫契约"（含实例覆盖、原型链、argc/实参转发、getter 等），
+    并在安装期逐项校验；这条比性能更重要。当前 main 不含该实验实现，不受影响。
+
+二、归因作废（本机 LogCompilation/PrintInlining，JDK 21.0.13，与 audit 的 Colab 结果互相印证）
+    1) "C2 不会跨 indy/MH 边界内联" —— **错误，撤回**。
+       本机 OFF 稳态 C2 non-OSR 编译的 PrintInlining 树里明确出现：
+         MagicJSFunction_101::call0 (25 bytes) inline (hot)      // Plan.size
+         MagicJSFunction_50::call0  (25 bytes) inline (hot)      // OC.size
+         MagicJSFunction_102::call1 (26 bytes) inline (hot)      // Plan.constraintAt
+         MagicJSFunction_49::call1  (24 bytes) inline (hot)      // OC.at
+         JSLinker::isExactShape inline (hot)、MethodHandleImpl::profileBoolean (intrinsic)、
+         sun.invoke.util.ValueConversions::boxDouble inline (hot)
+       ON 稳态编译则把 AccessorFusion::chainSizeD/chainIndexD/arrayOf 全部 inline (hot)。
+       注意：同一次运行里**早先的 OSR 编译**可能因内联预算出现 "callee is too large" 失败
+       （_102/isExactShape/profileBoolean 都出现过），所以"是否内联"要看**同一个稳态 C2 编译**，
+       不能只看某一次 OSR。
+    2) "syncAll 造成 deopt 风暴" —— **未成立，撤回**。
+       对 _103::call0 的三次 C2 编译 id 查询 make_not_entrant / uncommon_trap / deoptimized：
+       只有 C1 level-3 的 tiering 去优化（OFF 3 条事件、ON 2 条事件），两次模式的 C2 level-4 编译
+       均无任何去优化事件。async-profiler 的 self 占比只反映**逻辑栈帧聚合**，不能证明存在真实机器调用。
+
+三、代码尺寸/inline 决策：本机与 Colab 方向相反，说明单次对照不能解释性能差
+    本机（aarch64, Temurin 21.0.13, 完整 12000 迭代跑）_103::call0 nmethod size：
+      OFF: C1-L3 100968 / C2-OSR 8384 / C2-L4 10360
+      ON : C1-L3  93848 / C2-OSR 7384 / C2-L4  8688      （ON 反而更小）
+    本机 _87(ScaleConstraint.execute)/_89(EqualityConstraint.execute) 在两种模式下都是
+      "already compiled into a big method"（audit 的 Colab 观察到 ON 时 _87 变 inline (hot)）。
+    结论：nmsize / inline 决策随宿主、编译时机、编译上下文变化；P38 的 A/B（本机 temurin-21 显式路径，
+    OFF median 913 vs ON 1064, +16.5%）仍是"本机 ON 更慢"，但**原因未定位**，必须做机器码级归因。
+
+四、测量口径更正（重要）
+    本机 PATH 上的 `java` 实际是 **Temurin 25.0.5**（`-XX:+ZGenerational` 被忽略，ZGC 非分代），
+    与交付口径（JDK21 + 分代 ZGC）不同。此前若干"快速 smoke"数字（JDK25）不可用于结论；
+    正式 A/B 脚本已显式使用 /home/ubuntu/.jdks/temurin-21.0.13/bin/java（P38 A/B 属于此类）。
+
+五、下一步（重排后的 P5 路线，采纳 audit 建议）
+    P39 C2 内联与生成代码归因：机器码级（-XX:+PrintAssembly，需要 hsdis）对比 OFF/ON 稳态热循环：
+        每条迭代剩余多少 shape 守卫比较、内存访问（getObjectSlot/getElement 实际生成的 load 数）、
+        分支、调用（bl/blr）、装箱分配；与 V8 同函数优化码对比，回答"内联完成后还剩下什么"。
+    P40 完善反馈与站点身份（本条已开始落地，见下）。
+    P41 离线反馈驱动字节码特化：先离线（第一次执行收集反馈 → 第二次编译直接发射特化字节码），
+        不引入全局 delegate；第一版只特化 Plan.execute 的两个访问器调用点，保留 c.execute() 派发。
+    P42 在线热点检测与版本切换：证明 P41 有正收益后再做。

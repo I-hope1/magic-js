@@ -1,0 +1,25 @@
+=== P39：C2 内联与生成代码归因（进行中） ===
+
+目的：回答 —— 既然 C2 已经把四个 JS 访问器内联进 Plan.execute 的热循环（见 P38/design.txt 更正），
+为什么 Magic-JS 仍显著慢于 V8？内联之后，最终机器码里还残留多少"本应消失"的动态类型检查、
+内存访问与控制流？
+
+已完成的准备工作（本机，Temurin 21.0.13, aarch64）：
+  1. 环境限制：无 sudo（no_new_privs）；kernel.perf_event_paranoid=4（perf 采样不可用）；
+     所有已装 JDK（含 PATH 上的 Temurin 25）均不带 hsdis。
+  2. 方案：从 binutils + OpenJDK jdk21u 的 src/utils/hsdis 源码构建 libhsdis.so，
+     复制 JDK21 到 /tmp/jdk21-asm 并把 hsdis 放进其 lib/（不改系统 JDK），
+     再用 -XX:CompileCommand=PrintAssembly,hope.magic.gen.MagicJSFunction_103::call0 分别抓
+     OFF / ON 的稳态 C2 编译机器码。
+  3. 分析指标（每条迭代）：总指令数、load/store、cmp/test/条件分支、bl/blr 真实调用、
+     shape id 立即数加载、装箱分配（TLAB bump + Double.<init> 内联痕迹）。
+  4. 交叉对照：Node 侧尝试 --print-opt-code（若 release 构建不支持则记录），
+     仅在"机器码级"比较同语义循环的指令构成，不比较总时间。
+
+已确认的 CL 证据（写入 P38/design.txt 更正节）：
+  - OFF 稳态 C2 编译：_101/_50/_102/_49 全部 inline (hot)，isExactShape inline，profileBoolean intrinsic，
+    boxDouble inline；ON 稳态编译：AccessorFusion 三个方法全部 inline (hot)。
+  - C2 level-4 热编译在两种模式下均**无** make_not_entrant/uncommon_trap/deoptimized 事件。
+  - nmsize 方向在两台机器上相反（本机 ON 更小，Colab ON 更大）：单次尺寸对照无法解释性能差。
+
+待补：hsdis 构建 + 两模式机器码统计表（由并行子任务产出后回填）。
