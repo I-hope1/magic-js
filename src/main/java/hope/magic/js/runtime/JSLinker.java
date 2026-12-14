@@ -3622,6 +3622,12 @@ public class JSLinker {
 	 */
 	static final boolean CHECK_SHAPE_ID = Boolean.getBoolean("magic.js.check.shapeid");
 
+	/** P40-B/D：守卫 ID 化实验开关（默认全关，保持引用守卫；static final 便于 JIT 常量折叠）。 */
+	private static final String  SHAPEID_GUARD_MODE = System.getProperty("magic.js.guard.shapeid", "off");
+	static final boolean USE_ID_EXACT    = SHAPEID_GUARD_MODE.equals("exact") || SHAPEID_GUARD_MODE.equals("all");
+	static final boolean USE_ID_PAIR     = SHAPEID_GUARD_MODE.equals("pair") || SHAPEID_GUARD_MODE.equals("all");
+	static final boolean USE_ID_SELECTOR = SHAPEID_GUARD_MODE.equals("selector") || SHAPEID_GUARD_MODE.equals("all");
+
 	private static final java.util.concurrent.atomic.LongAdder SHAPE_ID_CHECKS =
 			new java.util.concurrent.atomic.LongAdder();
 
@@ -3645,6 +3651,7 @@ public class JSLinker {
 	public static boolean isExactShape(JSShape expected, Object target) {
 		if (target instanceof JSObject o) {
 			if (CHECK_SHAPE_ID) verifyShapeId(o);
+			if (USE_ID_EXACT) return o.shapeId == expected.id;   // P40-D：省掉 shape 引用 load+屏障+常量物化
 			return o.shape == expected;
 		}
 		return false;
@@ -4532,6 +4539,7 @@ public class JSLinker {
 				verifyShapeId(d);
 				verifyShapeId(s);
 			}
+			if (USE_ID_PAIR) return d.shapeId == dstShape.id && s.shapeId == srcShape.id;
 			return d.shape == dstShape && s.shape == srcShape;
 		}
 		return false;

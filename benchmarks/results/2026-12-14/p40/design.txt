@@ -67,3 +67,45 @@
       PASS=35951  baseline=35887  Gained=+64  Hard Regressed=0  Accidental Flips=0  Timeout Flips=0
       （与 P36 记录一致：+64 来自同批已知增益，无新增回退）
   诊断三基准：checks≈42.6亿/19.1亿/8.5亿，stale=0。
+
+六、P40-B/D 实验基础设施与首轮结果（同一提交，全部默认关闭）
+  开关（static final，默认 off，JIT 常量折叠）：
+    -Dmagic.js.shapeid.nosync=true        分组 B：有字段、不同步（只写 shape）
+    -Dmagic.js.guard.shapeid=exact|pair|selector|all   分组 D：对应守卫改用 shapeId 比较
+  说明：B/C 用同一 jar 的开关切换，避免多次构建差异。
+
+  一）DB 每模式 8~16 次运行（TOTAL_MS，<1300ms 记 fast）：
+      A(基线 jar)      fast 4/16  min 909
+      off(C 组)        fast 8/16  min 914
+      exact            fast 6/8   min 968
+      pair             fast 7/8   min 917
+      selector         fast 4/8   min 911
+      all              fast 1/16  min 1750   ← 明显偏向慢模式
+     richards/splay（min 口径，4~5 reps）：各组差 ±2% 内，无稳定收益。
+     结论：以 JSShape 对象为参数的 ID 化守卫**没有**带来端到端收益；all 组合还出现可重复的 ~2x
+     慢模式偏向（基线 A 与 off 也有慢模式样本，但 all 的慢模式比例显著更高）。
+
+  二）机器码对照（hsdis，同一 hot 方法 _103::call0，JDK21 稳态 C2）：
+      off: C2 非 OSR 编译 990 条指令，shape oop 常量物化 22，shape 字段 load(#56) 6，id load(#12) 2
+      all: C2 OSR 1650 / 非 OSR 1860 条指令，shape 常量 51/57，shape load 3，id load 29/31，
+           bl 85/98（off 48）、blr 24/27（off 20）
+      inlining 对照：两模式下 _101/_50/_49 仍 inline (hot)，_102 偶发 "callee is too large"（两模式都有）。
+      → all 模式的 C2 代码反而**接近 2x 变大**、调用更多，说明守卫改动扰动了 C2 的代码生成/内联，
+        而不是预期的"每条守卫少 3~5 条指令"。这与 DB 慢模式偏向一致，但需完整 CFG 才能定量。
+
+  三）根因假设（下一步验证）
+      当前 ID 守卫仍以 `JSShape expected` 对象为参数，比较写成 `o.shapeId == expected.id`；
+      JSShape.id 虽为 final，但 expected 是 MH 链上绑定的对象，C2 未必把它折成常量 —— 若没折，
+      守卫实际是"ldr shapeId + ldr expected.id + cmp"（3 条 + 依赖），与引用守卫的
+      "ldr shape + 3 mov 常量 + cmp"相比并未变少，还额外增加了 JSShape 上的 load 与活跃值，
+      造成 IR 压力/内联预算变化（解释 2x 代码膨胀）。
+      因此正确设计应是**守卫 ABI 直接携带 int expectedShapeId**（bootstrap 时把 shape.id 作为 int
+      常量绑定进 MH 链），使比较成为 `cmp w, #imm`；同时保留 JSShape 引用用于失效/诊断。
+      这需要改 IC bootstrap 的守卫参数，属于 P40-C 的一部分，不能在当前实现上直接下"无收益"结论。
+
+七、当前状态与下一步
+  - P40-A 已交付并过门禁（单元 571/571；Test262 PASS=35951, Hard Regressed=0）。
+  - P40-B/D 开关与首轮测量已记录；默认关闭，不影响生产路径。
+  - 下一步（P40-C）：把 isExactShape / shapeIdSelector 的守卫参数改为 int shapeId（保留 JSShape 用于
+    失效），再做 CFG 级机器码验收（同类 C2 编译、完整循环 CFG、按 shape 140/148/157 动态比例加权）。
+    若 int-id ABI 版本仍无 3%~6% 稳定收益，则按"负结果记录 + 回退"处理，转向 P41 离线特化。
