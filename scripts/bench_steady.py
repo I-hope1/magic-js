@@ -4,7 +4,7 @@
 稳态口径：每个基准用分块计时驱动（benchmarks/steady/*.js），取后半段 BLOCK 中位数；
 与基线比较，超过 --band（默认 3%）即失败。
 
-基线（2026-12-08/p34/steady-baselines.json）是干净宿主机、ZGC-gen 2g/8g 下 5 reps 的中位数。
+基线（2026-12-08/p34/steady-baselines.json）是干净宿主机、显式分代 ZGC 2g/8g 下 7~10 reps 的中位数。
 每基准带宽在基线 JSON 里：richards 10%、deltablue 8%、splay 25%。本机是共享 4 核 VM，实测单基准
    5 reps 极差可达 10~25%（ZGC 周期 + 宿主抖动），所以这是**粗粒度报警器**，不是精密仪器；
    真正的 A/B 判定仍要"同会话交错 + 5 reps + 中位数"（见 experiments 记录）。
@@ -18,8 +18,16 @@ BENCH = {
     "splay":     {"js": "benchmarks/steady/splay_curve.js", "min_block": 16000},
 }
 
-def measure(java, jar, path, min_block, timeout):
-    out = subprocess.run([java, "-Dmagic.runtime.tuned=1", "-jar", jar, path],
+# 与交付运行时一致：分代 ZGC + 2g/8g（RuntimeTuning 的默认值）。
+# 注意 -Dmagic.runtime.tuned=1 会让 RuntimeTuning.maybeRelaunch 直接 return -1，
+# 因此这些 flag 必须显式传入，否则测到的是 JVM 默认 GC（G1）+ 默认堆。
+DEFAULT_JVM_ARGS = [
+    "-XX:+UnlockExperimentalVMOptions", "-XX:+UseZGC", "-XX:+ZGenerational",
+    "-Xms2g", "-Xmx8g", "-Dmagic.runtime.tuned=1",
+]
+
+def measure(java, jar, path, min_block, timeout, jvm_args):
+    out = subprocess.run([java] + jvm_args + ["-jar", jar, path],
                          capture_output=True, text=True, timeout=timeout).stdout
     v = [int(m.group(2)) for m in re.finditer(r"BLOCK (\d+) (\d+)", out) if int(m.group(1)) >= min_block]
     if not v:
@@ -35,12 +43,15 @@ def main():
     ap.add_argument("--reps", type=int, default=3)
     ap.add_argument("--baseline", default="benchmarks/results/2026-12-08/p34/steady-baselines.json")
     ap.add_argument("--timeout", type=int, default=300)
+    ap.add_argument("--jvm-args", default="",
+                    help="额外/覆盖 JVM 参数（空格分隔）；留空使用分代 ZGC 2g/8g")
     a = ap.parse_args()
 
+    jvm_args = a.jvm_args.split() if a.jvm_args else DEFAULT_JVM_ARGS
     base = json.load(open(a.baseline))
     failed = []
     for name, spec in BENCH.items():
-        vals = [measure(a.java, a.jar, spec["js"], spec["min_block"], a.timeout) for _ in range(a.reps)]
+        vals = [measure(a.java, a.jar, spec["js"], spec["min_block"], a.timeout, jvm_args) for _ in range(a.reps)]
         med = statistics.median(vals)
         entry = base[name]
         ref  = entry["baseline"] if isinstance(entry, dict) else entry

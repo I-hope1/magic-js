@@ -1,0 +1,52 @@
+=== P35/P36：基准口径修正 + 循环变量多循环特化（采纳：分配 -5%，墙钟中性） ===
+
+【0. 口径 bug（P0，用户指出且实测确认）：bench_steady.py 之前测的是 G1，不是交付的 ZGC】
+  scripts/bench_steady.py 只传 `-Dmagic.runtime.tuned=1`；而 RuntimeTuning.maybeRelaunch 见到该属性直接
+  `return -1`（不再注入 -XX:+UseZGC/-XX:+ZGenerational/-Xms/-Xmx）。所以此前的"稳态基线"是 JVM 默认 GC(G1)
+  + 默认堆。已改为显式传入 `-XX:+UnlockExperimentalVMOptions -XX:+UseZGC -XX:+ZGenerational -Xms2g -Xmx8g`。
+  同一 jar 两种配置实测（min-of-steady，3 reps 交错）：
+    richards  G1 210.0  -> ZGC-gen 220.0  (+4.8%)
+    deltablue G1 1421.0 -> ZGC-gen 924.0   (**-35.0%**)
+    splay     G1 725.0  -> ZGC-gen 515.0   (-29.0%)
+  即：P33/P34 记的 "DB 稳态 1400ms / 12.3x" 是 G1 口径，交付配置下 DB ≈905~920ms。
+
+【0b. 修正后的稳态比值（同会话、同驱动脚本、稳态最小块中位数）】
+    richards: 220 / Node 68  ≈ **3.2x**
+    deltablue: 910 / Node 107 ≈ **8.5x**
+    splay:    506 / Node 268 ≈ **1.9x**
+  （Node 本轮重测 68/107/268；此前会话测得 55/114/305，Node 侧也有会话间波动，需固定在同一会话对比。）
+  => 之前"DB 12.3x、8x 不可达"的结论必须撤回一半：DB 实际 ~8.5x，已接近 ≤8x；richards/splay 已在 5x 内。
+
+【1. P35（用户实验）boxDouble 消灭但不加速 —— 记为否证】
+  两条热点路径 Plan.execute→constraintAt→at / addConstraintsConsumingTo→at 改成 (double,Object) 原生索引入口后，
+  boxDouble 顶帧样本 741→0，但墙钟没有改善（Colab 宿主机两对 A/B 均未观察到加速，波动极大）。
+  结论：不能把 profiler self 占比直接当成可消除成本；在 ZGC-gen 下，boxing 的分配成本很便宜。
+  与下面的 P36 实测互相印证：**分配 -5% ≠ 墙钟变快**。
+
+【2. P36（用户发现，本轮在引擎里实现）：多个同级 for 循环共用同名循环变量导致退化为 Object】
+  旧实现 isSingleForLoopOnlyVar：整函数只允许一个 `for (var i = ...)`；第二个同级循环一出现即判无效，
+  循环变量退化为 Object，`i++` 变成 JSOps.toDouble → dadd → Double.valueOf。
+  DeltaBlue Planner.removePropagateFrom 两段循环共用 var i → 该函数 4 处 Double.valueOf。
+
+  实现（JSCompiler）：isLoopOnlyNumericVar / scanLoopOnlyNumericVar
+    - 允许多个互不嵌套的 `for (var name = init; ...)` 共同声明同名变量；
+    - 每个 init 必须是数值表达式且不引用 name；嵌套声明、循环外使用、捕获变量仍保守回退。
+  验证（生成类反编译，db_curve.js 原样脚本）：
+    MagicJSFunction_98（removePropagateFrom）Double.valueOf：**4 → 0**（与手工把第二个 i 改名 ii 的结果一致）
+    全脚本 Total Double.valueOf：82 → 78（其余差异来自其它函数，未受影响）
+  分配（Meter，主线程，稳态 BLOCK 6000-11000）：585,432 → **555,960 B/block（-5.03%）**
+  墙钟 A/B（5 reps 交错，ZGC-gen 2g/8g，min-of-steady）：
+    deltablue 1028 → 1009 (-1.8%)；richards 221 → 219 (-0.9%)；splay 500 → 503 (+0.6%)
+    => **墙钟中性**（宿主机噪声 ±10~20%，见下）
+  语义差分（10 个边界用例：两/三个同级循环、循环后读取、循环外同名变量、嵌套同名 var、闭包捕获、
+  混合初值 double/int、循环体内字符串拼接、作为函数实参、for-of）：base / fix / Node 三者输出完全一致。
+
+【3. 测量稳定性观察】
+  DB 偶发 2x 慢运行（1771~1900 vs 900）；同一批 IC census（mega=5/1、RELINK_HIST={0=506,1=32}）在快慢运行中
+  完全一致 → 不是 IC 状态差异；更可能是宿主争抢/编译线程调度。回归脚本因此用中位数 + 宽带宽（DB 20%）。
+
+【4. 验证结果（本机）】
+  - 全量单测：570/570 通过（0 fail/0 err/0 skip）
+  - Test262 全量门禁：PASS 35,951 / Baseline 35,887 / Gained +64 / **Hard Regressed 0** / Flips 0 / Timeout Flips 0
+  - 语义差分：loopvar_semantics.js（10 例）+ loopvar_let.js（4 例 let/闭包/混合类型），base/fix/Node 输出一致
+  - 回归脚本：`python3 scripts/bench_steady.py --reps 3` → PASS（richards -2.7%、DB -0.1%、splay +2.0%）

@@ -243,6 +243,30 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   `thisObj` 而不是函数，改造后运行时抛 `TypeError: Cannot cast JSObject to MagicJSFunction_N`；
   现有设计中函数实例只能动态绑定，此方向不可行（除非改调用站点的参数布局）。
 
+### P36 口径修正 + 循环变量多循环特化：DB 实际 ≈8.5x（非 12.3x），分配 −5%、墙钟中性
+
+**P0 口径 bug（用户指出）**：`scripts/bench_steady.py` 只传 `-Dmagic.runtime.tuned=1`，而
+`RuntimeTuning.maybeRelaunch` 见到该属性直接 return，不会再注入 `-XX:+UseZGC -XX:+ZGenerational -Xms2g -Xmx8g`。
+所以 P33/P34 的"稳态基线"实际是 **G1 + 默认堆** 口径。同 jar 实测：richards 210→220（+4.8%）、
+**deltablue 1421→924（−35.0%）**、splay 725→515（−29.0%）。脚本已改为显式传 ZGC-gen 2g/8g。
+
+**修正后的稳态差距**（同会话、同驱动）：**richards ≈3.2x、deltablue ≈8.5x、splay ≈1.9x**
+（Node 重测 68 / 107 / 268）。即 P34 的"DB 12.3x、8x 不可达"结论需要撤回一大半：DB 实际 ~8.5x，
+距 ≤8x 只差约 6%；richards/splay 已在 5x 内。
+
+**P35（用户实验）记为否证**：把 `Plan.execute → constraintAt → at` 与 `addConstraintsConsumingTo → at`
+改成原生 double 索引入口后，boxDouble 顶帧样本 741→0，但墙钟无改善 → profiler self 占比不能直接当
+可消除成本；ZGC 下装箱分配很便宜。
+
+**P36（用户发现，本轮实现）**：多个同级 `for (var i = ...)` 共用同名循环变量会让
+`isSingleForLoopOnlyVar` 失效，循环变量退化为 Object，`i++` 变成
+`JSOps.toDouble → dadd → Double.valueOf`（DeltaBlue `Planner.removePropagateFrom` 单函数 4 处）。
+新实现 `isLoopOnlyNumericVar`：允许多个互不嵌套、init 为数值表达式且不引用自身的同级循环共用变量；
+嵌套声明 / 循环外使用 / 捕获变量仍保守回退。验证：该函数 `Double.valueOf` **4→0**，主线程分配
+**585,432 → 555,960 B/block（−5.03%）**；墙钟 A/B 5 reps：DB −1.8%、richards −0.9%、splay +0.6%
+（中性）；10 个语义边界用例在 base/fix/Node 三者输出完全一致；全量单测 570/570、Test262 门禁见
+`benchmarks/results/2026-12-08/p36/`。
+
 ### P34 DB 专项诊断收口：装箱 22.6% self、数值特化不可删、可动空间 <20%
 
 DB 稳态 12.3x 确认后做顶层 profile（`-XX:+DebugNonSafepoints`，app 71.2%）：最大 self 单项是

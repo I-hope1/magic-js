@@ -1428,7 +1428,7 @@ public class JSCompiler {
 			boolean blockDominatedVar = blockLocalDominated || isSingleBlockDominatedBeforeAllUses(decl, root, ctx);
 			VarType init;
 			if (ctx.hoistedFuncAndClassNames.contains(decl.name) || decl.init == null
-			    || (!guaranteedInits.contains(decl.name) && !isSingleForLoopOnlyVar(decl.name, root, ctx) && !blockDominatedVar)) {
+			    || (!guaranteedInits.contains(decl.name) && !isLoopOnlyNumericVar(decl.name, root, ctx) && !blockDominatedVar)) {
 				init = VarType.OBJECT;
 			} else {
 				init = inferVarType(decl.init, ctx);
@@ -2126,33 +2126,46 @@ public class JSCompiler {
 	}
 
 	/**
-	 * 若变量 name（非 var/let 捕获）在当前函数体中仅出现在单个 for(var name = init; ...) 语句内部，
-	 * 且 init 自身不引用 name，则其首次读取必定发生在初始化之后，可直接按 init 推断原始类型。
+	 * 若变量 name（非 var/let 捕获）只作为 {@code for (var name = init; ...)} 的循环变量出现（可以出现
+	 * <b>多个互不嵌套的同级循环</b>，例如 DeltaBlue {@code Planner.removePropagateFrom} 里两段共用
+	 * {@code var i} 的循环），且每个 init 都是数值表达式、自身不引用 name，则其首次读取必定发生在初始化
+	 * 之后，可直接按 init 推断原始类型。
+	 *
+	 * <p>P36：旧实现只允许"整函数仅一个 for 循环声明该变量"，第二个同级循环一出现就整条失效，导致循环变量
+	 * 退化为 Object，循环自增变成 {@code JSOps.toDouble → dadd → Double.valueOf}（DeltaBlue 实测单个函数
+	 * 4 处装箱、分配 +6.1%）。多循环共用同名变量在 JVM 局部变量槽上是同一个槽，只要各处都是数值语义即可
+	 * 安全特化；嵌套声明（内层循环再次 `var` 同名变量）与循环外使用仍然保守回退。
 	 */
-	private static boolean isSingleForLoopOnlyVar(String name, Node root, CompileContext ctx) {
+	private static boolean isLoopOnlyNumericVar(String name, Node root, CompileContext ctx) {
 		if (root == null || name == null) return false;
 		if (ctx != null && ctx.capturedVars.contains(name)) return false;
-		Node.ForStmt[] ownerLoop = new Node.ForStmt[1];
-		boolean[]      valid     = new boolean[]{true};
-		scanSingleForLoopVar(name, root, null, ownerLoop, valid);
-		return valid[0] && ownerLoop[0] != null;
+		int[]     loops = new int[1];
+		boolean[] valid = new boolean[]{true};
+		scanLoopOnlyNumericVar(name, root, null, loops, valid, ctx);
+		return valid[0] && loops[0] >= 1;
 	}
 
-	private static void scanSingleForLoopVar(String name, Node node, Node.ForStmt currentLoop,
-	                                         Node.ForStmt[] ownerLoop, boolean[] valid) {
+	private static void scanLoopOnlyNumericVar(String name, Node node, Node.ForStmt currentLoop,
+	                                           int[] loops, boolean[] valid, CompileContext ctx) {
 		if (!valid[0] || node == null) return;
 		if (node instanceof Node.FunctionDecl || node instanceof Node.FunctionExpr || node instanceof Node.ClassDecl) {
 			return;
 		}
 		if (node instanceof Node.ForStmt f && f.init instanceof Node.VarDecl vd && vd.name.equals(name) && vd.init != null) {
-			if (ownerLoop[0] != null || currentLoop != null || containsIdentOrDecl(vd.init, name)) {
+			if (currentLoop != null || containsIdentOrDecl(vd.init, name)) {
 				valid[0] = false;
 				return;
 			}
-			ownerLoop[0] = f;
-			scanSingleForLoopVar(name, f.condition, f, ownerLoop, valid);
-			scanSingleForLoopVar(name, f.update, f, ownerLoop, valid);
-			scanSingleForLoopVar(name, f.body, f, ownerLoop, valid);
+			VarType initType = inferVarType(vd.init, ctx);
+			if (initType != VarType.INT && initType != VarType.DOUBLE && initType != VarType.LONG
+			    && !isNumericExpr(vd.init)) {
+				valid[0] = false;
+				return;
+			}
+			loops[0]++;
+			scanLoopOnlyNumericVar(name, f.condition, f, loops, valid, ctx);
+			scanLoopOnlyNumericVar(name, f.update, f, loops, valid, ctx);
+			scanLoopOnlyNumericVar(name, f.body, f, loops, valid, ctx);
 			return;
 		}
 		if (currentLoop == null) {
@@ -2177,7 +2190,7 @@ public class JSCompiler {
 			valid[0] = false;
 			return;
 		}
-		forEachChildNode(node, child -> scanSingleForLoopVar(name, child, currentLoop, ownerLoop, valid));
+		forEachChildNode(node, child -> scanLoopOnlyNumericVar(name, child, currentLoop, loops, valid, ctx));
 	}
 
 	private static boolean containsIdentOrDecl(Node node, String name) {

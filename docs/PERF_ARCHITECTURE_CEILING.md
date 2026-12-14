@@ -3,10 +3,16 @@
 本文档回答一个问题：**在当前 MH（MethodHandle）驱动的执行模型下，还能把与 Node 的差距压到多少？**
 所有数字来自本仓 `benchmarks/results/2026-12-08/` 下的实测（干净宿主机、稳态口径、中位数）。
 
-> **口径修订（P33）**：本节此前的"与 Node 差距"用的是**含预热总墙钟**口径，已实测发现会显著夸大
-> （richards 预热约 900ms / 3.4s）。统一改为**稳态 vs 稳态**后：richards ≈**3.8~4.3x**、
-> splay ≈**2.8x**、DB ≈**12.3x**。因此"5x 不可达"仅对 DB 成立；richards/splay 已达 ≤5x。
-> 下表的天花板叠加仍基于 P26 稳态 profile，可作为 DB 侧的判断依据。
+> **口径修订 v2（P36）**：稳态口径本身还有一个 bug —— `scripts/bench_steady.py` 只传
+> `-Dmagic.runtime.tuned=1`，而 `RuntimeTuning.maybeRelaunch` 见到该属性会直接 return（不再注入
+> `-XX:+UseZGC -XX:+ZGenerational -Xms2g -Xmx8g`），所以此前的"稳态基线"实际测的是 **JVM 默认 G1 + 默认堆**。
+> 同一 jar 两种配置：richards 210→220 (+4.8%)、**deltablue 1421→924 (−35.0%)**、splay 725→515 (−29.0%)。
+>
+> 修正后的稳态差距（同会话、同驱动、交付 ZGC-gen 2g/8g）：**richards ≈3.2x、deltablue ≈8.5x、splay ≈1.9x**
+> （Node 本轮重测 68 / 107 / 268）。因此：
+> - 之前的"**DB 12.3x**"是 G1 口径，作废；真实约 **8.5x**，已接近 ≤8x 验收线；
+> - richards/splay 已在 5x 以内；"5x 不可达"只对 DB 成立，且差距比此前判断小得多。
+> 下表的天花板叠加仍基于 P26 稳态 profile（ZGC 口径），可作为 DB 侧判断依据。
 
 ## 1. 理论上限叠加（每项取最乐观值，用乘法叠）
 
@@ -34,6 +40,8 @@
 | GC/压缩指针组合（Parallel/G1/Shenandoah 2g/8g） | ZGC-gen 2g/8g 最优；压缩指针的对象瘦身被 GC 成本抵消 | P24 |
 | 溢出槽"借用 prim 槽"（动态/建 shape 定位两版） | 动态版：位置歧义 → richards 20 分钟 hang；建 shape 版：OBJECT→DOUBLE 翻转导致借位漂移丢值；且类型变化入口有 9 处（含 JSLinker 旁路）→ 按止损停止 | P27/P30/P31 |
 | 调用点小整数 Double 缓存 / 调用方先行装箱 | 前者 db +2.5%；后者墙钟中性（只是把装箱搬位置） | P23 |
+| `call1Index` 原生 double 索引入口（消灭两条 boxDouble 热点） | boxDouble 顶帧 741→0，**但墙钟无改善**；说明不能把 profiler self 占比直接当可消除成本，ZGC 下装箱分配很便宜 | P35（用户实验）|
+| `callNDObject`（P23，double 实参 + Object 返回入口）的根因解释 | **原解释有误**：生成的函数类都是 `final` 且直接继承 `JSCallableObject`，"嵌套生成函数继承链导致 findVirtual 绑错"不成立；34 个 Test262 回归事实保留，根因待重新取证 | P36 更正 |
 
 ## 3. 已确认有效的改动（保留）
 
@@ -41,11 +49,15 @@
 - P18：`[LJSShape;` 常驻 535,616 B → 5,624 B（−99%）
 - P22：`DEFAULT_C2_NESTED_FANOUT_LIMIT` 6→16（DB −3.9%，高负载 −9.5%；mega 站点 16→6、relink 43→32）
 - P14：运行时默认 ZGC-gen + 2g/8g（相对默认配置的稳定收益）
+- P36：多个同级 `for` 循环共用同名数值循环变量时不再退化为 Object（`isLoopOnlyNumericVar`）。
+  DeltaBlue `removePropagateFrom` 该函数 `Double.valueOf` 4→0，主线程分配 **−5.03%**，
+  墙钟中性（DB −1.8% / richards −0.9% / splay +0.6%，5 reps 交错）。
 
 ## 4. 验收线建议
 
-**三基准稳态差距均 ≤10x，且全量 Test262 Hard Regressed = 0。**（P33 修订：原 ≤8x；
-稳态实测 richards ≈4x、splay ≈2.8x 已达标，DB ≈12.3x 为唯一未达项，需 ~18% 的稳态提升才能进 10x。）
+**三基准稳态差距均 ≤8x，且全量 Test262 Hard Regressed = 0。**（P36 修订：修正 GC 口径后
+richards ≈3.2x、splay ≈1.9x 已达标；DB ≈8.5x 仅差约 6%，是全表唯一未达项——不再是"12.3x 差 18%"的
+结论。若继续优化，P1 级别的编译器局部优化（活跃区间/循环变量特化）就能覆盖这个差距。）
 当前（含预热口径，偏悲观）：richards ≈9x、DB ≈13x、splay ≈3.7x。
 DB 是离线最远项：若在 DB 上估不出 ≥20% 的可动空间，即认为 MH 架构已接近其天花板，转入"巩固"阶段
 （守住回归防线、补齐文档与指南），而不是继续做低回报的局部优化。
