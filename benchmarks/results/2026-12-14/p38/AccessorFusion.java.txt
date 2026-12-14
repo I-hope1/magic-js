@@ -1,0 +1,235 @@
+package hope.magic.js.runtime;
+
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
+import java.util.concurrent.ConcurrentHashMap;
+
+/**
+ * P37 milestone B：平凡访问器融合（fused accessor）。
+ *
+ * <p>编译期把"函数体是平凡访问器"的生成函数登记成 {@link Desc}；运行期在 invoke fallback 安装 IC 目标时，
+ * 若目标函数有描述，就把"接收者形状守卫 + 槽位读 + 数组长度/元素读"压成 <b>一个扁平静态 Java 辅助方法</b>，
+ * 并直接作为 CallSite 目标（外面不再套 guardWithTest 的 LambdaForm 层）。fast path 任何一步不满足就回退到
+ * 原通用目标（{@link Fused#fb}），语义与普通派发完全一致。</p>
+ *
+ * <p>性能要点（用户 P37 评审意见）：fast part 必须小到能被 C2 内联进调用者的热点循环体；含
+ * {@code invokeExact} 的慢路径拆到独立方法，且不调用子辅助方法。</p>
+ *
+ * <p>默认关闭：{@code -Dmagic.js.fuse.accessors=true}。</p>
+ */
+public final class AccessorFusion {
+
+	public static final boolean ENABLED = Boolean.getBoolean("magic.js.fuse.accessors");
+	static final boolean DEBUG = Boolean.getBoolean("magic.js.fuse.debug");
+	static final int[] DEBUG_FAST = new int[1];
+	static final int[] DEBUG_SLOW = new int[1];
+	static final int[] DEBUG_INSTALL = new int[1];
+
+	static {
+		if (DEBUG) {
+			Runtime.getRuntime().addShutdownHook(new Thread(() -> System.err.println(debugSummary())));
+		}
+	}
+
+	public enum Kind {
+		/** {@code return this.P;} */
+		PROP,
+		/** {@code return this.P.length;} */
+		PROP_LEN,
+		/** {@code return this.P[arg0];} */
+		PROP_INDEX,
+		/** {@code return this.P.M();} / {@code return this.P.M(arg0);} —— 两级链 */
+		CHAIN_CALL
+	}
+
+	public record Desc(Kind kind, String prop, String method, int argc) {
+	}
+
+	private static final ConcurrentHashMap<String, Desc> DESCS = new ConcurrentHashMap<>();
+
+	private AccessorFusion() {
+	}
+
+	public static void register(String generatedClassName, Desc desc) {
+		if (generatedClassName == null || desc == null) return;
+		DESCS.putIfAbsent(generatedClassName.replace('/', '.'), desc);
+	}
+
+	public static Desc lookup(Class<?> fnClass) {
+		return fnClass == null ? null : DESCS.get(fnClass.getName());
+	}
+
+	static String debugSummary() {
+		StringBuilder sb = new StringBuilder("=== FUSE_DEBUG === descs=" + DESCS.size() + " installs="
+			+ DEBUG_INSTALL[0] + " fast=" + DEBUG_FAST[0] + " slow=" + DEBUG_SLOW[0] + "\n");
+		DESCS.forEach((k, v) -> sb.append("  desc ").append(k).append(" -> ").append(v).append('\n'));
+		return sb.toString();
+	}
+
+	/** 融合目标：形状/槽位常量 + 通用回退目标。 */
+	public static final class Fused {
+		final int          outerShapeId;
+		final int          outerOffset;
+		final int          innerShapeId; // < 0 表示单级访问器
+		final int          innerOffset;
+		final MethodHandle fb;
+
+		Fused(int outerShapeId, int outerOffset, int innerShapeId, int innerOffset, MethodHandle fb) {
+			this.outerShapeId = outerShapeId;
+			this.outerOffset = outerOffset;
+			this.innerShapeId = innerShapeId;
+			this.innerOffset = innerOffset;
+			this.fb = fb;
+		}
+	}
+
+	// ── 慢路径（含 invokeExact，独立方法，避免撑大 fast part 的内联预算）──
+
+	static double sizeSlow(Fused f, Object recv) throws Throwable {
+		if (DEBUG) DEBUG_SLOW[0]++;
+		return (double) f.fb.invokeExact(recv);
+	}
+
+	static Object sizeObjSlow(Fused f, Object recv) throws Throwable {
+		if (DEBUG) DEBUG_SLOW[0]++;
+		return (Object) f.fb.invokeExact(recv);
+	}
+
+	static Object indexDoubleSlow(Fused f, Object recv, double idx) throws Throwable {
+		if (DEBUG) DEBUG_SLOW[0]++;
+		return (Object) f.fb.invokeExact(recv, idx);
+	}
+
+	static Object indexObjSlow(Fused f, Object recv, Object idx) throws Throwable {
+		if (DEBUG) DEBUG_SLOW[0]++;
+		return (Object) f.fb.invokeExact(recv, idx);
+	}
+
+	// ── fast part ──
+
+	/** 取链上的数组：recv.P -> arr（单级）或 recv.P -> v.P2 -> arr（链式）。 */
+	private static JSArray arrayOf(Fused f, Object recv) {
+		if (!(recv instanceof JSObject o) || o.shape.id != f.outerShapeId) return null;
+		Object first = o.getObjectSlot(f.outerOffset);
+		Object candidate;
+		if (f.innerShapeId < 0) {
+			candidate = first;
+		} else {
+			if (!(first instanceof JSObject inner) || inner.shape.id != f.innerShapeId) return null;
+			candidate = inner.getObjectSlot(f.innerOffset);
+		}
+		return (candidate instanceof JSArray arr) ? arr : null;
+	}
+
+	// ① 链式 size()：(Object)D
+	public static double chainSizeD(Fused f, Object recv) throws Throwable {
+		JSArray arr = arrayOf(f, recv);
+		if (arr != null) {
+			if (DEBUG) DEBUG_FAST[0]++;
+			return (double) arr.length();
+		}
+		return sizeSlow(f, recv);
+	}
+
+	// ② 链式 size()：(Object)Object
+	public static Object chainSizeObj(Fused f, Object recv) throws Throwable {
+		JSArray arr = arrayOf(f, recv);
+		if (arr != null) {
+			if (DEBUG) DEBUG_FAST[0]++;
+			return Double.valueOf((double) arr.length());
+		}
+		return sizeObjSlow(f, recv);
+	}
+
+	// ③ 链式 index(i)：(Object,D)Object —— 直接吃 double 下标
+	public static Object chainIndexD(Fused f, Object recv, double idx) throws Throwable {
+		JSArray arr = arrayOf(f, recv);
+		if (arr != null && idx >= 0.0 && idx < (double) arr.length() && (double) (int) idx == idx) {
+			if (DEBUG) DEBUG_FAST[0]++;
+			return arr.getElement((int) idx);
+		}
+		return indexDoubleSlow(f, recv, idx);
+	}
+
+	// ④ 链式 index(i)：(Object,Object)Object —— 入参已装箱
+	public static Object chainIndexObj(Fused f, Object recv, Object idx) throws Throwable {
+		JSArray arr = arrayOf(f, recv);
+		if (arr != null && idx instanceof Number n) {
+			double d = n.doubleValue();
+			if (d >= 0.0 && d < (double) arr.length() && (double) (int) d == d) {
+				if (DEBUG) DEBUG_FAST[0]++;
+				return arr.getElement((int) d);
+			}
+		}
+		return indexObjSlow(f, recv, idx);
+	}
+
+	// ⑤ 单级 this.P.length
+	public static Object lenObj(Fused f, Object recv) throws Throwable {
+		JSArray arr = arrayOf(f, recv);
+		if (arr != null) {
+			if (DEBUG) DEBUG_FAST[0]++;
+			return Double.valueOf((double) arr.length());
+		}
+		return sizeObjSlow(f, recv);
+	}
+
+	public static double lenD(Fused f, Object recv) throws Throwable {
+		JSArray arr = arrayOf(f, recv);
+		if (arr != null) {
+			if (DEBUG) DEBUG_FAST[0]++;
+			return (double) arr.length();
+		}
+		return sizeSlow(f, recv);
+	}
+
+	// ⑥ 单级 this.P[arg0]
+	public static Object indexObj(Fused f, Object recv, Object idx) throws Throwable {
+		JSArray arr = arrayOf(f, recv);
+		if (arr != null && idx instanceof Number n) {
+			double d = n.doubleValue();
+			if (d >= 0.0 && d < (double) arr.length() && (double) (int) d == d) {
+				if (DEBUG) DEBUG_FAST[0]++;
+				return arr.getElement((int) d);
+			}
+		}
+		return indexObjSlow(f, recv, idx);
+	}
+
+	public static Object indexDouble(Fused f, Object recv, double idx) throws Throwable {
+		JSArray arr = arrayOf(f, recv);
+		if (arr != null && idx >= 0.0 && idx < (double) arr.length() && (double) (int) idx == idx) {
+			if (DEBUG) DEBUG_FAST[0]++;
+			return arr.getElement((int) idx);
+		}
+		return indexDoubleSlow(f, recv, idx);
+	}
+
+	// MH 常量
+	public static final MethodHandle MH_CHAIN_SIZE_D;
+	public static final MethodHandle MH_CHAIN_SIZE_OBJ;
+	public static final MethodHandle MH_CHAIN_INDEX_D;
+	public static final MethodHandle MH_CHAIN_INDEX_OBJ;
+	public static final MethodHandle MH_LEN_OBJ;
+	public static final MethodHandle MH_LEN_D;
+	public static final MethodHandle MH_INDEX_OBJ;
+	public static final MethodHandle MH_INDEX_DOUBLE;
+
+	static {
+		MethodHandles.Lookup l = MethodHandles.lookup();
+		try {
+			Class<Fused> F = Fused.class;
+			MH_CHAIN_SIZE_D = l.findStatic(AccessorFusion.class, "chainSizeD", MethodType.methodType(double.class, F, Object.class));
+			MH_CHAIN_SIZE_OBJ = l.findStatic(AccessorFusion.class, "chainSizeObj", MethodType.methodType(Object.class, F, Object.class));
+			MH_CHAIN_INDEX_D = l.findStatic(AccessorFusion.class, "chainIndexD", MethodType.methodType(Object.class, F, Object.class, double.class));
+			MH_CHAIN_INDEX_OBJ = l.findStatic(AccessorFusion.class, "chainIndexObj", MethodType.methodType(Object.class, F, Object.class, Object.class));
+			MH_LEN_OBJ = l.findStatic(AccessorFusion.class, "lenObj", MethodType.methodType(Object.class, F, Object.class));
+			MH_LEN_D = l.findStatic(AccessorFusion.class, "lenD", MethodType.methodType(double.class, F, Object.class));
+			MH_INDEX_OBJ = l.findStatic(AccessorFusion.class, "indexObj", MethodType.methodType(Object.class, F, Object.class, Object.class));
+			MH_INDEX_DOUBLE = l.findStatic(AccessorFusion.class, "indexDouble", MethodType.methodType(Object.class, F, Object.class, double.class));
+		} catch (ReflectiveOperationException e) {
+			throw new ExceptionInInitializerError(e);
+		}
+	}
+}

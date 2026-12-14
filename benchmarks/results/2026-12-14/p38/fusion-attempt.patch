@@ -1,0 +1,228 @@
+diff --git a/src/main/java/hope/magic/js/compiler/JSCompiler.java b/src/main/java/hope/magic/js/compiler/JSCompiler.java
+index aef73b4..25dd70c 100644
+--- a/src/main/java/hope/magic/js/compiler/JSCompiler.java
++++ b/src/main/java/hope/magic/js/compiler/JSCompiler.java
+@@ -2824,6 +2824,59 @@ public class JSCompiler {
+ 	static final boolean LOOP_FEEDBACK = Boolean.getBoolean("magic.js.feedback.loops");
+ 	private static final String IN_FEEDBACK = "hope/magic/js/runtime/Feedback";
+ 
++	/**
++	 * P37 milestone B：识别"平凡访问器"函数体，登记给运行期做 fused accessor 内联。
++	 *
++	 * <p>只接受单个 {@code return} 语句的保守形状：{@code this.P} / {@code this.P.length} /
++	 * {@code this.P[arg0]} / {@code this.P.M()} / {@code this.P.M(arg0)}；拒绝 {@code __proto__}、
++	 * 计算属性、多语句、以及实参不是简单形参转发的情况。</p>
++	 */
++	private static AccessorFusion.Desc describeAccessor(Node.BlockStmt body, List<String> params) {
++		if (!AccessorFusion.ENABLED || body == null || params == null) return null;
++		if (body.statements.size() != 1) return null;
++		if (!(body.statements.get(0) instanceof Node.ReturnStmt ret) || ret.value == null) return null;
++		Node e = ret.value;
++
++		// this.P
++		if (e instanceof Node.MemberAccessExpr m && isThisExpr(m.target) && isFusableProp(m.property)) {
++			return new AccessorFusion.Desc(AccessorFusion.Kind.PROP, m.property, null, 0);
++		}
++		// this.P.length
++		if (e instanceof Node.MemberAccessExpr len && "length".equals(len.property)
++		    && len.target instanceof Node.MemberAccessExpr inner && isThisExpr(inner.target)
++		    && isFusableProp(inner.property)) {
++			return new AccessorFusion.Desc(AccessorFusion.Kind.PROP_LEN, inner.property, null, 0);
++		}
++		// this.P[arg0]
++		if (e instanceof Node.IndexAccessExpr ix && ix.target instanceof Node.MemberAccessExpr m2
++		    && isThisExpr(m2.target) && isFusableProp(m2.property)
++		    && ix.index instanceof Node.IdentifierExpr id
++		    && params.size() == 1 && params.get(0).equals(id.name)) {
++			return new AccessorFusion.Desc(AccessorFusion.Kind.PROP_INDEX, m2.property, null, 1);
++		}
++		// this.P.M() / this.P.M(arg0)
++		if (e instanceof Node.CallExpr call && call.callee instanceof Node.MemberAccessExpr mm
++		    && mm.target instanceof Node.MemberAccessExpr mp && isThisExpr(mp.target)
++		    && isFusableProp(mp.property) && isFusableProp(mm.property)) {
++			if (call.arguments.isEmpty()) {
++				return new AccessorFusion.Desc(AccessorFusion.Kind.CHAIN_CALL, mp.property, mm.property, 0);
++			}
++			if (call.arguments.size() == 1 && call.arguments.get(0) instanceof Node.IdentifierExpr a
++			    && params.size() == 1 && params.get(0).equals(a.name)) {
++				return new AccessorFusion.Desc(AccessorFusion.Kind.CHAIN_CALL, mp.property, mm.property, 1);
++			}
++		}
++		return null;
++	}
++
++	private static boolean isThisExpr(Node n) {
++		return n instanceof Node.IdentifierExpr id && "this".equals(id.name);
++	}
++
++	private static boolean isFusableProp(String name) {
++		return name != null && !"__proto__".equals(name);
++	}
++
+ 	/** P37：函数入口调用计数开关（-Dmagic.js.feedback.funcs=true）。关闭时不发射字节码。 */
+ 	static final boolean FN_FEEDBACK = Boolean.getBoolean("magic.js.feedback.funcs");
+ 
+@@ -6172,6 +6225,10 @@ public class JSCompiler {
+ 
+ 			cw.visitEnd();
+ 			byte[] bytes = cw.toByteArray();
++			if (AccessorFusion.ENABLED) {
++				AccessorFusion.Desc accessorDesc = describeAccessor(body, params);
++				if (accessorDesc != null) AccessorFusion.register(funcClassName, accessorDesc);
++			}
+ 			if (CLASS_DUMP_HOOK != null) {
+ 				CLASS_DUMP_HOOK.accept(funcClassName, bytes);
+ 			}
+diff --git a/src/main/java/hope/magic/js/runtime/ChainedCallSite.java b/src/main/java/hope/magic/js/runtime/ChainedCallSite.java
+index e43893a..095d3c9 100644
+--- a/src/main/java/hope/magic/js/runtime/ChainedCallSite.java
++++ b/src/main/java/hope/magic/js/runtime/ChainedCallSite.java
+@@ -192,6 +192,8 @@ public class ChainedCallSite extends MutableCallSite {
+ 	private int                forcedInvokeCap = -1;
+ 	private Class<?>           ownerClass;
+ 	private volatile Class<?>[] polyInvokeTargetClasses;
++	/** P37：是否已安装 fused accessor 守卫（每个站点只装一次，避免守卫链膨胀）。 */
++	private boolean            fusedAccessorInstalled;
+ 
+ 	private static final class CallerGraphNode {
+ 		final Class<?>                             fnClass;
+@@ -546,6 +548,14 @@ public class ChainedCallSite extends MutableCallSite {
+ 	public boolean isMegamorphic() {
+ 		return megamorphic;
+ 	}
++	/** P37：fused accessor 是否已安装。 */
++	public boolean isFusedAccessorInstalled() {
++		return fusedAccessorInstalled;
++	}
++
++	public void markFusedAccessorInstalled() {
++		fusedAccessorInstalled = true;
++	}
+ 
+ 	public int getChainDepth() {
+ 		return chainDepth;
+diff --git a/src/main/java/hope/magic/js/runtime/JSLinker.java b/src/main/java/hope/magic/js/runtime/JSLinker.java
+index a7c35c9..f7cebf9 100644
+--- a/src/main/java/hope/magic/js/runtime/JSLinker.java
++++ b/src/main/java/hope/magic/js/runtime/JSLinker.java
+@@ -2306,6 +2306,7 @@ public class JSLinker {
+ 		public static double invokeDoubleFallback(ChainedCallSite site, Object target, Object[] args, String methodName)
+ 	 throws Throwable {
+ 		double ret = invokeDoubleFallback0(site, target, args, methodName);
++		if (AccessorFusion.ENABLED) tryInstallFusedAccessor(site, target, methodName);
+ 		if (Feedback.ENABLED) Feedback.invokeD(site, methodName, target, args, ret);
+ 		return ret;
+ 	}
+@@ -2514,9 +2515,111 @@ public class JSLinker {
+ 	}
+ 
+ 	/** 返回第一次调用结果，并设置site的target */
+-		public static Object invokeFallback(ChainedCallSite site, Object target, Object[] args, String methodName)
++		/**
++	 * P37 milestone B：尝试给该 invoke 站点安装 fused accessor 快路径。
++	 * 只在 invoke fallback（冷路径）调用一次；成功后站点守卫链最前面多一条
++	 * "接收者形状 + 原型 epoch" 守卫，命中时直接走扁平静态方法（C2 可整体内联）。
++	 */
++	private static void tryInstallFusedAccessor(ChainedCallSite site, Object receiver, String methodName) {
++		if (!AccessorFusion.ENABLED) return;
++		if (site.isFusedAccessorInstalled() || site.isMegamorphic()) { if (AccessorFusion.DEBUG) System.err.println("fuse-skip: installed/mega " + methodName); return; }
++		if (!(receiver instanceof JSObject recvObj)) { if (AccessorFusion.DEBUG) System.err.println("fuse-skip: recv-not-obj " + methodName + " " + (receiver == null ? "null" : receiver.getClass().getName())); return; }
++		MethodType st = site.type();
++		int pc = st.parameterCount();
++		if (pc < 1 || pc > 2 || st.parameterType(0) != Object.class) { if (AccessorFusion.DEBUG) System.err.println("fuse-skip: site-type " + methodName + " " + st); return; }
++		Class<?> ret = st.returnType();
++
++		ProtoLookupTrace outer = traceProtoLookup(recvObj.getPrototype(), -1, methodName);
++		AccessorFusion.Desc outerDesc = accessorDescOf(outer);
++		if (outerDesc == null) { if (AccessorFusion.DEBUG) System.err.println("fuse-skip: no-desc " + methodName); return; }
++		boolean chain = outerDesc.kind() == AccessorFusion.Kind.CHAIN_CALL;
++
++		List<JSObject> watched = new ArrayList<>(outer.watched());
++		int[] epochsOuter = outer.epochs();
++		int[] epochs = epochsOuter;
++		int outerOffset;
++		int innerShapeId = -1;
++		int innerOffset = -1;
++		AccessorFusion.Desc leaf = outerDesc;
++
++		if (chain) {
++			outerOffset = recvObj.shape.getOffset(outerDesc.prop());
++			if (!isPlainObjectSlot(recvObj.shape, outerOffset)) return;
++			Object innerRaw = recvObj.getSlot(outerOffset);
++			if (!(innerRaw instanceof JSObject innerObj)) { if (AccessorFusion.DEBUG) System.err.println("fuse-skip: inner-not-obj " + methodName); return; }
++			ProtoLookupTrace inner = traceProtoLookup(innerObj.getPrototype(), -1, outerDesc.method());
++			leaf = accessorDescOf(inner);
++			if (leaf == null) { if (AccessorFusion.DEBUG) System.err.println("fuse-skip: no-inner-desc " + methodName); return; }
++			watched.addAll(inner.watched());
++			int[] e2 = inner.epochs();
++			epochs = new int[epochsOuter.length + e2.length];
++			System.arraycopy(epochsOuter, 0, epochs, 0, epochsOuter.length);
++			System.arraycopy(e2, 0, epochs, epochsOuter.length, e2.length);
++			innerShapeId = innerObj.shape.id;
++			innerOffset = innerObj.shape.getOffset(leaf.prop());
++			if (!isPlainObjectSlot(innerObj.shape, innerOffset)) return;
++		} else {
++			outerOffset = recvObj.shape.getOffset(leaf.prop());
++			if (!isPlainObjectSlot(recvObj.shape, outerOffset)) return;
++		}
++
++		MethodHandle helper;
++		if (chain && leaf.kind() == AccessorFusion.Kind.PROP_LEN) {
++			if (pc != 1) return;
++			helper = ret == double.class ? AccessorFusion.MH_CHAIN_SIZE_D : AccessorFusion.MH_CHAIN_SIZE_OBJ;
++		} else if (chain && leaf.kind() == AccessorFusion.Kind.PROP_INDEX) {
++			if (pc != 2) return;
++			helper = st.parameterType(1) == double.class ? AccessorFusion.MH_CHAIN_INDEX_D : AccessorFusion.MH_CHAIN_INDEX_OBJ;
++		} else if (!chain && leaf.kind() == AccessorFusion.Kind.PROP_LEN) {
++			if (pc != 1) return;
++			helper = ret == double.class ? AccessorFusion.MH_LEN_D : AccessorFusion.MH_LEN_OBJ;
++		} else if (!chain && leaf.kind() == AccessorFusion.Kind.PROP_INDEX) {
++			if (pc != 2) return;
++			helper = st.parameterType(1) == double.class ? AccessorFusion.MH_INDEX_DOUBLE : AccessorFusion.MH_INDEX_OBJ;
++		} else {
++			return;
++		}
++
++		try {
++			AccessorFusion.Fused fused = new AccessorFusion.Fused(
++				recvObj.shape.id, outerOffset, innerShapeId, innerOffset, site.getTarget());
++			MethodHandle fusedMH = MethodHandles.insertArguments(helper, 0, fused).asType(st);
++			// 直接作为站点目标（不再套 guardWithTest LambdaForm）；原型被改写时经 registerProtoSite 失效回退。
++			for (int i = 0; i < watched.size(); i++) {
++				watched.get(i).registerProtoSite(site);
++			}
++			site.setTarget(fusedMH);
++			MutableCallSite.syncAll(new MutableCallSite[]{site});
++			site.markFusedAccessorInstalled();
++			if (AccessorFusion.DEBUG) AccessorFusion.DEBUG_INSTALL[0]++;
++		} catch (Throwable ignored) {
++			// 融合失败不影响语义：保持原通用派发
++		}
++	}
++
++	private static AccessorFusion.Desc accessorDescOf(ProtoLookupTrace trace) {
++		JSObject holder = trace.holder();
++		int off = trace.holderOffset();
++		if (holder == null || off < 0) return null;
++		JSShape shape = holder.shape;
++		if (off >= shape.propertyCount) return null;
++		if (shape.isAccessor(off)) return null;
++		if ((shape.getSlotType(off) & JSShape.TYPE_MASK) != JSShape.TYPE_OBJECT) return null;
++		Object raw = holder.getRawObjectSlot(off);
++		if (!(raw instanceof JSCallableObject fn)) return null;
++		return AccessorFusion.lookup(fn.getClass());
++	}
++
++	private static boolean isPlainObjectSlot(JSShape shape, int offset) {
++		return shape != null && offset >= 0 && offset < shape.propertyCount
++		 && !shape.isAccessor(offset)
++		 && (shape.getSlotType(offset) & JSShape.TYPE_MASK) == JSShape.TYPE_OBJECT;
++	}
++
++	public static Object invokeFallback(ChainedCallSite site, Object target, Object[] args, String methodName)
+ 	 throws Throwable {
+ 		Object ret = invokeFallback0(site, target, args, methodName);
++		if (AccessorFusion.ENABLED) tryInstallFusedAccessor(site, target, methodName);
+ 		if (Feedback.ENABLED) Feedback.invoke(site, methodName, target, args, ret);
+ 		return ret;
+ 	}

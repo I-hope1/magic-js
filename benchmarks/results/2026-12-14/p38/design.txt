@@ -1,0 +1,38 @@
+=== P38（Milestone B 第一版）：IC 级 fused accessor —— 消除装箱成功，但净墙钟 +16.5%，否证 ===
+
+【实现（已回退，补丁见本目录 fusion-attempt.patch / AccessorFusion.java.txt）】
+1. 编译期：JSCompiler.describeAccessor 识别平凡访问器函数体并登记 AccessorDesc：
+   PROP / PROP_LEN / PROP_INDEX / CHAIN_CALL（this.P.M(args)）。
+2. 运行期（-Dmagic.js.fuse.accessors=true）：invoke fallback 安装目标时，用实际接收者解析访问器链
+   （Plan.size = CHAIN_CALL(v,size) -> OC.size = PROP_LEN(elms)；Plan.constraintAt = CHAIN_CALL(v,at) ->
+   OC.at = PROP_INDEX(elms)），把"形状检查 + 槽位读 + 数组长度/元素读"压成扁平静态 Java 方法
+   （fast part 小、含 invokeExact 的慢路径拆独立方法），直接 setTarget 到站点（原型 epoch 经
+   registerProtoSite 失效回退）。
+3. 实测：19 个站点成功融合，fast=395,267,983，slow=0（说明守卫/回退逻辑本身没有误伤）。
+
+【A/B 结果（DB，5 reps 交错，ZGC-gen 2g/8g，min-of-steady）】
+  off: [1036, 912, 913, 913, 1018] median 913
+  on : [ 979, 1064, 1065, 982, 1812] median 1064
+  => **median +16.5% 变慢**（第一版用 installProtoSiteGuard 挂 guard 链的变体是 +9.6% 变慢，同样为负）。
+  注意：DB 本身存在 ~2x 的 JIT 慢模式（本目录外多轮观测到约 1/3 概率；同一批 fusion=on 里也出现 1812 的
+  慢运行）。只取 fast-mode 运行比较：off 912~1018 vs on 979~1065，仍是 on 更慢约 5~10%；结合下面独立于
+  计时的 profile 证据（helper 未内联、JIT 自耗上升），结论不变：该实现净负。
+
+【为什么装箱/派发确实被消掉了，但仍然更慢（async-profiler，DebugNonSafepoints，自建桶）】
+  off（self%）: boxDouble 17.0, MethodHandle.invokeBasic 7.3, PhaseCFG 4.5, isExactShapePair 2.7,
+                isExactShape 2.4, shapeIdSelector 1.9, PhaseCFG::hoist 1.6 ...
+  on  (self%): arrayOf 6.0, invokeBasic 5.9, PhaseCFG 5.5, MagicJSFunction_59.call1 4.2,
+                isExactShapePair 3.2, MagicJSFunction_103.call0 2.1, shapeIdSelector 1.9,
+                chainIndexD 1.9, ConnectionGraph::add_fields_to_worklist 1.8, getRawObjectSlot 1.6 ...
+  1) boxDouble 17% 消失 ✓；但 AccessorFusion.arrayOf 6.0% + chainIndexD 1.9% + getRawObjectSlot 1.6% 说明
+     静态辅助方法**没有被 C2 内联**进 MagicJSFunction_103.call0 的循环体 —— indy/MethodHandle 边界是
+     真实调用帧，C2 对经 invokeBasic 转发的 helper 不做跨边界内联（连引擎自己的 isExactShape 守卫
+     也以独立帧出现，off 模式合计约 5%）。
+  2) 换站点目标触发 MutableCallSite.syncAll → 已编译热方法反复 deopt/重编译：
+     JIT 线程自耗上升（PhaseCFG 4.5→5.5%，并新增 ConnectionGraph::add_fields_to_worklist 1.8%）。
+  3) 结论：在"IC 目标 = MethodHandle"这一层做融合，省不掉 LambdaForm 调用帧、又引入 deopt 抖动，
+     **净负**。要真正把 10 个派发压成 cmp+load，必须把守卫与槽位读**直接发射进生成函数的字节码**，
+     即真正的两阶段特化重编译（编译期已知运行时形状常量），而不是运行期拼 MH。
+
+【回退】实现已从 main 移除；补丁与源码保留在本目录，供后续"编译期特化"参考访问器识别逻辑。
+  默认配置行为不变（融合开关全关时不发射任何字节码/不安装任何目标）。
