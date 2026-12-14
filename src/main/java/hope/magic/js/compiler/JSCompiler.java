@@ -2820,6 +2820,21 @@ public class JSCompiler {
 		cleanupHoistedLoopInvariants(hoistedMap, ctx);
 	}
 
+	/** P37：循环回边计数开关（-Dmagic.js.feedback.loops=true）。关闭时不发射任何字节码。 */
+	static final boolean LOOP_FEEDBACK = Boolean.getBoolean("magic.js.feedback.loops");
+	private static final String IN_FEEDBACK = "hope/magic/js/runtime/Feedback";
+
+	/** 在循环回边发射 Feedback.loopHit(id)，返回该循环的 id（关闭时返回 -1）。 */
+	private static int emitLoopHit(CompileContext ctx, Node loopNode) {
+		if (!LOOP_FEEDBACK) return -1;
+		int line = (loopNode != null) ? loopNode.line : 0;
+		int id = hope.magic.js.runtime.Feedback.newLoopId(
+			ctx.functionName != null ? ctx.functionName : (ctx.isFunction ? "<anon>" : "<top>"), line);
+		ctx.mv.visitLdcInsn(id);
+		ctx.mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_FEEDBACK, "loopHit", "(I)V", false);
+		return id;
+	}
+
 	private static void compileFor(Node.ForStmt forStmt, CompileContext ctx) {
 		MethodVisitor mv = ctx.mv;
 		List<String> headerCapturedVars = collectCapturedLexicalForHeaderVars(forStmt.init, ctx);
@@ -2861,6 +2876,7 @@ public class JSCompiler {
 			compileNode(forStmt.body, ctx, false);
 
 			mv.visitLabel(loopUpdate);
+			emitLoopHit(ctx, forStmt);
 			if (hasPerIterScope) {
 				int nextScopeSlot = ctx.allocTempSlot();
 				emitCreateChildScope(prevScopeSlot, nextScopeSlot, ctx);

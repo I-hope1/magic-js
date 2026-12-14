@@ -1,0 +1,37 @@
+=== P37：运行时反馈采集原型（P5 分层重编译的第一步）===
+
+目标：为"热点函数/循环特化重编译"提供两类运行时反馈：
+  A) 站点级类型反馈（哪些调用点/属性访问点、什么接收者形状、实参/返回类型）
+  B) 循环热度（哪个函数的哪一行循环被执行了多少次）
+
+实现（全部默认关闭，零热路径开销）：
+  - `hope.magic.js.runtime.Feedback`：`-Dmagic.js.feedback=true` 记录站点反馈；
+    `-Dmagic.js.feedback.loops=true` 记录循环回边计数。退出时打印 `=== FEEDBACK_BEGIN ===` 与
+    `=== LOOP_FEEDBACK_BEGIN ===`，按次数排序（`-Dmagic.js.feedback.top=N` 控制条数）。
+  - 站点反馈埋点只放在 IC fallback（首次解析 / 形状变化才进入的冷路径）：
+    invokeFallback / invokeDoubleFallback / getPropFallback / getPropDoubleFallback /
+    setPropFallback / setPropDoubleFallback，记录
+    `kind|methodName|siteDesc|recv=obj:<shapeId>/pc<属性数> 或 fn:<生成类名>|args=(类型简写)|ret=类型`。
+  - 循环回边由编译器在 `compileFor` 的 loopUpdate 处发射 `Feedback.loopHit(id)`
+    （`-Dmagic.js.feedback.loops=true` 时；关闭时不发射任何字节码，编译器静态开关）。
+  - 采集开销实测（DB，3 reps 交错）：关闭 1024 vs 开启 1030 ms/1000 => **+0.6%**（噪声内）。
+
+首批数据（ZGC-gen 2g/8g）：
+  DB 循环热度 top：
+    145,920,000  <anon>@L1167     （最内层循环）
+     20,748,000  <anon>@L1134
+      4,896,000  <anon>@L1114 / L1120（removePropagateFrom 的两段共用 i 循环）
+      2,484,000  <anon>@L471
+  DB 站点反馈（312 个 key）示例：
+    invoke|output|(Object)Object|recv=obj:140/pc4|args=()|ret=O:pc7
+    invoke|add|(Object,Object)Object|recv=obj:129/pc1|args=(O:pc3)|ret=C:JSUndefined
+    invoke|at|(Object,D)Object|recv=obj:129/pc1|args=(D)|ret=O:pc3      <- P35/P36 关注的索引路径
+    setProp|mark|(Object,Object)V|recv=obj:135/pc7|val=D
+  richards 循环热度：11,232,000  <anon>@L831（调度主循环）；其余循环 0 次（只跑一次/未执行）
+  richards 站点反馈（191 key）：
+    setProp|state|(Object,Object)V|recv=obj:92/pc6|val=D  与 setPropDouble|state|(Object,D)V|recv=obj:92/pc6
+    => 同一个 `state` 属性既有装箱写入站点也有 double 特化站点（混合），可作为下一步 ABI 统一的目标。
+
+下一步（P5 milestone B）：用这两类反馈挑 1~2 个最热循环，生成"单入口形状/类型守卫 + 特化块"的第二次
+字节码：入口一次 shape 检查，循环体内直接消费 shape 槽位与直接调用目标，假设失效时经 SwitchPoint 回退。
+验收要求：语义差分 + 全量单测 + 全量 Test262 门禁 Hard Regressed=0，且稳态 ms 有可复现正向收益。

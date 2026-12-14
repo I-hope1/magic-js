@@ -1301,7 +1301,14 @@ public class JSLinker {
 		return len;
 	}
 
-	public static Object getPropFallback(ChainedCallSite site, Object target, String propName) {
+		public static Object getPropFallback(ChainedCallSite site, Object target, String propName) {
+		Object v = getPropFallback0(site, target, propName);
+		if (Feedback.ENABLED) Feedback.getProp(site, propName, target, v);
+		return v;
+	}
+
+
+	public static Object getPropFallback0(ChainedCallSite site, Object target, String propName) {
 		if (site.getPropId() < 0) site.setPropId(SymbolTable.id(propName));
 		if (target == null || target == JSUndefined.INSTANCE) {
 			return JSUndefined.INSTANCE;
@@ -1616,7 +1623,13 @@ public class JSLinker {
 		}
 	}
 
-	public static void setPropFallback(ChainedCallSite site, Object target, Object value, String propName) {
+		public static void setPropFallback(ChainedCallSite site, Object target, Object value, String propName) {
+		setPropFallback0(site, target, value, propName);
+		if (Feedback.ENABLED) Feedback.setProp(site, propName, target, value);
+	}
+
+
+	public static void setPropFallback0(ChainedCallSite site, Object target, Object value, String propName) {
 		if (site.getPropId() < 0) site.setPropId(SymbolTable.id(propName));
 		if (target == null || target == JSUndefined.INSTANCE) return;
 
@@ -1913,7 +1926,13 @@ public class JSLinker {
 		}
 	}
 
-	public static void setPropDoubleFallback(ChainedCallSite site, Object target, double value, String propName) {
+		public static void setPropDoubleFallback(ChainedCallSite site, Object target, double value, String propName) {
+		setPropDoubleFallback0(site, target, value, propName);
+		if (Feedback.ENABLED) Feedback.setPropD(site, propName, target, value);
+	}
+
+
+	public static void setPropDoubleFallback0(ChainedCallSite site, Object target, double value, String propName) {
 		if (target instanceof JSContext.JSProxy proxy) {
 			if (!proxy.setChecked(propName, value, proxy) && site.isStrict()) {
 				throw JSContext.makeTypeError("Cannot assign to read only property '" + propName + "' of proxy");
@@ -2284,7 +2303,15 @@ public class JSLinker {
 		return slowOwnMethod(obj, offset, args);
 	}
 
-	public static double invokeDoubleFallback(ChainedCallSite site, Object target, Object[] args, String methodName)
+		public static double invokeDoubleFallback(ChainedCallSite site, Object target, Object[] args, String methodName)
+	 throws Throwable {
+		double ret = invokeDoubleFallback0(site, target, args, methodName);
+		if (Feedback.ENABLED) Feedback.invokeD(site, methodName, target, args, ret);
+		return ret;
+	}
+
+
+	public static double invokeDoubleFallback0(ChainedCallSite site, Object target, Object[] args, String methodName)
 	 throws Throwable {
 		if (target == null || target == JSUndefined.INSTANCE) {
 			throw JSContext.makeTypeError("Cannot invoke method '" + methodName + "' on null/undefined");
@@ -2487,7 +2514,15 @@ public class JSLinker {
 	}
 
 	/** 返回第一次调用结果，并设置site的target */
-	public static Object invokeFallback(ChainedCallSite site, Object target, Object[] args, String methodName)
+		public static Object invokeFallback(ChainedCallSite site, Object target, Object[] args, String methodName)
+	 throws Throwable {
+		Object ret = invokeFallback0(site, target, args, methodName);
+		if (Feedback.ENABLED) Feedback.invoke(site, methodName, target, args, ret);
+		return ret;
+	}
+
+
+	public static Object invokeFallback0(ChainedCallSite site, Object target, Object[] args, String methodName)
 	 throws Throwable {
 		if (target == null || target == JSUndefined.INSTANCE) {
 			throw JSContext.makeTypeError("Cannot invoke method '" + methodName + "' on null/undefined");
@@ -3874,7 +3909,14 @@ public class JSLinker {
 		return getPropIntGeneric(target, propName);
 	}
 
-	public static double getPropDoubleFallback(ChainedCallSite site, Object target, String propName) {
+		public static double getPropDoubleFallback(ChainedCallSite site, Object target, String propName) {
+		double v = getPropDoubleFallback0(site, target, propName);
+		if (Feedback.ENABLED) Feedback.getPropD(site, propName, target, v);
+		return v;
+	}
+
+
+	public static double getPropDoubleFallback0(ChainedCallSite site, Object target, String propName) {
 		if (site.getPropId() < 0) site.setPropId(SymbolTable.id(propName));
 		if (target == null || target == JSUndefined.INSTANCE) return Double.NaN;
 		if (target instanceof CharSequence seq && "length".equals(propName)) {

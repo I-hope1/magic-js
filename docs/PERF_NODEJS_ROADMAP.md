@@ -243,6 +243,24 @@ Octane 用例差距 5~20×——瓶颈集中在对象分配、属性访问 IC、
   `thisObj` 而不是函数，改造后运行时抛 `TypeError: Cannot cast JSObject to MagicJSFunction_N`；
   现有设计中函数实例只能动态绑定，此方向不可行（除非改调用站点的参数布局）。
 
+### P37 运行时反馈采集原型（P5 分层重编译第一步）
+
+新增 `hope.magic.js.runtime.Feedback`（默认关闭）：
+
+- `-Dmagic.js.feedback=true`：在 IC fallback（冷路径）记录站点反馈
+  `kind|methodName|siteDesc|recv=obj:<shapeId>/pc<n>|args=(类型)|ret=类型`，退出打印
+  `=== FEEDBACK_BEGIN ===`；实测 DB 有 312 个 key、richards 191 个。
+- `-Dmagic.js.feedback.loops=true`：编译器在 `compileFor` 回边发射 `Feedback.loopHit(id)`（关闭时零字节码），
+  退出打印 `=== LOOP_FEEDBACK_BEGIN ===`；DB 最热循环 **145,920,000** 次（`<anon>@L1167`），richards 为
+  `<anon>@L831` **11,232,000** 次。
+- 采集开销（DB，3 reps 交错）：**+0.6%**（噪声内）。
+
+首批可用于特化的证据：DB 的 `invoke|at|(Object,D)Object|recv=obj:129/pc1|args=(D)|ret=O:pc3`（P35/P36 的索引
+路径）、richards 的 `setProp|state|...|val=D` 与 `setPropDouble|state|...` 并存（同一属性混合装箱/特化写入）。
+
+**milestone B**：挑 1~2 个最热循环生成"单入口守卫 + 特化块"的二次字节码，假设失效经 SwitchPoint 回退；
+验收 = 语义差分 + 全量单测 + 全量 Test262 Hard Regressed 0 + 稳态可复现正向收益。
+
 ### P36 口径修正 + 循环变量多循环特化：DB 实际 ≈8.5x（非 12.3x），分配 −5%、墙钟中性
 
 **P0 口径 bug（用户指出）**：`scripts/bench_steady.py` 只传 `-Dmagic.runtime.tuned=1`，而
