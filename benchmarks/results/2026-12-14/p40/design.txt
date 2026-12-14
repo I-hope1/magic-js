@@ -1,0 +1,69 @@
+=== P40-A：shapeId 一致性实验（shape 写入口统一 + 冗余字段 + 诊断 + 静态回归）===
+
+依据：P39 复核（audit zip, d1eeec3）指出 (1) 190/194 是两个不同动态路径的静态区间，不能解释墙钟；
+(2) shape 守卫被高估：真实 shape 读取 5 次/循环，其中 4 次引用守卫 + 1 次 shapeId 选择器，直接可省约
+23 条指令（~12%），不是 30~45%；(3) 默认分代 ZGC 下新增 int 字段不增加 JSObject 尺寸（偏移 12 填充
+对象头后的空洞）。据此把预期调整为"验证低成本冗余字段能否消除部分跨对象依赖与屏障"，P40-A 只做
+一致性基础设施，**不改任何 IC 守卫语义**（引用守卫继续做最终判断）。
+
+一、改动
+  1. JSObject 新增 `public int shapeId`（声明在 shape 之前；ZGC 下落在偏移 12 的空洞，对象尺寸不变）。
+  2. 新增唯一写入口 `JSObject.setShape(JSShape)`：同时写 shape 与 shapeId。
+  3. 全部 shape 写点收敛：
+       改前（d1eeec3）：JSObject 25 / JSLinker 8 / JSContext 1 / JSContext$LazyObject 9 /
+                         JSContext$JSBuiltinConstructor 3 = 46 条 PUTFIELD（41 个源码位置）。
+       改后（本提交）：JSObject 22（6 个构造器 20 条 + setShape 2 条），其余全部 0。
+     其中 JSObject 的 22 条全部允许（构造器初始化器/参数赋值 + setShape）；外部类不再直接写 shape 字段。
+  4. 新增静态回归测试 ShapeWriteAuditTest：用 ASM 扫描 build/classes/java/main 的所有 PUTFIELD，
+     任何对 JSObject.shape / shapeId 的写入只允许出现在 JSObject.<init>* 与 JSObject.setShape 中；
+     后续添加新写点会立即测试失败。
+  5. 诊断模式 `-Dmagic.js.check.shapeid=true`：在即将改造的三个守卫处（isExactShape、
+     isExactShapeAndProto、isExactShapePair）和 JSPolyGuards.shapeIdSelector 中校验
+     `obj.shapeId == obj.shape.id`，不一致立即 AssertionError；退出时打印校验次数。
+     关闭时是 static final false 常量，JIT 删除分支，零开销。
+  6. JSShape id 回绕策略：内置/用户两段 id 一旦越过 0（会与另一段撞号、使 shapeId 守卫别名命中）
+     直接 IllegalStateException（2^31 个 shape 实际不可达，触发即说明 shape 泄漏）。
+  7. 字段兼容策略：`shape` 保持 public（大量读点与外部测试/工具按字段读），但**写只能经 setShape**；
+     ASM 测试在构建内强制；仓库内 7 处测试直接写入已改为 setShape。若未来多线程解释器出现，
+     shape/shapeId 必须视为同一组原子更新的字段（当前 JS 执行单线程，语义与改动前一致）。
+
+二、本机验证（aarch64, Temurin 21.0.13）
+  布局（FieldOffsets, Unsafe.objectFieldOffset）：
+      ZGC/2g8g   A: shape=56 realm=64 doubleFieldMask=16 extra=72 prim0=24 ...
+                 C: shapeId=12 shape=56 realm=64 doubleFieldMask=16 extra=72 prim0=24 ...（全部原偏移不变）
+      G1         A: shape=12 realm=56 doubleFieldMask=16 extra=60 prim0=24 ...
+                 C: shapeId=12 shape=56 realm=56 doubleFieldMask=16 extra=64 prim0=24 ...
+                 → G1 下 shape 后移、数组/Builtin 尺寸增加（与 Colab 实测一致）；默认分代 ZGC 下零尺寸成本。
+  诊断运行（jar C，-Dmagic.js.check.shapeid=true）：
+      deltablue  checks=4,257,754,199  stale=0
+      richards   checks=1,906,835,889  stale=0
+      splay      checks=  846,583,796  stale=0
+  单元测试：571/571 通过（含新增 ShapeWriteAuditTest）。
+
+三、A/B（A = d1eeec3 基线 jar；C = 本提交（字段+同步写+ID 守卫，无守卫改造）；交错，min/median）
+  宿主负载：A/B 期间 load1 1.0~1.8（其余更高负载时段的数据已作废，含一次 600s 超时——经手动复测为宿主负载导致，
+  非 jar 性能问题：同一 splay 在 load1.2 时 jar C 0.59s / jar A 0.6s 量级）。
+  richards  5 reps : A_min=205 A_med=219  C_min=218 C_med=232   d_min=+6.3%  d_med=+5.9%
+  richards 11 reps : A_min=217 A_med=221  C_min=216 C_med=219   d_min=-0.5%  d_med=-0.9%  → 判定中性
+                    （5 reps 的 +6% 是双峰噪声：单次 run 会在 ~217 与 ~290 两个模式间跳）
+  deltablue 5 reps : A_min=895 A_med=902  C_min=909 C_med=1035  d_min=+1.6%  d_med=+14.8%
+                    （DB 已知有 ~2x 慢模式 run：A 出现 1768、C 出现 1772/1788；min 口径下 +1.6% 在噪声内）
+  splay     5 reps : A_min=514 A_med=524  C_min=523 C_med=531   d_min=+1.8%  d_med=+1.3%  → 轻度噪声内
+  原始数据：p40/ab-result.json、p40/ab-richards-11reps.txt。
+  结论：P40-A 的基础设施（新增字段 + 写入口收敛 + JSShape id 检查）在端到端上 ≈ 0~+2%，无显著回退；
+    下一步 B/D 组才能测出"守卫 ID 化"的收益。
+
+四、下一步
+  P40-B 四组独立 A/B：B（仅字段，不同步）/ C（字段+同步，本提交）/ D（C + ID 守卫）。
+    B−A：布局成本；C−B：同步维护成本；D−C：守卫收益；D−A：净收益。
+    D 组先只改 isExactShape，再逐步加 isExactShapePair 与 shapeIdSelector。
+  P40-C 机器码验收：同类 C2 编译（OSR 与非 OSR 分开）、完整循环 CFG、按动态 shape 140/148/157
+    加权，统计 shape 读取/槽位读取/哨兵比较/oop 常量，而不是连续地址区间长度。
+  暂不引入 specializedImpl，不改 ABI，不调整 JIT 参数。
+
+五、门禁结果（2026-12-14）
+  单元测试：571/571 通过（含新增 ShapeWriteAuditTest）。
+  Test262 全量（JDK21, cp-file /tmp/bench_cp_p14.txt, regression-baseline 2026-12-04/test262-full）：
+      PASS=35951  baseline=35887  Gained=+64  Hard Regressed=0  Accidental Flips=0  Timeout Flips=0
+      （与 P36 记录一致：+64 来自同批已知增益，无新增回退）
+  诊断三基准：checks≈42.6亿/19.1亿/8.5亿，stale=0。

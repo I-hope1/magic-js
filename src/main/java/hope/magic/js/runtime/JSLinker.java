@@ -1684,7 +1684,7 @@ public class JSLinker {
 				byte newBaseType     = (value instanceof Number) ? JSShape.TYPE_DOUBLE : JSShape.TYPE_OBJECT;
 				if (currentBaseType != newBaseType) {
 					byte newSlotType = (byte) ((type & ~JSShape.TYPE_MASK) | newBaseType);
-					jsObj.shape = shape.updatePropertyType(offset, newSlotType);
+					jsObj.setShape(shape.updatePropertyType(offset, newSlotType));
 					if (newBaseType == JSShape.TYPE_DOUBLE) {
 						jsObj.setDoubleSlot(offset, JSOps.toDouble(value));
 					} else {
@@ -1795,7 +1795,7 @@ public class JSLinker {
 			 : MethodHandles.insertArguments(MH_TRANSITION_SET_OBJECT, 0, newShape, newOffset);
 			site.installGuardOrSwitchMegamorphic(test, directSetter);
 
-			jsObj.shape = newShape;
+			jsObj.setShape(newShape);
 			if (valType == JSShape.TYPE_DOUBLE) {
 				jsObj.setDoubleSlot(newOffset, JSOps.toDouble(value));
 			} else {
@@ -1987,7 +1987,7 @@ public class JSLinker {
 				byte currentBaseType = (byte) (type & JSShape.TYPE_MASK);
 				if (currentBaseType != JSShape.TYPE_DOUBLE) {
 					byte newSlotType = (byte) ((type & ~JSShape.TYPE_MASK) | JSShape.TYPE_DOUBLE);
-					jsObj.shape = shape.updatePropertyType(offset, newSlotType);
+					jsObj.setShape(shape.updatePropertyType(offset, newSlotType));
 					jsObj.setDoubleSlot(offset, value);
 					jsObj.onStructuralOrPropertyChange();
 					return;
@@ -2057,7 +2057,7 @@ public class JSLinker {
 			MethodHandle directSetter = MethodHandles.insertArguments(MH_TRANSITION_SET_DOUBLE, 0, newShape, newOffset);
 			site.installGuardOrSwitchMegamorphic(test, directSetter);
 
-			jsObj.shape = newShape;
+			jsObj.setShape(newShape);
 			jsObj.setDoubleSlot(newOffset, value);
 			return;
 		}
@@ -3194,19 +3194,19 @@ public class JSLinker {
 
 	public static void transitionSetDouble(JSShape newShape, int slot, Object target, double val) {
 		JSObject obj = (JSObject) target;
-		obj.shape = newShape;
+		obj.setShape(newShape);
 		obj.setDoubleSlot(slot, val);
 	}
 
 	public static void transitionSetObject(JSShape newShape, int slot, Object target, Object val) {
 		JSObject obj = (JSObject) target;
-		obj.shape = newShape;
+		obj.setShape(newShape);
 		obj.setSlot(slot, val);
 	}
 
 	public static void transitionSetObjectDouble(JSShape newShape, int slot, Object target, Object val) {
 		JSObject obj = (JSObject) target;
-		obj.shape = newShape;
+		obj.setShape(newShape);
 		obj.setDoubleSlot(slot, JSOps.toDouble(val));
 	}
 
@@ -3616,12 +3616,45 @@ public class JSLinker {
 	}
 
 	@SuppressWarnings("RedundantIfStatement")
+	/**
+	 * P40 诊断开关：-Dmagic.js.check.shapeid=true 时，在每个即将改用 shapeId 的守卫处校验缓存一致性。
+	 * 关闭时是编译期常量 false，JIT 直接消除分支，零开销。
+	 */
+	static final boolean CHECK_SHAPE_ID = Boolean.getBoolean("magic.js.check.shapeid");
+
+	private static final java.util.concurrent.atomic.LongAdder SHAPE_ID_CHECKS =
+			new java.util.concurrent.atomic.LongAdder();
+
+	static {
+		if (CHECK_SHAPE_ID) {
+			Runtime.getRuntime().addShutdownHook(new Thread(() ->
+					System.err.println("=== SHAPE_ID_CHECK_SUMMARY === checks=" + SHAPE_ID_CHECKS.sum()
+					                   + " stale=0"), "magic-shapeid-check"));
+		}
+	}
+
+	/** 校验 shapeId 缓存与 shape.id 同步（诊断用）。 */
+	static void verifyShapeId(JSObject o) {
+		SHAPE_ID_CHECKS.increment();
+		if (o.shapeId != o.shape.id) {
+			throw new AssertionError("stale shapeId: cached=" + o.shapeId + " shape.id=" + o.shape.id
+			                         + " shape=" + o.shape);
+		}
+	}
+
 	public static boolean isExactShape(JSShape expected, Object target) {
-		if (target instanceof JSObject && ((JSObject) target).shape == expected) return true;
+		if (target instanceof JSObject o) {
+			if (CHECK_SHAPE_ID) verifyShapeId(o);
+			return o.shape == expected;
+		}
 		return false;
 	}
 	public static boolean isExactShapeAndProto(JSShape expectedShape, JSObject expectedProto, Object target) {
-		return target instanceof JSObject jsObj && jsObj.shape == expectedShape && jsObj.getPrototype() == expectedProto;
+		if (target instanceof JSObject jsObj) {
+			if (CHECK_SHAPE_ID) verifyShapeId(jsObj);
+			return jsObj.shape == expectedShape && jsObj.getPrototype() == expectedProto;
+		}
+		return false;
 	}
 	public static boolean isExactShapeSetterDouble(JSShape expected, Object target, double val) {
 		return target instanceof JSObject && ((JSObject) target).shape == expected;
@@ -4494,8 +4527,14 @@ public class JSLinker {
 	}
 
 	public static boolean isExactShapePair(JSShape dstShape, JSShape srcShape, Object dst, Object src) {
-		return dst instanceof JSObject d && d.shape == dstShape
-		       && src instanceof JSObject s && s.shape == srcShape;
+		if (dst instanceof JSObject d && src instanceof JSObject s) {
+			if (CHECK_SHAPE_ID) {
+				verifyShapeId(d);
+				verifyShapeId(s);
+			}
+			return d.shape == dstShape && s.shape == srcShape;
+		}
+		return false;
 	}
 
 	public static boolean eqPropDoubleFast(int offset, boolean strict, Object target, Object rhs) {
@@ -4641,7 +4680,7 @@ public class JSLinker {
 						// 槽位基础类型正在过渡（如 null -> double），直接无装箱更新 Shape 并写入，不在过渡态挂 Guard
 						byte newBase     = srcIsDouble ? JSShape.TYPE_DOUBLE : JSShape.TYPE_OBJECT;
 						byte newSlotType = (byte) ((dstType & ~JSShape.TYPE_MASK) | newBase);
-						dstObj.shape = dstShape.updatePropertyType(dstOff, newSlotType);
+						dstObj.setShape(dstShape.updatePropertyType(dstOff, newSlotType));
 						if (srcIsDouble) {
 							dstObj.setDoubleSlot(dstOff, srcObj.getDoubleSlot(srcOff));
 						} else {

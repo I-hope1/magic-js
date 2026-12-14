@@ -119,7 +119,7 @@ public class JSShapeBugTest {
 		// Also verify JSObject.put / putDouble directly
 		JSObject direct = new JSObject();
 		int pid = SymbolTable.id("fixedAttr");
-		direct.shape = direct.shape.addProperty(pid, (byte) (JSShape.TYPE_DOUBLE | JSShape.FLAG_NOT_ENUMERABLE | JSShape.FLAG_NOT_CONFIGURABLE));
+		direct.setShape(direct.shape.addProperty(pid, (byte) (JSShape.TYPE_DOUBLE | JSShape.FLAG_NOT_ENUMERABLE | JSShape.FLAG_NOT_CONFIGURABLE)));
 		direct.setDoubleSlot(0, 10.0);
 		direct.put(pid, "text");
 		assertFalse(direct.shape.isEnumerable(0));

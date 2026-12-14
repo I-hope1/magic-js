@@ -689,7 +689,7 @@ public class MagicJSTest {
 			public final Object[] slots = new Object[8];
 
 			public TestJSObject(JSShape shape) {
-				this.shape = shape;
+				setShape(shape);
 			}
 
 			@Override
@@ -784,7 +784,7 @@ public class MagicJSTest {
 
 		// 2. 正确包含 targetPropId 的对象，读取成功
 		JSObject validObj = new JSObject();
-		validObj.shape = shapes[0];
+		validObj.setShape(shapes[0]);
 		validObj.setDoubleSlot(0, 42.0);
 		double validRes = (double) switchMH.invokeExact((Object) validObj);
 		Assertions.assertEquals(42.0, validRes, 0.0001);
@@ -797,7 +797,7 @@ public class MagicJSTest {
 		Assertions.assertTrue(alienShape.hasPropertyAt(otherPropId, 0));
 
 		JSObject alienObj = new JSObject();
-		alienObj.shape = alienShape;
+		alienObj.setShape(alienShape);
 		alienObj.setDoubleSlot(0, 999.0);
 
 		// 异构对象经过 switchMH，绝不能读出 999.0，而必须回落到 fallback 返回 NaN
@@ -824,7 +824,7 @@ public class MagicJSTest {
 			}
 			s = s.addProperty(propId, JSShape.TYPE_DOUBLE);
 			objs[i] = new JSObject();
-			objs[i].shape = s;
+			objs[i].setShape(s);
 			objs[i].setDoubleSlot(i, 100.0 + i);
 		}
 
@@ -2937,7 +2937,7 @@ public class MagicJSTest {
 		// 验证每个 shape 的对象通过 switchMH 读取槽位均正确
 		for (int i = 0; i < n; i++) {
 			JSObject obj = new JSObject();
-			obj.shape = shapes[i];
+			obj.setShape(shapes[i]);
 			int off = offsets[i];
 			obj.setDoubleSlot(off, 100.0 + i);
 			double res = (double) switchMH.invokeExact((Object) obj);
@@ -2946,7 +2946,7 @@ public class MagicJSTest {
 
 		// 验证不含该属性的异构对象安全退回到 fallback (-1.0)
 		JSObject alien = new JSObject();
-		alien.shape = JSShape.ROOT.addProperty("other", JSShape.TYPE_DOUBLE);
+		alien.setShape(JSShape.ROOT.addProperty("other", JSShape.TYPE_DOUBLE));
 		alien.setDoubleSlot(0, 999.0);
 		double alienRes = (double) switchMH.invokeExact((Object) alien);
 		Assertions.assertEquals(-1.0, alienRes, 0.0001);

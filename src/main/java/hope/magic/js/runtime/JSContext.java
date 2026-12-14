@@ -966,7 +966,7 @@ public class JSContext {
 		if (off < 0) return;
 		byte t = obj.shape.getSlotType(off);
 		byte base = (value instanceof Number) ? JSShape.TYPE_DOUBLE : JSShape.TYPE_OBJECT;
-		obj.shape = obj.shape.updatePropertyType(off, (byte) ((t & ~JSShape.TYPE_MASK) | base | JSShape.FLAG_NOT_ENUMERABLE));
+		obj.setShape(obj.shape.updatePropertyType(off, (byte) ((t & ~JSShape.TYPE_MASK) | base | JSShape.FLAG_NOT_ENUMERABLE)));
 	}
 
 	public static class BoundFunction extends JSCallableObject {
@@ -1042,9 +1042,9 @@ public class JSContext {
 			put("name", name);
 			put("length", length);
 			put("prototype", prototype);
-			shape = shape.updatePropertyType(shape.getOffset(SymbolTable.id("name")), BUILTIN_NAME_TYPE);
-			shape = shape.updatePropertyType(shape.getOffset(SymbolTable.id("length")), BUILTIN_LENGTH_TYPE);
-			shape = shape.updatePropertyType(shape.getOffset(SymbolTable.id("prototype")), BUILTIN_PROTO_TYPE);
+			setShape(shape.updatePropertyType(shape.getOffset(SymbolTable.id("name")), BUILTIN_NAME_TYPE));
+			setShape(shape.updatePropertyType(shape.getOffset(SymbolTable.id("length")), BUILTIN_LENGTH_TYPE));
+			setShape(shape.updatePropertyType(shape.getOffset(SymbolTable.id("prototype")), BUILTIN_PROTO_TYPE));
 			if (prototype != null) {
 				prototype.put("constructor", this);
 			}
@@ -2277,7 +2277,7 @@ public class JSContext {
 					} else if (isBuiltin) {
 						type |= JSShape.FLAG_NOT_ENUMERABLE;
 					}
-					jsObj.shape = jsObj.shape.addProperty(propId, type);
+					jsObj.setShape(jsObj.shape.addProperty(propId, type));
 					offset = jsObj.shape.getOffset(propId);
 					if ((type & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE) {
 						jsObj.setDoubleSlot(offset, JSOps.toDouble(curVal));
@@ -2296,10 +2296,10 @@ public class JSContext {
 					if (!descConfigurable) type |= JSShape.FLAG_NOT_CONFIGURABLE;
 
 					if (offset >= 0) {
-						jsObj.shape = jsObj.shape.updatePropertyType(offset, type);
+						jsObj.setShape(jsObj.shape.updatePropertyType(offset, type));
 						targetOffset = offset;
 					} else {
-						jsObj.shape = jsObj.shape.addProperty(propId, type);
+						jsObj.setShape(jsObj.shape.addProperty(propId, type));
 						targetOffset = jsObj.shape.getOffset(propId);
 					}
 					jsObj.setSlot(targetOffset, new PropertyAccessor(getter, setter));
@@ -2310,10 +2310,10 @@ public class JSContext {
 					if (!descConfigurable) type |= JSShape.FLAG_NOT_CONFIGURABLE;
 
 					if (offset >= 0) {
-						jsObj.shape = jsObj.shape.updatePropertyType(offset, type);
+						jsObj.setShape(jsObj.shape.updatePropertyType(offset, type));
 						targetOffset = offset;
 					} else {
-						jsObj.shape = jsObj.shape.addProperty(propId, type);
+						jsObj.setShape(jsObj.shape.addProperty(propId, type));
 						targetOffset = jsObj.shape.getOffset(propId);
 					}
 					if ((type & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE) {
@@ -2368,7 +2368,7 @@ public class JSContext {
 					if (!newEnumerable) newType |= JSShape.FLAG_NOT_ENUMERABLE;
 					if (!newConfigurable) newType |= JSShape.FLAG_NOT_CONFIGURABLE;
 
-					jsObj.shape = jsObj.shape.updatePropertyType(offset, newType);
+					jsObj.setShape(jsObj.shape.updatePropertyType(offset, newType));
 					jsObj.clearDoubleMask(offset);
 					jsObj.setSlot(offset, new PropertyAccessor(newGetter, newSetter));
 				} else if (isDataDesc && currentIsAccessor) {
@@ -2379,7 +2379,7 @@ public class JSContext {
 					if (!newEnumerable) newType |= JSShape.FLAG_NOT_ENUMERABLE;
 					if (!newConfigurable) newType |= JSShape.FLAG_NOT_CONFIGURABLE;
 
-					jsObj.shape = jsObj.shape.updatePropertyType(offset, newType);
+					jsObj.setShape(jsObj.shape.updatePropertyType(offset, newType));
 					if ((newType & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE) {
 						jsObj.setDoubleSlot(offset, JSOps.toDouble(newValue));
 					} else {
@@ -2392,7 +2392,7 @@ public class JSContext {
 					if (!newEnumerable) newType |= JSShape.FLAG_NOT_ENUMERABLE;
 					if (!newConfigurable) newType |= JSShape.FLAG_NOT_CONFIGURABLE;
 
-					jsObj.shape = jsObj.shape.updatePropertyType(offset, newType);
+					jsObj.setShape(jsObj.shape.updatePropertyType(offset, newType));
 					jsObj.setSlot(offset, new PropertyAccessor(newGetter, newSetter));
 				} else {
 					boolean newWritable = hasWritable ? descWritable : currentWritable;
@@ -2402,7 +2402,7 @@ public class JSContext {
 					if (!newEnumerable) newType |= JSShape.FLAG_NOT_ENUMERABLE;
 					if (!newConfigurable) newType |= JSShape.FLAG_NOT_CONFIGURABLE;
 
-					jsObj.shape = jsObj.shape.updatePropertyType(offset, newType);
+					jsObj.setShape(jsObj.shape.updatePropertyType(offset, newType));
 					if (hasValue) {
 						if ((newType & JSShape.TYPE_MASK) == JSShape.TYPE_DOUBLE) {
 							jsObj.setDoubleSlot(offset, JSOps.toDouble(newValue));

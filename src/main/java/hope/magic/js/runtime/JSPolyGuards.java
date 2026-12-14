@@ -761,6 +761,7 @@ public final class JSPolyGuards {
 
 	public static int shapeIdSelector(int minId, int span, Object target) {
 		if (target instanceof JSObject jsObj) {
+			if (JSLinker.CHECK_SHAPE_ID) JSLinker.verifyShapeId(jsObj);
 			int idx = jsObj.shape.id - minId;
 			if (Integer.compareUnsigned(idx, span) < 0) return idx;
 		}

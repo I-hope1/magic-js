@@ -162,7 +162,7 @@ public final class JSShape {
 		this.rootShape = (parent == null) ? this : parent.rootShape;
 		this.hasAccessors = (parent != null && parent.hasAccessors) || ((propType & FLAG_ACCESSOR) != 0);
 		this.extensible = true;
-		this.id = isBuiltin ? BUILTIN_ID_GEN.getAndDecrement() : USER_ID_GEN.getAndIncrement();
+		this.id = nextIdChecked(isBuiltin);
 		int count = (parent == null ? 0 : parent.propertyCount) + (propId >= 0 ? 1 : 0);
 		this.propertyCount = count;
 
@@ -202,6 +202,20 @@ public final class JSShape {
 				 : parent.layout.append(propId, propType);
 			}
 		}
+	}
+
+	/**
+	 * P40：shape id 空间检查。内置 shape 用负号段（-1 向下），用户 shape 用非负段（0 向上）；
+	 * 一旦某一侧回绕越过 0 就会与另一段撞号，使 shapeId 守卫出现别名命中。这里把"耗尽"变成
+	 * 显式失败而不是静默错值——2^31 个 shape 在实际运行中不可达，触发即说明有泄漏或死循环生成 shape。
+	 */
+	private static int nextIdChecked(boolean isBuiltin) {
+		int id = isBuiltin ? BUILTIN_ID_GEN.getAndDecrement() : USER_ID_GEN.getAndIncrement();
+		if (isBuiltin ? id >= 0 : id < 0) {
+			throw new IllegalStateException("JSShape id space exhausted: id=" + id
+			                                + " (builtin=" + isBuiltin + "); shapeId guards require unique ids");
+		}
+		return id;
 	}
 
 	public static int getNextUserId() { return USER_ID_GEN.get(); }
@@ -247,7 +261,7 @@ public final class JSShape {
 		}
 		this.hasAccessors = hasAcc;
 		this.extensible = true;
-		this.id = isBuiltin ? BUILTIN_ID_GEN.getAndDecrement() : USER_ID_GEN.getAndIncrement();
+		this.id = nextIdChecked(isBuiltin);
 		int count = propIds.length;
 		this.propertyCount = count;
 

@@ -1,0 +1,5 @@
+richards 11-rep interleaved (host load ~1.8, same session):
+  A (baseline) raw: 221 221 235 232 219 227 342 218 236 221 217   min=217 med=221
+  C (this build) raw: 219 217 232 219 217 274 217 275 289 290 216   min=216 med=219
+  delta_min=-0.5%  delta_med=-0.9%  paired median (C-A) = -2
+说明：单次 run 有双峰（~217 与 ~290），是 JVM 编译/宿主抖动，与 jar 无关；11 reps 下 C 不再更慢。

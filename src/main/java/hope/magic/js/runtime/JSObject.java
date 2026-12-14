@@ -105,6 +105,9 @@ public class JSObject {
 		}
 	};
 
+	/** P40：shape.id 的冗余缓存（shape 迁移时经 setShape 同步），
+	 *  用于把 shape 守卫从"物化 64-bit shape oop 常量比较"降为 int 比较（ZGC 下不增加对象尺寸）。 */
+	public int       shapeId = JSShape.ROOT.id;
 	public JSShape   shape = JSShape.ROOT;
 	public JSContext realm;
 	public long      doubleFieldMask/*  = 0L */; // 记录哪些 offset 槽位存储的是 double (低 64 位)
@@ -418,7 +421,7 @@ public class JSObject {
 
 	public void preventExtensions() {
 		if (this.shape.extensible) {
-			this.shape = this.shape.preventExtensions();
+			setShape(this.shape.preventExtensions());
 			onStructuralOrPropertyChange();
 		}
 	}
@@ -426,7 +429,7 @@ public class JSObject {
 	public void seal() {
 		JSShape next = this.shape.seal();
 		if (next != this.shape) {
-			this.shape = next;
+			setShape(next);
 			onStructuralOrPropertyChange();
 		}
 	}
@@ -434,7 +437,7 @@ public class JSObject {
 	public void freeze() {
 		JSShape next = this.shape.freeze();
 		if (next != this.shape) {
-			this.shape = next;
+			setShape(next);
 			onStructuralOrPropertyChange();
 		}
 	}
@@ -497,7 +500,7 @@ public class JSObject {
 			}
 		}
 		if (this.shape != null && this.shape.rootShape != JSShape.ROOT) {
-			this.shape = this.shape.detachToRoot();
+			setShape(this.shape.detachToRoot());
 			ANY_CUSTOM_PROTOTYPE = true;
 		}
 		this.prototype = prototype;
@@ -519,11 +522,13 @@ public class JSObject {
 
 	public JSObject(JSShape shape) {
 		this.shape = shape;
+		this.shapeId = shape.id;
 		this.prototype = JSContext.currentObjectPrototype();
 	}
 
 	public JSObject(JSShape shape, long doubleMask) {
 		this.shape = shape;
+		this.shapeId = shape.id;
 		this.doubleFieldMask = doubleMask;
 		this.prototype = JSContext.currentObjectPrototype();
 	}
@@ -531,6 +536,7 @@ public class JSObject {
 	/** 词法 realm 明确的字面量构造路径：原型由调用方（编译期已知的 cx）传入，免 ThreadLocal 查找。 */
 	public JSObject(JSShape shape, long doubleMask, JSObject prototype) {
 		this.shape = shape;
+		this.shapeId = shape.id;
 		this.doubleFieldMask = doubleMask;
 		this.prototype = prototype;
 	}
@@ -541,7 +547,17 @@ public class JSObject {
 
 	public JSObject(JSShape shape, JSObject prototype) {
 		this.shape = shape;
+		this.shapeId = shape.id;
 		this.prototype = prototype;
+	}
+
+	/**
+	 * P40：shape 的唯一写入口（除构造器内联赋值外）。shapeId 必须与 shape.id 保持同步，
+	 * 否则 shapeId 守卫会错误命中。所有迁移路径（属性新增/类型翻转/删除/冻结/密封/原型迁移）都走这里。
+	 */
+	public void setShape(JSShape shape) {
+		this.shape = shape;
+		this.shapeId = shape.id;
 	}
 
 	//endregion
@@ -850,7 +866,7 @@ public class JSObject {
 				return;
 			}
 			if ((slotType & JSShape.TYPE_MASK) != JSShape.TYPE_DOUBLE) {
-				shape = shape.updatePropertyType(offset, (byte) ((slotType & ~JSShape.TYPE_MASK) | JSShape.TYPE_DOUBLE));
+				setShape(shape.updatePropertyType(offset, (byte) ((slotType & ~JSShape.TYPE_MASK) | JSShape.TYPE_DOUBLE)));
 			}
 			setDoubleSlot(offset, value);
 			onStructuralOrPropertyChange();
@@ -871,7 +887,7 @@ public class JSObject {
 			return;
 		}
 		// 前面验证了offset < 0，直接添加就行
-		shape = shape.addProperty(propId, JSShape.TYPE_DOUBLE);
+		setShape(shape.addProperty(propId, JSShape.TYPE_DOUBLE));
 		int offset = shape.propertyCount - 1;
 
 		setDoubleSlot(offset, value);
@@ -961,7 +977,7 @@ public class JSObject {
 				byte newType = JSShape.FLAG_ACCESSOR;
 				if (!enumerable) newType |= JSShape.FLAG_NOT_ENUMERABLE;
 				if (currentType != newType) {
-					shape = shape.updatePropertyType(offset, newType);
+					setShape(shape.updatePropertyType(offset, newType));
 				}
 				onStructuralOrPropertyChange();
 				return;
@@ -969,7 +985,7 @@ public class JSObject {
 		}
 		byte type = JSShape.FLAG_ACCESSOR;
 		if (!enumerable) type |= JSShape.FLAG_NOT_ENUMERABLE;
-		shape = offset >= 0 ? shape.updatePropertyType(offset, type) : shape.addProperty(propId, type);
+		setShape(offset >= 0 ? shape.updatePropertyType(offset, type) : shape.addProperty(propId, type));
 		int newOffset = shape.getOffset(propId);
 		setSlot(newOffset, new PropertyAccessor(getter, setter));
 		onStructuralOrPropertyChange();
@@ -994,7 +1010,7 @@ public class JSObject {
 				return; // 只读属性，写入静默忽略
 			}
 			if ((slotType & JSShape.TYPE_MASK) != JSShape.TYPE_OBJECT) {
-				shape = shape.updatePropertyType(offset, (byte) ((slotType & ~JSShape.TYPE_MASK) | JSShape.TYPE_OBJECT));
+				setShape(shape.updatePropertyType(offset, (byte) ((slotType & ~JSShape.TYPE_MASK) | JSShape.TYPE_OBJECT)));
 			}
 			setSlot(offset, value);
 			onStructuralOrPropertyChange();
@@ -1014,7 +1030,7 @@ public class JSObject {
 		if (!shape.extensible) {
 			return;
 		}
-		shape = shape.addProperty(propId, JSShape.TYPE_OBJECT);
+		setShape(shape.addProperty(propId, JSShape.TYPE_OBJECT));
 		setSlot(shape.propertyCount - 1, value);
 		onStructuralOrPropertyChange();
 
@@ -1048,7 +1064,7 @@ public class JSObject {
 			byte slotType = shape.getSlotType(offset);
 			if ((slotType & JSShape.FLAG_ACCESSOR) != 0 || (slotType & JSShape.TYPE_MASK) != baseType) {
 				byte newSlotType = (byte) ((slotType & ~(JSShape.TYPE_MASK | JSShape.FLAG_ACCESSOR)) | baseType);
-				shape = shape.updatePropertyType(offset, newSlotType);
+				setShape(shape.updatePropertyType(offset, newSlotType));
 			}
 			if (isNum) setDoubleSlot(offset, ((Number) value).doubleValue());
 			else setSlot(offset, value);
@@ -1056,7 +1072,7 @@ public class JSObject {
 			return;
 		}
 		if (!shape.extensible) return;
-		shape = shape.addProperty(propId, baseType);
+		setShape(shape.addProperty(propId, baseType));
 		int newOffset = shape.propertyCount - 1;
 		if (isNum) setDoubleSlot(newOffset, ((Number) value).doubleValue());
 		else setSlot(newOffset, value);
@@ -1088,7 +1104,7 @@ public class JSObject {
 				throw JSContext.makeTypeError("Cannot assign to read only property '" + SymbolTable.name(propId) + "' of object");
 			}
 			if ((slotType & JSShape.TYPE_MASK) != JSShape.TYPE_OBJECT) {
-				shape = shape.updatePropertyType(offset, (byte) ((slotType & ~JSShape.TYPE_MASK) | JSShape.TYPE_OBJECT));
+				setShape(shape.updatePropertyType(offset, (byte) ((slotType & ~JSShape.TYPE_MASK) | JSShape.TYPE_OBJECT)));
 			}
 			setSlot(offset, value);
 			onStructuralOrPropertyChange();
@@ -1126,7 +1142,7 @@ public class JSObject {
 				throw JSContext.makeTypeError("Cannot assign to read only property '" + SymbolTable.name(propId) + "' of object");
 			}
 			if ((slotType & JSShape.TYPE_MASK) != JSShape.TYPE_DOUBLE) {
-				shape = shape.updatePropertyType(offset, (byte) ((slotType & ~JSShape.TYPE_MASK) | JSShape.TYPE_DOUBLE));
+				setShape(shape.updatePropertyType(offset, (byte) ((slotType & ~JSShape.TYPE_MASK) | JSShape.TYPE_DOUBLE)));
 			}
 			setDoubleSlot(offset, value);
 			onStructuralOrPropertyChange();
@@ -1230,7 +1246,7 @@ public class JSObject {
 				moveSlot(i + 1, i);
 			}
 			clearSlot(n - 1);
-			this.shape = newShape;
+			setShape(newShape);
 			onStructuralOrPropertyChange();
 		}
 	}
