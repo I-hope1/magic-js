@@ -22,4 +22,47 @@
   - C2 level-4 热编译在两种模式下均**无** make_not_entrant/uncommon_trap/deoptimized 事件。
   - nmsize 方向在两台机器上相反（本机 ON 更小，Colab ON 更大）：单次尺寸对照无法解释性能差。
 
-待补：hsdis 构建 + 两模式机器码统计表（由并行子任务产出后回填）。
+【实测结果（已回填）】hsdis 已构建（binutils 2.42 + OpenJDK jdk17u 的 hsdis 源码，需为 binutils≥2.40 加
+init_disassemble_info 的 fprintf_styled_func 兼容 shim，否则助记符全被丢弃）；把 libhsdis 放进
+/tmp/jdk21-asm/lib/（JDK21 副本）后用 -XX:CompileCommand=PrintAssembly,hope.magic.gen.MagicJSFunction_103::call0
+抓取稳态 C2 编译。
+
+命中方法 = Plan.execute 本体（call0, 63 字节字节码）。每条迭代热区（OSR 编译，bci23 循环体
+dde4→e0d8）实测指令构成：
+
+  指标                 OFF        ON(融合)
+  --------------------------------------------
+  循环体指令数          190        194
+  load                  42         40
+  store                  9          4
+  cmp/tst               21         14
+  条件/无条件分支       39         44
+  mov/movk（常量物化）  51         53
+  ZGC load barrier      13         11     (每个 oop 槽读取 = ldr + tbnz #12 + lsr #16 [+ slowpath])
+  shape oop 常量物化    12         10     (每个 shape 守卫 = 3× mov/movk + cmp + b.ne)
+  栈溢出/重载          9 st / 17 ld  4 st / 5 ld
+  bl（慢路径/runtime）  1          2
+  blr（间接调用）       0          0
+
+结论 A（P38 负收益的机器码解释）：融合**没有减少**每迭代工作量 —— 190 vs 194 条指令，shape 守卫
+数量相当（12 vs 10）、ZGC 屏障相当（13 vs 11）。因为 OFF 稳态 C2 已经把那 4 个访问器内联进来了，
+P38 的 fused helper 只是把同样的检查换了个位置写，反而多了分支/调用。这解释了 A/B 的中性偏负。
+
+结论 B（"内联完成后还剩下什么"）：每迭代 ~190 条指令，主要残留在：
+  1) shape 守卫以 **64-bit shape oop 常量**比较：`ldr shape`（带 ZGC 屏障）→ `mov/movk/movk` 物化
+     期望 shape → `cmp; b.ne`，≈8 条/守卫、每迭代 10~12 个守卫（约 80~96 条指令，占循环体近一半）。
+  2) **每个 oop 槽读取都有 ZGC load barrier**（tbnz #12 + lsr #16，失败跳 slowpath 调用）：13 次/迭代。
+     V8 的属性读取没有这种屏障。
+  3) 寄存器压力导致 **9 次 spill + 17 次 reload**（OFF）。
+  4) `c.execute()` 是**超态分派**：`cmp w29,#4/#8` 选择 arity + `blr` 间接调用（循环体里唯一的间接调用）。
+  对比 V8：同等属性访问是"1 次 map 指针 load + 1 次 32-bit cmp"，无 GC 屏障、守卫少得多 —— 这正是
+  内联完成后 Magic-JS 与 V8 的主要机器码级差距来源。
+
+观测限制：OFF 的 whole-method 指令数跨运行 948/950/1326（不同次编译内联的 callee 集合不同），ON 稳定
+940；本次只抓到 OFF 的 OSR 编译，ON 未触发 OSR（用非 OSR 编译的循环区 0270→0574 近似）。Node 26 release
+构建 `--print-opt-code` 不输出机器码，V8 侧暂无法做同函数反汇编对照。
+
+下一步（P41 第一优先实验，来自上述证据）：**shape-id 守卫**。给 JSObject 缓存 `int shapeId`（shape 迁移时
+同步），把"物化 64-bit shape oop + cmp"降为"`ldr w,[obj,#shapeIdOffset]; cmp w,#imm; b.ne`"（3 条，
+无屏障、无常量物化）；按每迭代 10~12 个守卫估算可省 60~90 条指令（循环体 -30~45%），语义上 shape.id
+全局唯一且不复用，失效即回退。这是比"再拼调用/再融合"更直接的方向。
