@@ -257,6 +257,11 @@ public class ChainedCallSite extends MutableCallSite {
 		this.ownerClass = cls;
 		CALLER_GRAPH.get(cls).addOwnedSite(this);
 	}
+	/** P37：反馈采集用 —— 返回该站点所属的生成类（调用者）简单名，未知时返回 "?"。 */
+	public String ownerSimpleName() {
+		Class<?> c = this.ownerClass;
+		return c == null ? "?" : c.getSimpleName();
+	}
 
 	private static int computeClassWeight(Class<?> fnClass, int depth, Set<Class<?>> path) {
 		if (fnClass == null || depth > 3 || !path.add(fnClass)) {

@@ -26,7 +26,8 @@ public final class Feedback {
 	private static final ConcurrentHashMap<String, LongAdder> MAP = ENABLED ? new ConcurrentHashMap<>() : null;
 
 	static {
-		if (Boolean.getBoolean("magic.js.feedback") || Boolean.getBoolean("magic.js.feedback.loops")) {
+		if (Boolean.getBoolean("magic.js.feedback") || Boolean.getBoolean("magic.js.feedback.loops")
+		    || Boolean.getBoolean("magic.js.feedback.funcs")) {
 			Runtime.getRuntime().addShutdownHook(new Thread(Feedback::dump, "magic-feedback-census"));
 		}
 	}
@@ -39,7 +40,8 @@ public final class Feedback {
 	}
 
 	static String siteDesc(ChainedCallSite site) {
-		return site == null ? "?" : site.type().toMethodDescriptorString();
+		if (site == null) return "?";
+		return site.ownerSimpleName() + ":" + site.type().toMethodDescriptorString();
 	}
 
 	static String targetDesc(Object target) {
@@ -123,7 +125,39 @@ public final class Feedback {
 		if (h != null && id >= 0 && id < h.length) h[id]++;
 	}
 
+	// ── P37 第三步：函数入口调用计数（-Dmagic.js.feedback.funcs=true）──
+	static final boolean FN_ENABLED = Boolean.getBoolean("magic.js.feedback.funcs");
+	private static final int MAX_FNS = 1 << 14;
+	private static final int[] FN_HITS = FN_ENABLED ? new int[MAX_FNS] : null;
+	private static final ConcurrentHashMap<Integer, String> FN_META = FN_ENABLED ? new ConcurrentHashMap<>() : null;
+	private static final java.util.concurrent.atomic.AtomicInteger NEXT_FN_ID = new java.util.concurrent.atomic.AtomicInteger();
+
+	public static int newFuncId(String functionName, int line) {
+		int id = NEXT_FN_ID.getAndIncrement();
+		if (FN_META != null) FN_META.put(id, (functionName == null ? "<anon>" : functionName) + "@L" + line);
+		return id;
+	}
+
+	/** 函数入口命中一次（非原子自增）。 */
+	public static void fnHit(int id) {
+		int[] h = FN_HITS;
+		if (h != null && id >= 0 && id < h.length) h[id]++;
+	}
+
 	private static void dump() {
+		if (FN_META != null) {
+			java.util.List<java.util.Map.Entry<Integer, String>> fs = new java.util.ArrayList<>(FN_META.entrySet());
+			fs.sort((a, b) -> Integer.compare(FN_HITS[b.getKey()], FN_HITS[a.getKey()]));
+			StringBuilder fb = new StringBuilder(1 << 14);
+			fb.append("=== FUNC_FEEDBACK_BEGIN ===\n");
+			int fn = 0;
+			for (var e : fs) {
+				if (fn++ >= TOP_N) break;
+				fb.append("  ").append(FN_HITS[e.getKey()]).append("  id=").append(e.getKey())
+				  .append("  ").append(e.getValue()).append('\n');
+			}
+			System.err.print(fb);
+		}
 		if (LOOP_META != null) {
 			java.util.List<java.util.Map.Entry<Integer, String>> ls = new java.util.ArrayList<>(LOOP_META.entrySet());
 			ls.sort((a, b) -> Integer.compare(LOOP_HITS[b.getKey()], LOOP_HITS[a.getKey()]));

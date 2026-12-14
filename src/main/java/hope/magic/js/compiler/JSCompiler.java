@@ -2824,6 +2824,16 @@ public class JSCompiler {
 	static final boolean LOOP_FEEDBACK = Boolean.getBoolean("magic.js.feedback.loops");
 	private static final String IN_FEEDBACK = "hope/magic/js/runtime/Feedback";
 
+	/** P37：函数入口调用计数开关（-Dmagic.js.feedback.funcs=true）。关闭时不发射字节码。 */
+	static final boolean FN_FEEDBACK = Boolean.getBoolean("magic.js.feedback.funcs");
+
+	private static void emitFuncHit(MethodVisitor mv, String functionName, int line) {
+		if (!FN_FEEDBACK) return;
+		int id = hope.magic.js.runtime.Feedback.newFuncId(functionName, line);
+		mv.visitLdcInsn(id);
+		mv.visitMethodInsn(Opcodes.INVOKESTATIC, IN_FEEDBACK, "fnHit", "(I)V", false);
+	}
+
 	/** 在循环回边发射 Feedback.loopHit(id)，返回该循环的 id（关闭时返回 -1）。 */
 	private static int emitLoopHit(CompileContext ctx, Node loopNode) {
 		if (!LOOP_FEEDBACK) return -1;
@@ -6345,6 +6355,7 @@ public class JSCompiler {
 		 new String[]{"java/lang/Throwable"}
 		);
 		primMv.visitCode();
+		emitFuncHit(primMv, functionName, body != null ? body.line : 0);
 
 		ensureContext(primMv, funcClassName);
 		if (SLOPPY_GLOBAL_THIS) {
@@ -6391,6 +6402,7 @@ public class JSCompiler {
 		 new String[]{"java/lang/Throwable"}
 		);
 		callMv.visitCode();
+		emitFuncHit(callMv, functionName, body != null ? body.line : 0);
 
 		ensureContext(callMv, funcClassName);
 		if (SLOPPY_GLOBAL_THIS) {
