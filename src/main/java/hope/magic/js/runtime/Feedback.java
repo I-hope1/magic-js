@@ -33,7 +33,10 @@ public final class Feedback {
 	static {
 		if (Boolean.getBoolean("magic.js.feedback") || Boolean.getBoolean("magic.js.feedback.loops")
 		    || Boolean.getBoolean("magic.js.feedback.funcs")) {
-			Runtime.getRuntime().addShutdownHook(new Thread(Feedback::dump, "magic-feedback-census"));
+			Runtime.getRuntime().addShutdownHook(new Thread(() -> {
+				dump();
+				exportJson();
+			}, "magic-feedback-census"));
 		}
 	}
 
@@ -157,6 +160,49 @@ public final class Feedback {
 	public static void fnHit(int id) {
 		int[] h = FN_HITS;
 		if (h != null && id >= 0 && id < h.length) h[id]++;
+	}
+
+	/** P41 前置：把采集结果导出成 JSON 文件（-Dmagic.js.feedback.out=/path/file.json），供离线特化使用。 */
+	private static void exportJson() {
+		String out = System.getProperty("magic.js.feedback.out");
+		if (out == null || out.isEmpty() || MAP == null) return;
+		try {
+			StringBuilder sb = new StringBuilder(1 << 18);
+			sb.append("{\"sites\":{");
+			boolean first = true;
+			for (Map.Entry<String, LongAdder> e : MAP.entrySet()) {
+				if (!first) sb.append(',');
+				first = false;
+				sb.append('"').append(escape(e.getKey())).append("\":").append(e.getValue().sum());
+			}
+			sb.append("},\"loops\":{");
+			if (LOOP_META != null) {
+				first = true;
+				for (Map.Entry<Integer, String> e : LOOP_META.entrySet()) {
+					if (!first) sb.append(',');
+					first = false;
+					sb.append('"').append(escape(e.getValue())).append("\":").append(LOOP_HITS[e.getKey()]);
+				}
+			}
+			sb.append("},\"funcs\":{");
+			if (FN_META != null) {
+				first = true;
+				for (Map.Entry<Integer, String> e : FN_META.entrySet()) {
+					if (!first) sb.append(',');
+					first = false;
+					sb.append('"').append(escape(e.getValue())).append("\":").append(FN_HITS[e.getKey()]);
+				}
+			}
+			sb.append("}}");
+			java.nio.file.Files.writeString(java.nio.file.Path.of(out), sb.toString());
+			System.err.println("=== FEEDBACK_JSON_WRITTEN === " + out);
+		} catch (Throwable t) {
+			System.err.println("feedback export failed: " + t);
+		}
+	}
+
+	private static String escape(String s) {
+		return s.replace("\\", "\\\\").replace("\"", "\\\"");
 	}
 
 	private static void dump() {
