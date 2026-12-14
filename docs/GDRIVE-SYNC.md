@@ -31,3 +31,15 @@ git 在 FUSE 上大量小文件（pack 临时文件、refs、index、fsync）非
 
 实测端到端：直接 fetch 路线 **3m16s** → bundle 路线 **~8–16s**（差异主要来自 reset 后首次
 `git status`/工作树 stat 的冷热状态）。
+
+## 附：rclone rc 预热（vfs/refresh）
+
+给 systemd 用户单元加 `--rc --rc-no-auth --rc-addr=127.0.0.1:5572` 后，可在 `git fetch` 前预热
+VFS 目录/属性缓存：
+
+```bash
+rclone rc vfs/refresh recursive=true dir=magic-js
+time git fetch origin
+```
+
+（本文件将在后续提交中补充对比数据。）
