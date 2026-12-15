@@ -109,3 +109,42 @@
   - 下一步（P40-C）：把 isExactShape / shapeIdSelector 的守卫参数改为 int shapeId（保留 JSShape 用于
     失效），再做 CFG 级机器码验收（同类 C2 编译、完整循环 CFG、按 shape 140/148/157 动态比例加权）。
     若 int-id ABI 版本仍无 3%~6% 稳定收益，则按"负结果记录 + 回退"处理，转向 P41 离线特化。
+
+八、P40-C：int-id 守卫 ABI 实验（负结果，已回退）
+  动机：B/D 首轮（以 JSShape 对象为参数的 ID 比较）机器码反而膨胀、DB 慢模式偏向，怀疑是
+  expected.id 未被 C2 常量折叠；因此把 expected 以 int 常量绑定进 MH 链：
+    MH_IS_EXACT_SHAPE_ID = (int, Object)boolean，install 时 MethodHandles.insertArguments(..., shape.id)，
+  期望比较折叠成 `cmp w, #imm`（注意：bindTo(int) 不可用，JDK 的 bindTo 要求首参为引用类型，
+  会抛 "no leading reference parameter"）。
+
+  实测（hsdis，_103::call0 稳态 C2 非 OSR 编译；DB 同一脚本；每模式 1 次编译取样 + 8 次计时）：
+    模式                            指令数  shape oop 常量  shapeId load(#12)  idLd+cmpImm  bl
+    off（P40-A 基线）                988       22            2                0            48
+    exact（int-ABI，insertArguments） 2016      61           22                2           106
+    exact（JSShape 参数 + id 比较）   1546      37           21                0            85
+    pair（JSShape 参数 + id 比较）     990      22            2                0            48
+    selector（shapeId 直接读）        1392      49            2                0            63
+    all（int-ABI + pair + selector）  1912      55           30                2           105
+
+  关键证据：
+    1. int-ABI 确实折叠出了 `cmp w, #imm`（idLd+cmpImm=2 处），但**守卫 LambdaForm 不再被 C2 内联**：
+       off 的 inlining 树有 `LambdaForm$MH::guard (93 bytes) force inline by annotation` 且内部
+       `isExactShape callee is too large`；int-ABI 版本的树里 guard/isExactShapeId 条目消失，
+       于是 guard 路径退化为对 LambdaForm 解释器/调用路径的展开 → 代码 2x、bl 从 48 涨到 106。
+    2. JSShape 参数 + `o.shapeId == expected.id` 版本没有折叠（idLd+cmpImm=0，expected.id 每次 load），
+       代码 1546 条，也没有收益。
+    3. 只有 pair（原样保留 JSShape 引用 + 改成 id 比较）与 off 完全等价（990 vs 988），说明
+       "改比较表达式"本身不产生可观测差异；selector 单独改也会膨胀 40%。
+    4. 计时与机器码一致：exact(int-ABI)/selector/all 在 DB 上更频繁进入 ~2x 慢模式（TOTAL_MS
+       1750~1800 vs off 917），pair 正常（923）。
+
+  结论（负结果，按约定记录并回退）：
+    - 在当前"MH guardWithTest + LambdaForm"的 IC 结构里，把 shape 守卫改成 shapeId 比较**没有收益**：
+      int 常量绑定会破坏 C2 对 guard LambdaForm 的内联（代码 2x）；对象参数绑定则无法折叠 expected.id
+      （每次多一次 JSShape 上的 load），同样不变快。
+    - 回退全部 B/C/D 实验开关与 int-ABI 代码，保留 P40-A 的字段/同步/诊断/静态回归门禁
+      （shapeId 字段在 ZGC 下零尺寸成本，且已被证明与 shape.id 同步、stale=0）。
+    - shapeId 的正确用武之地是 **P41 的离线/在线字节码特化**：在生成的特化字节码里守卫天然是
+      `getfield shapeId; ldc <id>; if_icmpne slow`，C2 对字节码级的 final/int 比较可以直接折叠成
+      cmp-immediate，不经过 MH/LambdaForm 内联路径，也没有本次遇到的 IR 膨胀问题。
+      这与"先做 P41 离线特化"的既定优先级一致。

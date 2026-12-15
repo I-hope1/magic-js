@@ -555,12 +555,9 @@ public class JSObject {
 	 * P40：shape 的唯一写入口（除构造器内联赋值外）。shapeId 必须与 shape.id 保持同步，
 	 * 否则 shapeId 守卫会错误命中。所有迁移路径（属性新增/类型翻转/删除/冻结/密封/原型迁移）都走这里。
 	 */
-	/** P40-B：同步写开关（实验用；默认同步）。nosync=true 时只写 shape（分组 B：有字段、无同步）。 */
-	private static final boolean SYNC_SHAPE_ID = !Boolean.getBoolean("magic.js.shapeid.nosync");
-
 	public void setShape(JSShape shape) {
 		this.shape = shape;
-		if (SYNC_SHAPE_ID) this.shapeId = shape.id;
+		this.shapeId = shape.id;
 	}
 
 	//endregion
